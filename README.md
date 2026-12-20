@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="assets/logo.png" alt="METAMORPH logo" width="190">
+  <img src="assets/logo.png" alt="METAMORPH logo" width="250">
 </p>
-
-<h1 align="center">METAMORPH</h1>
 
 <p align="center">
   <b>Find it. Prove it. Exploit it. Rule it out as a new CVE.</b><br>
