@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="METAMORPH — zero-day metamorphosis engine" width="880">
+  <img src="assets/logo.png" alt="METAMORPH logo" width="190">
 </p>
 
 <h1 align="center">METAMORPH</h1>
@@ -365,7 +365,10 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 │   ├── bootstrap-prompt.md       # copy-paste agent prompts
 │   └── dossier-format.md         # artifact contract and gates
 ├── bootstrap.sh                  # install into claude/codex/hermes, run doctor
-├── assets/banner.svg             # README artwork
+├── assets/
+│   ├── logo.png                  # primary logo (512 px, transparent)
+│   ├── logo-1024.png             # high-res master for releases/social
+│   └── banner.svg                # wordmark banner
 ├── tests/                        # 16 unit tests + repo/secret/link checks
 └── .github/workflows/ci.yml      # tests, checks, regression, gates, audit
 ```

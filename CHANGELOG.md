@@ -3,6 +3,11 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [Unreleased]
+
+- Added the primary logo (`assets/logo.png`, 512 px transparent) with a 1024 px master,
+  and made it the README hero image.
+
 ## [0.2.0] — 2026-12-20
 
 ### Added

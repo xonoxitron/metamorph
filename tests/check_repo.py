@@ -101,7 +101,7 @@ def check_versions():
 
 def check_assets():
     required = [
-        "DISCLAIMER.md", "bootstrap.sh", "assets/banner.svg",
+        "DISCLAIMER.md", "bootstrap.sh", "assets/banner.svg", "assets/logo.png",
         "docs/bootstrap.md", "docs/bootstrap-prompt.md", "docs/dossier-format.md",
     ]
     for rel in required:
