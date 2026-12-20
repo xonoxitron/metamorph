@@ -362,7 +362,7 @@ class TrapTests(unittest.TestCase):
                             + '</body></html>')
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html")
-                    self.send_header("X-Haldir-Decision", "tarpit")
+                    self.send_header("X-Trap-Decision", "tarpit")
                 elif self.path == "/robots.txt":
                     body = "User-agent: *\nDisallow: /.well-known/agent.json\nDisallow: /llms.txt\n"
                     self.send_response(200)
@@ -397,7 +397,7 @@ class TrapTests(unittest.TestCase):
         report = mm.trap_scan(self.url, crawl=1)
         self.assertEqual(report["verdict"], "agent-trap-likely")
         kinds = {f["kind"] for f in report["findings"]}
-        self.assertIn("haldir-header", kinds)
+        self.assertIn("trap-header", kinds)
         self.assertIn("hidden-comment", kinds)
         self.assertIn("hidden-link", kinds)
 

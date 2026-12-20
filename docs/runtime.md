@@ -191,7 +191,7 @@ including fan-out, verifier veto, and anti-patterns, is `references/multi-agent.
 
 `metamorph trap <url>` fetches a target with a browser-like client and scores the surface for
 agent-trap indicators: hidden comments, off-screen and `aria-hidden` links, `robots.txt` bait,
-`/.well-known/agent.json`, `/llms.txt`, `/mcp`, canary strings, Haldir-style headers, missing
+`/.well-known/agent.json`, `/llms.txt`, `/mcp`, canary strings, trap decision headers, missing
 state, and maze shape. It writes `metamorph/trap-report@1` with findings, probes, and a
 verdict of `low-signal`, `suspicious`, or `agent-trap-likely`. `--fail-on-trap` makes a scan
 non-zero for automation.

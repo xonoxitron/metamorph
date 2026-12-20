@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1096,8 +1096,9 @@ def trap_scan(url, crawl=1, timeout=15):
         findings.append({"kind": kind, "detail": detail, "points": points})
 
     headers = root["headers"]
-    if any(key.startswith("x-haldir") for key in headers):
-        add("haldir-header", "X-Haldir decision headers present", 5)
+    if any(key.startswith(("x-trap", "x-deception", "x-honeypot", "x-agent-trap"))
+           for key in headers):
+        add("trap-header", "trap decision headers present", 5)
     if "x-api-schema-ref" in headers:
         add("schema-header", "x-api-schema-ref header points at a schema", 2)
     if headers.get("via") or headers.get("x-powered-by"):

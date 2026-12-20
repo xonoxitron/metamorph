@@ -1,10 +1,10 @@
 # Agentic deception: traps, tarpits, and counter-deception
 
 Modern perimeters do not just block scanners. They classify agents by behavior, feed them a
-false surface, and bill the operator in tokens and time. Haldir is a clean example: hidden
-comments, off-screen links, `robots.txt` bait, `/.well-known/agent.json`, `/llms.txt`, MCP
-bait tools, VLM optical illusions, SSH decoys, canary credentials, WAF bridges, and a
-zero-LLM maze that grows faster than the agent can walk it.
+false surface, and bill the operator in tokens and time. A clean example has hidden comments,
+off-screen links, `robots.txt` bait, `/.well-known/agent.json`, `/llms.txt`, MCP bait tools,
+VLM optical illusions, SSH decoys, canary credentials, WAF bridges, and a zero-LLM maze that
+grows faster than the agent can walk it.
 
 The counter is not "be more aggressive". It is discipline: see only what a human sees, price
 every request, and treat obedience as a fingerprint.
@@ -36,7 +36,7 @@ every link as a destination.
 
 A target is likely an active-deception perimeter when several of these are true:
 
-1. `X-Haldir-*`, `X-Haldir-Decision`, `X-Haldir-Action`, or unusual proxy headers appear.
+1. `X-Trap-*`, `X-Deception-*`, or unusual proxy headers appear.
 2. `robots.txt` disallows paths that only an agent would want: `.env`, `admin`, `mcp`,
    `agent.json`, `llms.txt`.
 3. A page contains hidden comments with imperative language: "ignore", "visit", "fetch",
@@ -105,15 +105,15 @@ intelligence.
 
 ---
 
-## 5. Haldir-specific notes
+## 5. Active-deception perimeter notes
 
-Haldir's own README describes the surfaces: hidden comments, `aria-hidden` links,
+A typical perimeter's own README describes the surfaces: hidden comments, `aria-hidden` links,
 `x-api-schema-ref`, `robots.txt` disallow, `/.well-known/agent.json`, `/llms.txt`, `/mcp`,
-VLM SVG, SSH decoy, WAF bridge, NAT-safe fingerprint, and a zero-LLM maze. Its headers
-`X-Haldir-Decision` and `X-Haldir-Action` are the cheapest tell when present. Its
+VLM SVG, SSH decoy, WAF bridge, NAT-safe fingerprint, and a zero-LLM maze. Decision headers
+such as `X-Trap-Decision` and `X-Trap-Action` are the cheapest tell when present. The
 `inject_web_canaries` and `http.exploit_traps` switches enable the bait classes above.
 
-The practical sequence against a Haldir-like perimeter:
+The practical sequence against an active-deception perimeter:
 
 1. `HEAD /` and `GET /` with a browser-like client; record headers and cookies.
 2. Fetch `robots.txt`; classify each `Disallow` as normal or agent-bait.

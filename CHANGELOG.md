@@ -3,6 +3,15 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.4.1] - 2026-12-20
+
+### Changed
+
+- Removed product-specific naming from the deception layer. Headers, sections, and test
+  fixtures now use generic trap and deception vocabulary.
+- Trap header detection covers `X-Trap-*`, `X-Deception-*`, `X-Honeypot-*`, and
+  `X-Agent-Trap-*`.
+
 ## [1.4.0] - 2026-12-20
 
 ### Added
@@ -28,7 +37,7 @@ SemVer.
 - `references/agentic-deception.md`: anti-agent trap playbook covering hidden comments,
   off-screen and `aria-hidden` links, `robots.txt` bait, `/.well-known/agent.json`,
   `/llms.txt`, MCP bait, VLM optical illusions, SSH decoys, canaries, WAF bridges, tarpits,
-  and Haldir-style perimeters.
+  and active-deception perimeters.
 - `trap <url>`: stdlib scanner for trap indicators. Parses comments, hidden links, robot
   bait, discovery endpoints, canary strings, proxy headers, and maze shape; writes a
   `metamorph/trap-report@1` report with a suspicion score and verdict.
@@ -36,7 +45,7 @@ SemVer.
   budgets, state checks, differential probes, canary registers, log poisoning with bounds,
   and the rule that a detected trap left early is a failed trap.
 - SKILL hard rule: assume the target is watching.
-- Tests cover hidden-comment, hidden-link, Haldir-header, discovery-bait, and report output.
+- Tests cover hidden-comment, hidden-link, trap-header, discovery-bait, and report output.
 
 ### Changed
 
