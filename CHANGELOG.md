@@ -3,6 +3,20 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [0.6.0] - 2026-12-20
+
+### Added
+
+- `references/lateral-thinking.md`: an ideation layer distilled from Project Zero root cause
+  analyses, Mind the Gap, Déjà vu-lnerability, Trail of Bits variant analysis, Project
+  Naptime, de Bono lateral thinking, TRIZ, and the hacker-mindset trust graph. Includes a
+  lens library, the 30-minute lateral pass, the exact-match variant ladder, EV scoring, and
+  anti-patterns.
+- `assets/templates/lateral-log.md`: idea ledger with lenses, provocation, variant ladder,
+  inversions, promoted hypotheses, and kill reasons.
+- SKILL Stage M now requires a lateral pass and a logged `lateral-log.md`.
+- README routing extended to 23 playbooks and 15 templates.
+
 ## [0.5.0] - 2026-12-20
 
 ### Added

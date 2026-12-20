@@ -15,6 +15,7 @@ dossiers/<slug>/
 ├── poc-provenance.json          # T
 ├── root-cause.md                # A
 ├── hypotheses.json              # M (model)
+├── lateral-log.md               # M (ideation ledger, optional but recommended)
 ├── lab-validation.md            # O
 ├── novelty-dossier.md           # R
 ├── weaponization.md             # P (weapon track)

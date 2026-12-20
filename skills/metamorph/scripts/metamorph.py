@@ -29,7 +29,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
 CACHE = Path(os.environ.get("METAMORPH_CACHE", str(Path.home() / ".cache" / "metamorph")))
@@ -44,6 +44,7 @@ TEMPLATE_FILES = [
     "poc-provenance.json",
     "root-cause.md",
     "hypotheses.json",
+    "lateral-log.md",
     "lab-validation.md",
     "novelty-dossier.md",
     "weaponization.md",

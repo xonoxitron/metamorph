@@ -3,7 +3,7 @@ name: metamorph
 description: Use when hunting, proving, or weaponizing an unknown vulnerability on an authorized target; maps the target to known CVEs, harvests and dissects public PoCs, reconstructs root cause from patches, forges a novel exploit, and rules it out as a brand-new CVE with a duplicate-proof dossier.
 license: Apache-2.0
 metadata:
-  version: "0.5.0"
+  version: "0.6.0"
   domain: offensive-security
   loop: METAMORPH
 ---
@@ -84,6 +84,8 @@ Full protocol: `references/agi-operator.md`. Pre-auth specialization:
 ### M · Map
 - [ ] Full-stack layer map L0-L9: mark present, absent, or unknown, with no layer skipped
       (`references/full-stack-chains.md`)
+- [ ] Lateral pass: three lenses, one provocation, one prevention inversion, logged in
+      `lateral-log.md` (`references/lateral-thinking.md`)
 - [ ] Authorization reference, target owner, program/client rules, out-of-scope list
 - [ ] Exact build: commit/tag, distro package, container digest, or firmware hash
 - [ ] SBOM: direct + transitive components, versions, purl where resolvable
@@ -188,6 +190,7 @@ Load only what the stage needs.
 | KEV prioritization and adjacency mining | `references/kev-driven-hunting.md` |
 | Reasoning protocol and campaign mindset | `references/agi-operator.md` |
 | Full-stack chains from silicon to frontend | `references/full-stack-chains.md` |
+| Lateral idea generation, variant ladder, reframes | `references/lateral-thinking.md` |
 | Artifact schemas | `docs/dossier-format.md` (repo) |
 | Dossier scaffolds | `assets/templates/` |
 
