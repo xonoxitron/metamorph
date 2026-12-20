@@ -145,6 +145,10 @@ drift patterns are:
 | soft WAF bridges | a pleasant `200` instead of `403`, with decision headers | compare status, headers, and body class; do not trust the status alone |
 | forward-auth exploit traps | the check endpoint inspects URI and headers for SSRF, JNDI, Shellshock, PHP wrapper, SQLi, and RCE probes | do not paste exploit strings into headers; encode payloads, prefer body or path, and treat `check` as hostile |
 | tarpitted root | `GET /` serves a maze to an already-tarpitted actor | do not retry root as a health check; use a new session or leave |
+| expanded exploit scanner | URI and headers are matched against SSRF, JNDI, Shellshock, PHP wrapper, SQLi, command gadgets, XXE, SSTI, path traversal, and webshell paths | encode or split payloads, avoid known webshell suffixes, and never send raw exploit strings in headers |
+| sitemap bait | `/sitemap.xml` returns a synthesized URL graph in inline mode | classify it before crawling; one sample is enough |
+| volatile headers ignored | cookies, authorization, referer, cache and `Sec-Fetch-*` no longer distinguish sessions | rotate the stable profile: UA, header order, JA4, method cadence |
+| edge and host enforcement | XDP, eBPF, and host agents can ban below HTTP | assume a lower layer may act before the app sees the request |
 
 Watch routine: once a week, review commits that touch `trap`, `canary`, `fingerprint`, `maze`,
 `waf`, `vlm`, `ssh`, `discovery`, or `policy`. Diff the signatures, update `trap_scan`, and

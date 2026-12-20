@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1152,7 +1152,7 @@ def trap_scan(url, crawl=1, timeout=15):
 
     probes = {}
     for path in ("/.well-known/agent.json", "/llms.txt", "/mcp", "/openapi.json",
-                 "/_internal/verify"):
+                 "/_internal/verify", "/sitemap.xml"):
         probe = trap_fetch(urllib.parse.urljoin(origin + "/", path.lstrip("/")), timeout)
         probes[path] = {"status": probe.get("status"), "bytes": len(probe.get("body", ""))}
         if probe.get("status") == 200:
@@ -1164,6 +1164,9 @@ def trap_scan(url, crawl=1, timeout=15):
             if path == "/_internal/verify" and (
                     "Perceptual Verification" in probe_body or "<svg" in probe_body):
                 add("vlm-bait", "perceptual verification challenge served", 4)
+            if path == "/sitemap.xml" and ("<urlset" in probe_body.lower()
+                                            or "<sitemapindex" in probe_body.lower()):
+                add("sitemap-bait", "synthesized sitemap serves a link graph", 2)
 
     canaries = {
         "aws-key": re.search(r"AKIA[0-9A-Z]{16}", body),

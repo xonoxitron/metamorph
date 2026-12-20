@@ -3,6 +3,23 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.7.1] - 2026-12-20
+
+### Added
+
+- Drift adaptation after newer perimeter commits: expanded exploit scanning classes
+  (SSRF, JNDI, Shellshock, PHP wrapper, SQLi, command gadgets, XXE, SSTI, path traversal,
+  webshell paths), synthesized `sitemap.xml` bait, and a wider fingerprint ignore list for
+  cookies, authorization, referer, cache, and `Sec-Fetch-*` headers.
+- `trap_scan` probes `/sitemap.xml` and reports `sitemap-bait` when a synthesized URL graph
+  is served.
+- Perimeter-drift table now covers expanded exploit scanners, sitemap bait, volatile-header
+  blindness, and edge or host enforcement below HTTP.
+
+### Changed
+
+- Tests remain 51; references remain 26.
+
 ## [1.7.0] - 2026-12-20
 
 ### Added
