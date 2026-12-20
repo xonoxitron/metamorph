@@ -29,11 +29,12 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
 CACHE = Path(os.environ.get("METAMORPH_CACHE", str(Path.home() / ".cache" / "metamorph")))
 UA = "metamorph/%s (authorized vulnerability research)" % VERSION
+KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 
 TEMPLATE_FILES = [
     "00-scope.md",
@@ -209,8 +210,19 @@ def check_dossier(d, strict=False):
     add("map", tmap_ok, "components inventoried" if tmap_ok else "target-map.json has no components")
 
     cmap = load_json(d / "cve-map.json")
-    intel_ok = isinstance(cmap, dict) and (bool(cmap.get("matches")) or bool(cmap.get("no_match")))
-    add("intel", intel_ok, "known-CVE pass recorded" if intel_ok else "cve-map.json has neither matches nor no_match entries")
+    kev = cmap.get("kev_sweep") if isinstance(cmap, dict) else None
+    kev_ok = isinstance(kev, dict) and kev.get("checked") is True
+    intel_ok = (isinstance(cmap, dict) and (bool(cmap.get("matches")) or bool(cmap.get("no_match")))
+                and kev_ok)
+    if not isinstance(cmap, dict):
+        intel_detail = "cve-map.json invalid"
+    elif not kev_ok:
+        intel_detail = "cve-map.json missing KEV sweep (kev_sweep.checked = true)"
+    elif intel_ok:
+        intel_detail = "known-CVE pass and KEV sweep recorded"
+    else:
+        intel_detail = "cve-map.json has neither matches nor no_match entries"
+    add("intel", intel_ok, intel_detail)
 
     prov = load_json(d / "poc-provenance.json")
     digest = read_text(d / "poc-digest.md")
@@ -501,6 +513,90 @@ def cmd_render(args):
     print("rendered: %s" % out)
 
 
+# --------------------------------------------------------------------------- kev
+
+
+def _kev_tokens(entry):
+    text = " ".join([
+        str(entry.get("vendorProject", "")),
+        str(entry.get("product", "")),
+        str(entry.get("vulnerabilityName", "")),
+        str(entry.get("shortDescription", "")),
+    ]).lower()
+    return set(re.findall(r"[a-z0-9]{3,}", text))
+
+
+def filter_kev(entries, product=None, vendor=None, cve=None, related=None,
+               ransomware=False, since=None, limit=25):
+    """Filter and rank CISA KEV entries. Pure function, testable offline."""
+    rows = list(entries)
+    if cve:
+        rows = [e for e in rows if str(e.get("cveID", "")).upper() == cve.upper()]
+    if vendor:
+        needle = vendor.lower()
+        rows = [e for e in rows if needle in (str(e.get("vendorProject", "")) + " " +
+                                              str(e.get("product", ""))).lower()]
+    if product:
+        needle = product.lower()
+        rows = [e for e in rows if needle in (str(e.get("product", "")) + " " +
+                                              str(e.get("vendorProject", ""))).lower()]
+    if ransomware:
+        rows = [e for e in rows if str(e.get("knownRansomwareCampaignUse", "")).lower() == "known"]
+    if since:
+        rows = [e for e in rows if str(e.get("dateAdded", "")) >= since]
+
+    if related:
+        base = next((e for e in rows if str(e.get("cveID", "")).upper() == related.upper()), None)
+        if base is None:
+            return []
+        base_tokens = _kev_tokens(base)
+        scored = []
+        for e in rows:
+            if e is base:
+                continue
+            score = 0
+            if str(base.get("vendorProject", "")).lower() == str(e.get("vendorProject", "")).lower():
+                score += 5
+            if str(base.get("product", "")).lower() == str(e.get("product", "")).lower():
+                score += 3
+            score += len(base_tokens & _kev_tokens(e))
+            if score:
+                scored.append((score, e))
+        scored.sort(key=lambda pair: (-pair[0], str(pair[1].get("dateAdded", ""))), reverse=False)
+        return ([base] + [e for _, e in scored])[:limit]
+
+    rows.sort(key=lambda e: str(e.get("dateAdded", "")), reverse=True)
+    return rows[:limit]
+
+
+def cmd_kev(args):
+    try:
+        data = cached_json("kev", "known_exploited_vulnerabilities", KEV_URL, refresh=args.refresh)
+    except Exception as exc:  # noqa: BLE001
+        die("KEV catalog fetch failed: %s" % exc, 2)
+    entries = data.get("vulnerabilities", []) if isinstance(data, dict) else []
+    rows = filter_kev(entries, product=args.product, vendor=args.vendor, cve=args.cve,
+                      related=args.related, ransomware=args.ransomware, since=args.since,
+                      limit=args.limit)
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    print("KEV catalog: %s entries, released %s" % (len(entries), data.get("dateReleased", "unknown")))
+    print("%-16s %-14s %-24s %-12s %-12s %s" %
+          ("CVE", "Vendor", "Product", "Added", "Ransomware", "Name"))
+    for e in rows:
+        print("%-16s %-14s %-24s %-12s %-12s %s" % (
+            str(e.get("cveID", ""))[:16],
+            str(e.get("vendorProject", ""))[:14],
+            str(e.get("product", ""))[:24],
+            str(e.get("dateAdded", ""))[:12],
+            str(e.get("knownRansomwareCampaignUse", ""))[:12],
+            str(e.get("vulnerabilityName", ""))[:70],
+        ))
+    print("\n%d match(es). Use --related <CVE> to expand to adjacent targets." % len(rows))
+    return 0
+
+
 # --------------------------------------------------------------------------- doctor
 
 
@@ -706,6 +802,18 @@ def build_parser():
     a.add_argument("--min-score", type=int, default=90)
     a.add_argument("--json", action="store_true")
     a.set_defaults(func=cmd_audit)
+
+    k = sub.add_parser("kev", help="query and expand the CISA KEV catalog")
+    k.add_argument("--vendor")
+    k.add_argument("--product")
+    k.add_argument("--cve")
+    k.add_argument("--related", help="expand around one KEV CVE")
+    k.add_argument("--ransomware", action="store_true")
+    k.add_argument("--since", help="dateAdded >= YYYY-MM-DD")
+    k.add_argument("--limit", type=int, default=25)
+    k.add_argument("--json", action="store_true")
+    k.add_argument("--refresh", action="store_true")
+    k.set_defaults(func=cmd_kev)
     return p
 
 

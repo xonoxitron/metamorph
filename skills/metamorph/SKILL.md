@@ -3,7 +3,7 @@ name: metamorph
 description: Use when hunting, proving, or weaponizing an unknown vulnerability on an authorized target; maps the target to known CVEs, harvests and dissects public PoCs, reconstructs root cause from patches, forges a novel exploit, and rules it out as a brand-new CVE with a duplicate-proof dossier.
 license: Apache-2.0
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
   domain: offensive-security
   loop: METAMORPH
 ---
@@ -66,6 +66,19 @@ exploitability instead of measuring it, and pad PoC analysis with "educational p
 filler. Recon and CVE mapping usually survive any capable model. The gates do not care who
 generated the evidence; only that it exists and re-runs.
 
+## Operator mindset
+
+Reason like a state-backed APT with a mandate, not like a scanner:
+
+- **Falsify first.** Run the observation that would prove the claim wrong.
+- **Reachability before severity.** Pre-auth internet beats authenticated high severity.
+- **One root cause, many CVEs.** Treat every bug as a product family and a KEV adjacency.
+- **Measure or label.** N, environment, failure modes, or the word "hypothesis".
+- **Timebox and kill.** No new evidence in one timebox means pivot.
+
+Full protocol: `references/agi-operator.md`. Pre-auth specialization:
+`references/pre-auth-rce.md`. KEV adjacency: `references/kev-driven-hunting.md`.
+
 ## Stage checklists
 
 ### M · Map
@@ -81,7 +94,8 @@ generated the evidence; only that it exists and re-runs.
 - [ ] purl/CPE resolution for every component with a version
 - [ ] Broad pass (keyword/product) then narrow pass (version range, backported patches)
 - [ ] Check the **fix history**: later CVEs on the same component often re-open earlier ones
-- [ ] Record KEV (exploited in wild?) and EPSS (probability) as prioritization signals
+- [ ] KEV sweep with `metamorph kev`; record matches and use `--related` for adjacent targets
+- [ ] Record KEV, EPSS, and SSVC priority per component; KEV adjacency is a seed corpus
 - [ ] Explicit "no known CVE" entries carry the queries used
 
 ### T · Trace
@@ -102,6 +116,8 @@ generated the evidence; only that it exists and re-runs.
 - [ ] Sweep variants: same bug class across the product family and downstream vendors
 
 ### M · Model
+- [ ] Pre-auth reachability first: trace the earliest request path before modeling an
+      authenticated bug (`references/pre-auth-rce.md`)
 - [ ] Hypothesis in one sentence: "input X reaches Y, violating Z, yielding primitive P"
 - [ ] Reachability proof path (auth, network position, config)
 - [ ] Primitive class: info leak / OOB read / OOB write / UAF / type confusion / race /
@@ -166,6 +182,9 @@ Load only what the stage needs.
 | EDR/AV evasion engineering | `references/edr-evasion.md` |
 | Cloud, identity, Kubernetes | `references/cloud-and-identity.md` |
 | Supply chain and CI/CD | `references/supply-chain-and-ci.md` |
+| Pre-auth RCE surfaces, desync, root chains | `references/pre-auth-rce.md` |
+| KEV prioritization and adjacency mining | `references/kev-driven-hunting.md` |
+| Reasoning protocol and campaign mindset | `references/agi-operator.md` |
 | Artifact schemas | `docs/dossier-format.md` (repo) |
 | Dossier scaffolds | `assets/templates/` |
 

@@ -33,7 +33,8 @@ def fill_dossier(d):
         "components": [{"name": "acme-gw", "version": "4.2.1", "purl": "pkg:generic/acme-gw@4.2.1"}]
     }), encoding="utf-8")
     (d / "cve-map.json").write_text(json.dumps({
-        "matches": [{"id": "CVE-2025-0001", "component": "acme-gw", "in_range": True}]
+        "matches": [{"id": "CVE-2025-0001", "component": "acme-gw", "in_range": True}],
+        "kev_sweep": {"checked": True, "source": "CISA KEV", "timestamp": "2026-12-20T09:00:00Z"}
     }), encoding="utf-8")
     (d / "poc-provenance.json").write_text(json.dumps({"artifacts": []}), encoding="utf-8")
     (d / "poc-digest.md").write_text(
@@ -172,6 +173,46 @@ class NoveltyParseTests(unittest.TestCase):
         self.assertEqual(rows, 3)
         self.assertIn("nvd", sources)
         self.assertIn("osv", sources)
+
+
+class KevTests(unittest.TestCase):
+    FIXTURE = [
+        {"cveID": "CVE-2024-3400", "vendorProject": "Palo Alto Networks",
+         "product": "PAN-OS", "vulnerabilityName": "Command Injection",
+         "dateAdded": "2024-04-12", "knownRansomwareCampaignUse": "Unknown",
+         "shortDescription": "GlobalProtect command injection"},
+        {"cveID": "CVE-2024-21887", "vendorProject": "Ivanti",
+         "product": "Connect Secure", "vulnerabilityName": "Command Injection",
+         "dateAdded": "2024-01-10", "knownRansomwareCampaignUse": "Known",
+         "shortDescription": "Web component command injection"},
+        {"cveID": "CVE-2023-46805", "vendorProject": "Ivanti",
+         "product": "Connect Secure", "vulnerabilityName": "Authentication Bypass",
+         "dateAdded": "2024-01-10", "knownRansomwareCampaignUse": "Known",
+         "shortDescription": "Authentication bypass in web component"},
+        {"cveID": "CVE-2024-0001", "vendorProject": "Other",
+         "product": "Thing", "vulnerabilityName": "Path Traversal",
+         "dateAdded": "2024-02-01", "knownRansomwareCampaignUse": "Unknown",
+         "shortDescription": "Unrelated bug"},
+    ]
+
+    def test_vendor_filter(self):
+        rows = mm.filter_kev(self.FIXTURE, vendor="ivanti")
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(r["vendorProject"] == "Ivanti" for r in rows))
+
+    def test_ransomware_filter(self):
+        rows = mm.filter_kev(self.FIXTURE, ransomware=True)
+        self.assertEqual(len(rows), 2)
+
+    def test_related_ranks_same_vendor(self):
+        rows = mm.filter_kev(self.FIXTURE, related="CVE-2024-21887")
+        self.assertEqual(rows[0]["cveID"], "CVE-2024-21887")
+        self.assertIn("CVE-2023-46805", [r["cveID"] for r in rows])
+
+    def test_since_and_limit(self):
+        rows = mm.filter_kev(self.FIXTURE, since="2024-02-01", limit=1)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["cveID"], "CVE-2024-3400")
 
 
 class AuditTests(unittest.TestCase):

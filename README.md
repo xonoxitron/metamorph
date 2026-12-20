@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-0.3.0-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.4.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -23,7 +23,7 @@
 
 | Aspect | Detail |
 |---|---|
-| **What** | Nine-stage offensive loop: map → enumerate CVEs → quarantine PoCs → diff patches → model a primitive → exploit in a lab → rule out duplicates → prepare weapon/CVE → harden |
+| **What** | Nine-stage, pre-auth-first offensive loop: map → enumerate CVEs and KEVs → quarantine PoCs → diff patches → model a primitive → exploit in a lab → rule out duplicates → prepare weapon/CVE → harden |
 | **Who** | Red teams, APT-simulation operators, bug-bounty hunters, exploit developers, vulnerability researchers |
 | **Why** | Scanners tell you what is known. METAMORPH turns what is known into what is **missed**: the incomplete fix, the unpatched fork, the variant nobody wrote down |
 | **Output** | A dossier that survives CNA review: root cause, primitive, rung, reliability, novelty sweep, CVE 5.1 draft, burn list |
@@ -117,7 +117,7 @@ flowchart LR
 | Stage | Question | Artifact | Gate |
 |---|---|---|---|
 | **M · Map** | What am I attacking, and what can I reach? | `00-scope.md`, `target-map.json` | every component has a version + citation |
-| **E · Enumerate** | Which known CVEs land here? | `cve-map.json` | source, range, confidence per match |
+| **E · Enumerate** | Which known CVEs land here? | `cve-map.json` | source, range, confidence per match; KEV sweep recorded |
 | **T · Trace** | What did public PoCs prove, and skip? | `poc-digest.md`, `poc-provenance.json` | SHA-256, URL, timestamp, lint |
 | **A · Analyze** | What is the root cause, where is the fix incomplete? | `root-cause.md` | falsifiable sentence + sink |
 | **M · Model** | What primitive does this give me? | `hypotheses.json` | input, check, oracle, mitigation map |
@@ -275,6 +275,15 @@ is the product:
   sensor model, userland unhooking, direct and indirect syscalls, call-stack spoofing, sleep
   obfuscation, module stomping, AMSI/ETW, Linux eBPF/auditd, macOS EndpointSecurity, and a
   detonation matrix that turns bypass claims into measured results.
+- **[`references/pre-auth-rce.md`](skills/metamorph/references/pre-auth-rce.md)**:
+  pre-auth reachability, HTTP/1.1 and HTTP/2 desync, parser differentials, JWT/SAML/OIDC
+  bypass, pre-auth deserialization, network exploitation, and the service-to-root ladder.
+- **[`references/kev-driven-hunting.md`](skills/metamorph/references/kev-driven-hunting.md)**:
+  KEV as a seed corpus, adjacency mining across vendor/product/protocol/class, priority
+  scoring, and the KEV-to-CVE variant pipeline.
+- **[`references/agi-operator.md`](skills/metamorph/references/agi-operator.md)**:
+  falsification-first reasoning, offensive chain of thought, state-APT campaign mindset,
+  multi-agent roles, self-critique, attention allocation, and factory metrics.
 - **[`references/offensive-qa.md`](skills/metamorph/references/offensive-qa.md)**: the hostile
   reviewer: 40+ pass/fail questions calibrated to `metamorph audit`, with explicit
   reject conditions (crash sold as RCE, ASLR off for reliability, NVD-only novelty sweep).
@@ -340,6 +349,7 @@ survives review.
 | `query --purl/--cpe/--cve` | OSV / CVE.org lookup, cached and rate-limited |
 | `render <dir> --template <name>` | render CVE 5.1 / advisory from the manifest |
 | `score <dir>` | stage-completeness and confidence summary |
+| `kev` | query the CISA KEV catalog; `--related <CVE>` expands to adjacent targets |
 
 No dependencies. Python 3.9+. Network responses cached under `~/.cache/metamorph/`.
 
@@ -347,7 +357,7 @@ No dependencies. Python 3.9+. Network responses cached under `~/.cache/metamorph
 
 ## Quality bar
 
-- **16 unit tests**, network mocked, every gate tested to fail closed.
+- **20 unit tests**, network mocked, every gate tested to fail closed.
 - **13 strict gates** on the example dossier, plus `audit` at **100/100**.
 - **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
   table integrity, relative links, secret scan, version consistency.
@@ -373,9 +383,9 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 .
 ├── skills/metamorph/
 │   ├── SKILL.md                  # loop, hard rules, stage checklists, model fit
-│   ├── references/               # 18 deep playbooks (the product)
+│   ├── references/               # 21 deep playbooks (the product)
 │   ├── assets/templates/         # 14 dossier templates
-│   └── scripts/metamorph.py      # stdlib CLI: doctor/init/validate/audit/fetch/lint/query/render/score
+│   └── scripts/metamorph.py      # stdlib CLI: doctor/init/validate/audit/fetch/lint/query/render/score/kev
 ├── examples/toy-lab/             # synthetic target + fully worked dossier
 ├── docs/
 │   ├── bootstrap.md              # providers, models, install, troubleshooting
@@ -386,7 +396,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 │   ├── logo.png                  # primary logo (512 px, transparent)
 │   ├── logo-1024.png             # high-res master for releases/social
 │   └── banner.svg                # wordmark banner
-├── tests/                        # 16 unit tests + repo/secret/link checks
+├── tests/                        # 20 unit tests + repo/secret/link checks
 └── .github/workflows/ci.yml      # tests, checks, regression, gates, audit
 ```
 
@@ -408,6 +418,9 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 | `apt-tradecraft.md` | full campaign playbook, TTP selection matrix, anti-forensics, infrastructure |
 | `cloud-and-identity.md` | AWS/Azure/GCP, Entra ID, OAuth, Kubernetes, SaaS token theft |
 | `supply-chain-and-ci.md` | dependency attacks, CI runners, signing, update channels |
+| `pre-auth-rce.md` | desync, parser differentials, identity bypass, deserialization, root chains |
+| `kev-driven-hunting.md` | KEV prioritization, adjacency graph, variant pipeline |
+| `agi-operator.md` | reasoning protocol, campaign mindset, self-critique, factory metrics |
 | `novelty-and-cve.md` | duplicate sweep, CNA landscape, CVE 5.1, disclosure timeline |
 | `evidence-standard.md` | chain of custody, hashing, reproducibility, confidence rubric |
 | `detection-and-hardening.md` | Sigma/YARA, regression tests, patch verification, retro |
@@ -423,9 +436,9 @@ research · variant hunting · root-cause analysis · red team · APT tradecraft
 simulation · bug bounty · offensive security · penetration testing · reverse engineering ·
 fuzzing · harness engineering · kernel exploitation · browser exploitation · Windows
 exploitation · embedded firmware · EDR evasion · antivirus evasion · cloud security ·
-identity attacks · Kubernetes · supply chain · CI/CD · AI agent skill ·
-Agent Skills · LLM agent · uncensored models · abliterated models · heretic models ·
-autonomous security research
+identity attacks · Kubernetes · supply chain · CI/CD · pre-auth RCE · HTTP desync · KEV ·
+CVE factory · AI agent skill · Agent Skills · LLM agent · uncensored models · abliterated
+models · heretic models · autonomous security research
 
 ---
 

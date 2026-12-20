@@ -48,7 +48,7 @@ Stage status values: `pending | in-progress | complete | blocked | skipped` (wit
 | `manifest` | `dossier.json` parses | missing/invalid manifest |
 | `scope` | `00-scope.md` non-template; authorization reference has a value | scaffold text remains |
 | `map` | `target-map.json` parses with ≥1 component | no components |
-| `intel` | `cve-map.json` parses; matches or explicit `no_match` present | empty map |
+| `intel` | `cve-map.json` parses; matches or explicit `no_match`; KEV sweep recorded | empty map or missing KEV |
 | `provenance` | `poc-provenance.json` parses; every artifact has 64-hex sha256 + source | missing hash/source |
 | `rootcause` | `root-cause.md` has a non-template Statement | scaffold text remains |
 | `validation` | `lab-validation.md` records environment, reproducer, reliability | missing sections |

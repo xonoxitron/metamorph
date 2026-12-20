@@ -3,6 +3,25 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [0.4.0] - 2026-12-20
+
+### Added
+
+- `references/pre-auth-rce.md`: pre-auth reachability model, HTTP/1.1 and HTTP/2 desync,
+  parser differentials, JWT/SAML/OIDC bypass, pre-auth deserialization, network exploitation,
+  and the service-to-root ladder.
+- `references/kev-driven-hunting.md`: KEV catalog mechanics, adjacency mining across vendor,
+  product, protocol, and class, a transparent priority score, and the KEV-to-CVE pipeline.
+- `references/agi-operator.md`: falsification-first reasoning, offensive chain of thought,
+  state-APT campaign mindset, multi-agent roles, self-critique, attention allocation, and
+  factory metrics.
+- CLI `kev`: query the CISA KEV catalog by vendor, product, CVE, ransomware use, or date,
+  and expand around one entry with `--related`.
+- The `intel` gate now requires a recorded KEV sweep in `cve-map.json`.
+- SKILL operator mindset section and pre-auth-first modeling checklist.
+- README and SKILL routing extended to 21 playbooks, with pre-auth, KEV, and factory
+  keywords.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added
