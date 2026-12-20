@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-1.1.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -173,7 +173,18 @@ export OPENAI_MODEL=dolphin3:8b
 # LM Studio:  http://localhost:1234/v1
 # vLLM:       http://localhost:8000/v1
 # llama.cpp:  http://localhost:8080/v1
+
+# Orchestration with a real provider
+python3 skills/metamorph/scripts/metamorph.py orchestrate providers
+python3 skills/metamorph/scripts/metamorph.py orchestrate ping --provider ollama --model dolphin3:8b
+python3 skills/metamorph/scripts/metamorph.py orchestrate run dossiers/acme \
+  --role analyst --stage A --provider ollama --model dolphin3:8b
 ```
+
+`--provider` supports `openai`, `anthropic`, `ollama`, `lmstudio`, `openrouter`, and `venice`.
+Keys and models resolve from flags or `METAMORPH_*`, `OPENAI_*`, `ANTHROPIC_*`, `OLLAMA_*`,
+`LMSTUDIO_*`, `OPENROUTER_*`, and `VENICE_*` environment variables. For a tool-using agent,
+keep `--cmd` and point it at that agent's CLI; the role brief arrives on stdin.
 
 Context ≥ 32k, temperature 0.2-0.6 for analysis. Details and model picks:
 [Model compatibility](#model-compatibility) · [`docs/bootstrap.md`](docs/bootstrap.md).
@@ -377,7 +388,7 @@ survives review.
 | `variant <dir> --path <src>` | search source for root-cause variants; writes `variant-candidates.json` |
 | `distill <path> [--apply]` | compact memory, flag stale entries and reference drift |
 | `evolve <path>` | one self-evolution cycle: distill, verify, eval |
-| `orchestrate <action>` | roles, leases, handoffs, prompt, and gated agent runs |
+| `orchestrate <action>` | roles, leases, handoffs, prompt, and provider-backed or command-backed agent runs |
 | `eval` | harness self-evaluation scorecard |
 | `audit <dir> [--min-score 90]` | weighted offensive-quality audit (rung, reliability, burn list, ATT&CK, novelty) |
 | `fetch <url> --out <dir>` | quarantined download + SHA-256 + provenance + lint |
@@ -393,7 +404,7 @@ No dependencies. Python 3.9+. Network responses cached under `~/.cache/metamorph
 
 ## Quality bar
 
-- **38 unit tests**, network mocked, every gate tested to fail closed.
+- **40 unit tests**, network mocked, every gate tested to fail closed.
 - **15 strict gates** on the example dossier, plus `audit` at **100/100**.
 - **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
   table integrity, relative links, secret scan, version consistency.
@@ -433,7 +444,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 │   ├── logo.png                  # primary logo (512 px, transparent)
 │   ├── logo-1024.png             # high-res master for releases/social
 │   └── banner.svg                # wordmark banner
-├── tests/                        # 38 unit tests + repo/secret/link checks
+├── tests/                        # 40 unit tests + repo/secret/link checks
 └── .github/workflows/ci.yml      # tests, checks, regression, gates, audit
 ```
 

@@ -66,6 +66,9 @@ the offensive half of the loop.
 | vLLM | `http://localhost:8000/v1` | `none` | best throughput for 30B+ on one GPU |
 | TGI | `http://localhost:8080/v1` | `none` | HF text-generation-inference |
 | OpenRouter | `https://openrouter.ai/api/v1` | your key | hosted, model slug in the request |
+| OpenAI | `https://api.openai.com/v1` | your key | provider `openai` |
+| Venice | `https://api.venice.ai/api/v1` | your key | OpenAI-compatible, uncensored model catalog |
+| Anthropic | `https://api.anthropic.com` | your key | native Messages API, provider `anthropic` |
 | Any OpenAI-compatible | vendor URL | vendor key | if it speaks `/chat/completions`, it works |
 
 Generic wiring (most agent runtimes honour these):
@@ -137,6 +140,21 @@ The dossier should report **15/15 gates** and an audit score of **100/100**.
 
 Then paste the bootstrap prompt from [`bootstrap-prompt.md`](bootstrap-prompt.md) into a
 fresh session. It makes the agent verify the install, run the toy lab, and start Stage M.
+
+### 4a. Verify a provider from the CLI
+
+```bash
+python3 skills/metamorph/scripts/metamorph.py orchestrate providers
+python3 skills/metamorph/scripts/metamorph.py orchestrate ping --provider ollama --model dolphin3:8b
+python3 skills/metamorph/scripts/metamorph.py orchestrate run dossiers/demo \
+  --role planner --stage M --provider ollama --model dolphin3:8b
+```
+
+`--provider` supports `openai`, `anthropic`, `ollama`, `lmstudio`, `openrouter`, and `venice`.
+`ping` sends a one-word probe and prints the reply. `run` sends the full role brief and stores
+the reply under `agents/` plus `agents.jsonl`; the stage advances only if its gates pass.
+For a tool-using agent (Claude Code, Codex, a local harness), use `--cmd` instead; the brief
+arrives on stdin.
 
 ---
 

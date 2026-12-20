@@ -1,10 +1,12 @@
 """Tests for the metamorph CLI. Stdlib only; network is always mocked."""
 
 import hashlib
+import http.server
 import importlib.util
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -343,6 +345,68 @@ class OrchestrationTests(unittest.TestCase):
             brief = mm.role_brief(d, "planner", "M")
             self.assertIn("ROLE: planner", brief)
             self.assertIn("GATES:", brief)
+
+
+class ProviderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if self.path.endswith("/chat/completions"):
+                    payload = {"model": body.get("model"),
+                               "choices": [{"message": {"content": "MOCK-OK"}}],
+                               "usage": {"total_tokens": 3}}
+                elif self.path.endswith("/messages"):
+                    payload = {"model": body.get("model"),
+                               "content": [{"type": "text", "text": "MOCK-OK"}],
+                               "usage": {"input_tokens": 3, "output_tokens": 1}}
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, fmt, *args):
+                pass
+
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.base = "http://127.0.0.1:%d" % cls.server.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def test_openai_and_anthropic_parsing(self):
+        openai = mm.resolve_provider("openai", self.base + "/v1", "mock-model")
+        result = mm.call_provider(openai, "system", "prompt")
+        self.assertEqual(result["text"], "MOCK-OK")
+        anthropic = mm.resolve_provider("anthropic", self.base, "mock-model")
+        result = mm.call_provider(anthropic, "system", "prompt")
+        self.assertEqual(result["text"], "MOCK-OK")
+
+    def test_orchestrate_run_with_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+            mm.main(["orchestrate", "init", str(d)])
+            rc = mm.main(["orchestrate", "run", str(d), "--role", "planner", "--stage", "M",
+                          "--provider", "openai", "--base-url", self.base + "/v1",
+                          "--model", "mock-model"])
+            self.assertEqual(rc, 0)
+            record = json.loads((d / "agents.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+            self.assertEqual(record["exit"], 0)
+            self.assertTrue(record["response"].endswith("-response.md"))
+            self.assertTrue((d / record["response"]).exists())
 
 
 class CampaignTests(unittest.TestCase):

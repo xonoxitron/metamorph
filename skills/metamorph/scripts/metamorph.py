@@ -32,7 +32,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -70,6 +70,50 @@ DEFAULT_ROLES = {
     "exploiter": {"stages": ["O"], "budget_minutes": 90},
     "scribe": {"stages": ["P", "H"], "budget_minutes": 45},
     "verifier": {"stages": [], "budget_minutes": 20, "veto": True},
+}
+PROVIDERS = {
+    "openai": {
+        "api": "openai",
+        "default_base": "https://api.openai.com/v1",
+        "key_env": ("METAMORPH_API_KEY", "OPENAI_API_KEY"),
+        "model_env": ("METAMORPH_MODEL", "OPENAI_MODEL"),
+        "base_env": ("METAMORPH_BASE_URL", "OPENAI_BASE_URL"),
+    },
+    "anthropic": {
+        "api": "anthropic",
+        "default_base": "https://api.anthropic.com",
+        "key_env": ("METAMORPH_API_KEY", "ANTHROPIC_API_KEY"),
+        "model_env": ("METAMORPH_MODEL", "ANTHROPIC_MODEL"),
+        "base_env": ("METAMORPH_BASE_URL", "ANTHROPIC_BASE_URL"),
+    },
+    "ollama": {
+        "api": "openai",
+        "default_base": "http://localhost:11434/v1",
+        "key_env": ("METAMORPH_API_KEY",),
+        "model_env": ("METAMORPH_MODEL", "OLLAMA_MODEL"),
+        "base_env": ("METAMORPH_BASE_URL", "OLLAMA_BASE_URL"),
+    },
+    "lmstudio": {
+        "api": "openai",
+        "default_base": "http://localhost:1234/v1",
+        "key_env": ("METAMORPH_API_KEY", "LMSTUDIO_API_KEY"),
+        "model_env": ("METAMORPH_MODEL", "LMSTUDIO_MODEL"),
+        "base_env": ("METAMORPH_BASE_URL", "LMSTUDIO_BASE_URL"),
+    },
+    "openrouter": {
+        "api": "openai",
+        "default_base": "https://openrouter.ai/api/v1",
+        "key_env": ("METAMORPH_API_KEY", "OPENROUTER_API_KEY"),
+        "model_env": ("METAMORPH_MODEL", "OPENROUTER_MODEL"),
+        "base_env": ("METAMORPH_BASE_URL", "OPENROUTER_BASE_URL"),
+    },
+    "venice": {
+        "api": "openai",
+        "default_base": "https://api.venice.ai/api/v1",
+        "key_env": ("METAMORPH_API_KEY", "VENICE_API_KEY"),
+        "model_env": ("METAMORPH_MODEL", "VENICE_MODEL"),
+        "base_env": ("METAMORPH_BASE_URL", "VENICE_BASE_URL"),
+    },
 }
 
 TEMPLATE_FILES = [
@@ -849,6 +893,117 @@ def cmd_kev(args):
     return 0
 
 
+# --------------------------------------------------------------------------- providers
+
+
+class ProviderError(Exception):
+    pass
+
+
+def _first_env(names):
+    for name in names:
+        value = os.environ.get(name)
+        if value:
+            return value
+    return None
+
+
+def resolve_provider(provider, base_url=None, model=None, api_key=None):
+    if provider not in PROVIDERS:
+        raise ProviderError("unknown provider: %s (choose %s)" %
+                            (provider, ", ".join(sorted(PROVIDERS))))
+    meta = PROVIDERS[provider]
+    resolved_base = base_url or _first_env(meta["base_env"]) or meta["default_base"]
+    resolved_model = model or _first_env(meta["model_env"])
+    resolved_key = api_key or _first_env(meta["key_env"])
+    if not resolved_model:
+        raise ProviderError("no model: pass --model or set %s" %
+                            " / ".join(meta["model_env"]))
+    return {
+        "provider": provider,
+        "api": meta["api"],
+        "base_url": resolved_base.rstrip("/"),
+        "model": resolved_model,
+        "api_key": resolved_key,
+    }
+
+
+def call_provider(config, system, prompt, temperature=0.4, max_tokens=4096, timeout=600):
+    provider = config["provider"]
+    api = config.get("api", provider)
+    base = config["base_url"]
+    key = config.get("api_key")
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if api == "openai":
+        url = base + "/chat/completions"
+        body = {
+            "model": config["model"],
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": float(temperature),
+            "max_tokens": int(max_tokens),
+        }
+        if key:
+            headers["Authorization"] = "Bearer " + key
+    elif api == "anthropic":
+        url = base + ("/messages" if base.endswith("/v1") else "/v1/messages")
+        body = {
+            "model": config["model"],
+            "system": system,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": float(temperature),
+            "max_tokens": int(max_tokens),
+        }
+        if key:
+            headers["x-api-key"] = key
+        headers["anthropic-version"] = "2023-06-01"
+    else:
+        raise ProviderError("unsupported provider: %s" % provider)
+    request = urllib.request.Request(
+        url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:500]
+        raise ProviderError("HTTP %s from %s: %s" % (exc.code, url, detail))
+    except urllib.error.URLError as exc:
+        raise ProviderError("cannot reach %s: %s" % (url, exc.reason))
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise ProviderError("provider returned non-JSON: %s" % raw[:300])
+    if api == "openai":
+        choices = data.get("choices") or []
+        message = (choices[0] or {}).get("message", {}) if choices else {}
+        text = message.get("content", "")
+        if isinstance(text, list):
+            text = "".join(str(part.get("text", "")) if isinstance(part, dict) else str(part)
+                           for part in text)
+    else:
+        blocks = data.get("content") or []
+        text = "".join(str(block.get("text", "")) for block in blocks
+                       if isinstance(block, dict))
+    if not str(text).strip():
+        raise ProviderError("provider returned no text: %s" % raw[:300])
+    return {"text": str(text), "model": data.get("model", config["model"]),
+            "usage": data.get("usage", {}), "provider": provider, "url": url}
+
+
+def provider_table():
+    rows = []
+    for name, meta in PROVIDERS.items():
+        rows.append({
+            "provider": name,
+            "base_url": _first_env(meta["base_env"]) or meta["default_base"],
+            "model": _first_env(meta["model_env"]) or "",
+            "key": "set" if _first_env(meta["key_env"]) else "absent",
+        })
+    return rows
+
+
 # --------------------------------------------------------------------------- orchestration
 
 
@@ -993,8 +1148,28 @@ def mark_stage_complete(d, stage):
 
 
 def cmd_orchestrate(args):
-    d = Path(args.dir)
     action = args.action
+    if action == "providers":
+        rows = provider_table()
+        if getattr(args, "json", False):
+            print(json.dumps(rows, indent=2))
+        else:
+            print("%-10s %-34s %-28s %s" % ("PROVIDER", "BASE URL", "MODEL", "KEY"))
+            for row in rows:
+                print("%-10s %-34s %-28s %s" % (
+                    row["provider"], row["base_url"], row["model"] or "-", row["key"]))
+        return 0
+    if action == "ping":
+        try:
+            config = resolve_provider(args.provider, args.base_url, args.model, args.api_key)
+            result = call_provider(config, "You are a liveness probe.",
+                                   "Reply with the single word OK.",
+                                   max_tokens=8, timeout=args.timeout)
+        except ProviderError as exc:
+            die(str(exc), 1)
+        print("%s: %s" % (args.provider, result["text"].strip()[:200]))
+        return 0
+    d = Path(args.dir)
     if action == "init":
         data = orchestration_init(d, args.force)
         print("orchestration initialized: %d roles, %d stages" % (
@@ -1073,26 +1248,55 @@ def cmd_orchestrate(args):
         stage = detail
         prompt = role_brief(d, args.role, stage)
         started = time.time()
-        try:
-            if args.shell:
-                proc = subprocess.run(args.cmd, shell=True, input=prompt, text=True,
-                                      capture_output=True, timeout=args.timeout)
-            else:
-                proc = subprocess.run(shlex.split(args.cmd), input=prompt, text=True,
-                                      capture_output=True, timeout=args.timeout)
-            rc, out, err = proc.returncode, proc.stdout, proc.stderr
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            rc, out, err = 1, "", str(exc)
+        provider_result = None
+        provider_config = None
+        if args.provider:
+            try:
+                provider_config = resolve_provider(args.provider, args.base_url, args.model,
+                                                   args.api_key)
+            except ProviderError as exc:
+                die(str(exc), 2)
+        cmd_label = args.cmd or ("provider:%s:%s" % (
+            args.provider, provider_config["model"] if provider_config else args.model))
+        if provider_config is not None:
+            try:
+                provider_result = call_provider(
+                    provider_config, "You are the %s agent in a METAMORPH campaign." % args.role,
+                    prompt, temperature=args.temperature, max_tokens=args.max_tokens,
+                    timeout=args.timeout)
+                rc, out, err = 0, provider_result["text"], ""
+            except ProviderError as exc:
+                rc, out, err = 1, "", str(exc)
+        else:
+            if not args.cmd:
+                die("pass --cmd or --provider", 2)
+            try:
+                if args.shell:
+                    proc = subprocess.run(args.cmd, shell=True, input=prompt, text=True,
+                                          capture_output=True, timeout=args.timeout)
+                else:
+                    proc = subprocess.run(shlex.split(args.cmd), input=prompt, text=True,
+                                          capture_output=True, timeout=args.timeout)
+                rc, out, err = proc.returncode, proc.stdout, proc.stderr
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                rc, out, err = 1, "", str(exc)
         elapsed = round(time.time() - started, 2)
         agents_dir = d / "agents"
         agents_dir.mkdir(exist_ok=True)
         log = agents_dir / ("%s-%s-%s.log" % (args.role, stage, now_iso().replace(":", "")))
         log.write_text("PROMPT\n%s\nSTDOUT\n%s\nSTDERR\n%s\n" % (prompt, out, err),
                        encoding="utf-8")
+        response_path = None
+        if provider_result is not None:
+            response_path = agents_dir / ("%s-%s-%s-response.md" % (
+                args.role, stage, now_iso().replace(":", "")))
+            response_path.write_text(provider_result["text"] + "\n", encoding="utf-8")
         with (d / "agents.jsonl").open("a", encoding="utf-8") as fh:
             fh.write(json.dumps({"at": now_iso(), "role": args.role, "stage": stage,
-                                 "cmd": args.cmd, "exit": rc, "seconds": elapsed,
-                                 "log": str(log.relative_to(d))}) + "\n")
+                                 "cmd": cmd_label, "exit": rc, "seconds": elapsed,
+                                 "log": str(log.relative_to(d)),
+                                 "response": str(response_path.relative_to(d))
+                                 if response_path else None}) + "\n")
         release_role(data, args.role, "done" if rc == 0 else "blocked")
         orchestration_save(d, data)
         completed = False
@@ -1953,11 +2157,29 @@ def build_parser():
     op.add_argument("--stage", required=True)
     op.set_defaults(func=cmd_orchestrate)
 
+    oprov = osub.add_parser("providers", help="show configured model providers")
+    oprov.add_argument("--json", action="store_true")
+    oprov.set_defaults(func=cmd_orchestrate)
+
+    oping = osub.add_parser("ping", help="verify a provider endpoint and model")
+    oping.add_argument("--provider", default="openai", choices=sorted(PROVIDERS))
+    oping.add_argument("--model")
+    oping.add_argument("--base-url")
+    oping.add_argument("--api-key")
+    oping.add_argument("--timeout", type=int, default=60)
+    oping.set_defaults(func=cmd_orchestrate)
+
     orun = osub.add_parser("run", help="lease, execute an agent command, gate the result")
     orun.add_argument("dir")
     orun.add_argument("--role", required=True)
     orun.add_argument("--stage")
-    orun.add_argument("--cmd", required=True)
+    orun.add_argument("--cmd")
+    orun.add_argument("--provider", choices=sorted(PROVIDERS))
+    orun.add_argument("--model")
+    orun.add_argument("--base-url")
+    orun.add_argument("--api-key")
+    orun.add_argument("--temperature", type=float, default=0.4)
+    orun.add_argument("--max-tokens", type=int, default=4096)
     orun.add_argument("--shell", action="store_true")
     orun.add_argument("--lease", type=int, default=120)
     orun.add_argument("--timeout", type=int, default=3600)

@@ -176,8 +176,13 @@ from/to, stage, summary, and evidence path in `handoffs.jsonl`. `prompt` prints 
 brief, and `run` claims, feeds the brief on stdin to an operator-supplied command, logs
 prompt/stdout/stderr/exit/time, releases the lease, and advances only when the stage gates
 pass. A failed command or a stage whose artifacts do not pass leaves the campaign blocked.
-The full protocol, including fan-out, verifier veto, and anti-patterns, is
-`references/multi-agent.md`.
+`run --provider <name>` calls a real endpoint instead of a command; supported providers are
+openai, anthropic, ollama, lmstudio, openrouter, and venice. The reply is saved under
+`agents/` and recorded in `agents.jsonl`. Provider mode is one-shot: it reasons and returns
+text, but does not edit the dossier. Use `--cmd` for a tool-using agent.
+`orchestrate providers` lists resolved endpoints and key presence; `orchestrate ping` verifies
+one endpoint and model. The full protocol, including fan-out, verifier veto, and anti-patterns,
+is `references/multi-agent.md`.
 
 ## 9. What is deliberately not automated
 

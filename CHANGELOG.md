@@ -3,6 +3,29 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.1.0] - 2026-12-20
+
+### Added
+
+- Provider adapters for orchestration: `openai`, `anthropic`, `ollama`, `lmstudio`,
+  `openrouter`, and `venice`. OpenAI-compatible endpoints use `/chat/completions`; Anthropic
+  uses the native `/v1/messages` API with the required version header.
+- `orchestrate providers` lists resolved base URLs, models, and key presence without
+  revealing secrets. `orchestrate ping` verifies one endpoint and model with a one-word probe.
+- `orchestrate run --provider ... --model ...` sends the full role brief, saves the reply to
+  `agents/<role>-<stage>-response.md`, records it in `agents.jsonl`, and advances only when
+  the stage gates pass.
+- Environment resolution: flags first, then `METAMORPH_*`, then provider-specific variables
+  (`OPENAI_*`, `ANTHROPIC_*`, `OLLAMA_*`, `LMSTUDIO_*`, `OPENROUTER_*`, `VENICE_*`).
+- Tests use a local OpenAI-compatible and Anthropic-compatible HTTP server; both response
+  shapes and the orchestration path are exercised.
+
+### Changed
+
+- README and bootstrap docs now show provider-backed orchestration.
+- `references/multi-agent.md` documents provider mode and its one-shot semantics.
+- Tests are 40; references remain 25.
+
 ## [1.0.0] - 2026-12-20
 
 ### Added

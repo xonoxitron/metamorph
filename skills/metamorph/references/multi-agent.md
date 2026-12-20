@@ -103,7 +103,27 @@ exits. A successful command that leaves bad artifacts still fails.
 
 ---
 
-## 7. Security boundaries
+## 7. Real model providers
+
+`orchestrate run` can call a provider directly:
+
+```bash
+orchestrate providers
+orchestrate ping --provider openai --model gpt-4.1-mini
+orchestrate run <dossier> --role analyst --stage A --provider openai --model gpt-4.1-mini
+```
+
+Supported values: `openai`, `anthropic`, `ollama`, `lmstudio`, `openrouter`, `venice`.
+The OpenAI family speaks `/chat/completions`; Anthropic speaks `/v1/messages`. Base URL,
+model, and key resolve from flags first, then `METAMORPH_*`, then the provider's own
+environment variable. Keys are never written to the dossier or the log.
+
+Provider mode is one-shot reasoning: the reply is saved to `agents/<role>-<stage>-response.md`
+and recorded in `agents.jsonl`, but the model cannot edit files by itself. The stage advances
+only if the artifacts already pass the gates. For a tool-using agent, use `--cmd` with that
+agent's CLI; it receives the same brief on stdin and can write the dossier.
+
+## 8. Security boundaries
 
 1. The agent command is operator-supplied. It runs with the operator's privileges. Do not
    feed it untrusted input.
@@ -115,7 +135,7 @@ exits. A successful command that leaves bad artifacts still fails.
 
 ---
 
-## 8. Failure modes
+## 9. Failure modes
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -129,7 +149,7 @@ exits. A successful command that leaves bad artifacts still fails.
 
 ---
 
-## 9. Anti-patterns
+## 10. Anti-patterns
 
 | Anti-pattern | Symptom | Correction |
 |---|---|---|
@@ -143,7 +163,7 @@ exits. A successful command that leaves bad artifacts still fails.
 
 ---
 
-## 10. When not to orchestrate
+## 11. When not to orchestrate
 
 A one-hour authenticated parameter bug does not need seven roles. Orchestration pays when the
 campaign is long, the surface is broad, the verifier must be independent, or several
