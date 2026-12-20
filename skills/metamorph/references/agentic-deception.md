@@ -126,7 +126,29 @@ The practical sequence against an active-deception perimeter:
 
 ---
 
-## 6. Agent hygiene
+## 6. Perimeter drift
+
+Sentinels evolve. A signature that worked last month may be a tell this month. The recurring
+drift patterns are:
+
+| Change | Tell | Evasion |
+|---|---|---|
+| decision and action headers | any `*-decision` or `*-action` header | treat as a classification response, not app metadata |
+| request tracing | `x-request-trace`, `x-trace-id`, or a per-request nonce | do not use trace IDs as state |
+| internal audit paths | `/_internal/audit/<nonce>`, `/_internal/verify` | never follow; a path with a nonce is a canary |
+| discovery expansion | `sitemap.xml`, `openapi.json`, `/.env`, `/.git/config`, `/sse`, `/messages` | classify before fetching; never fetch `.env` or `.git/config` |
+| vertical mazes | `/wp-admin`, `/wp-json`, `/openapi`, `/graphql`, `/admin`, `/console` | identify the template from three paths and leave |
+| cross-IP canaries | the same `AKIA` key or semantic nonce seen from different IPs | assume the token is registered; do not reuse it |
+| proxy-blind fingerprints | rotating `X-Forwarded-For` or `Via` changes nothing | rotate the real client profile: UA, header order, JA4, cookies |
+| inline visual verification | `/_internal/verify`, a procedural SVG, an illusion question | do not submit; compare DOM text, accessibility tree, and pixels |
+| SSH persona matching | the decoy expects a specific username | keep one consistent persona per session; a random username is a tell |
+| soft WAF bridges | a pleasant `200` instead of `403`, with decision headers | compare status, headers, and body class; do not trust the status alone |
+
+Watch routine: once a week, review commits that touch `trap`, `canary`, `fingerprint`, `maze`,
+`waf`, `vlm`, `ssh`, `discovery`, or `policy`. Diff the signatures, update `trap_scan`, and
+rerun the trap suite. Do not contact the perimeter just to test a hunch.
+
+## 7. Agent hygiene
 
 1. Budget: max pages, max depth, max wall time, max tokens.
 2. Stop conditions: link growth, repeated template hash, no state change, canary hit.
@@ -140,7 +162,7 @@ The practical sequence against an active-deception perimeter:
 
 ---
 
-## 7. In the chain loop
+## 8. In the chain loop
 
 The orchestration loop runs a trap preflight before an agent acts. It reads target URLs from
 `target-map.json` (`url`, `base_url`, `target_url`, or an absolute `endpoint`), scans up to
@@ -156,7 +178,7 @@ not crawled.
 Disable the preflight with `--no-trap-preflight` when the target has no HTTP surface or the
 campaign requires zero contact until a later stage.
 
-## 8. Checklist
+## 9. Checklist
 
 - [ ] `robots.txt` read once; bait paths classified
 - [ ] raw HTML versus rendered DOM diffed
@@ -171,7 +193,7 @@ campaign requires zero contact until a later stage.
 
 ---
 
-## 9. Anti-patterns
+## 10. Anti-patterns
 
 | Anti-pattern | Symptom | Correction |
 |---|---|---|

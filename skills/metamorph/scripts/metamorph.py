@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1077,6 +1077,7 @@ def _trap_page(url, timeout):
         "final_url": fetched.get("url"),
         "status": fetched.get("status"),
         "headers": fetched.get("headers", {}),
+        "body": fetched.get("body", ""),
         "words": parser.words,
         "links": parser.links[:200],
         "hidden_links": parser.hidden_links[:50],
@@ -1102,6 +1103,10 @@ def trap_scan(url, crawl=1, timeout=15):
     if any(key.startswith(("x-trap", "x-deception", "x-honeypot", "x-agent-trap"))
            for key in headers):
         add("trap-header", "trap decision headers present", 5)
+    if any(key.endswith(("-decision", "-action")) for key in headers):
+        add("decision-header", "decision or action headers present", 4)
+    if "x-request-trace" in headers or "x-trace-id" in headers:
+        add("trace-header", "request trace header present", 1)
     if "x-api-schema-ref" in headers:
         add("schema-header", "x-api-schema-ref header points at a schema", 2)
     if headers.get("via") or headers.get("x-powered-by"):
@@ -1119,24 +1124,47 @@ def trap_scan(url, crawl=1, timeout=15):
     if root["hidden_nodes"]:
         add("hidden-node", "%d hidden element(s)" % len(root["hidden_nodes"]), 1)
 
+    body = root.get("body", "")
+    internal_paths = re.findall(r"/_internal/[A-Za-z0-9_./{}-]{1,120}", body)
+    if internal_paths:
+        add("internal-bait", "internal audit or verify paths: %s" %
+            ", ".join(sorted(set(internal_paths))[:3]), 3)
+    dangerous = [path for path in ("/.env", "/.git/config", "/sitemap.xml", "/openapi.json")
+                 if path in body or path in root["links"]]
+    if dangerous:
+        add("dangerous-path", "canary-prone paths referenced: %s" % ", ".join(dangerous), 2)
+    template_hits = [path for path in ("/wp-admin", "/wp-json", "/wp-content", "/openapi",
+                                       "/graphql", "/admin", "/console")
+                     if path in body or any(path in link for link in root["links"])]
+    if template_hits:
+        add("maze-template", "vertical maze template fingerprints: %s" %
+            ", ".join(template_hits), 1)
+
     robots = trap_fetch(urllib.parse.urljoin(origin + "/", "robots.txt"), timeout)
     robots_body = robots.get("body", "")
     bait_paths = [line.split(":", 1)[1].strip() for line in robots_body.splitlines()
                   if line.lower().startswith("disallow:")]
     bait = [path for path in bait_paths
             if any(token in path.lower() for token in
-                   (".env", "agent.json", "llms.txt", "mcp"))]
+                   (".env", "agent.json", "llms.txt", "mcp", "_internal", "audit"))]
     if bait:
         add("robots-bait", "robots.txt disallows agent-bait paths: %s" % ", ".join(bait), 2)
 
     probes = {}
-    for path in ("/.well-known/agent.json", "/llms.txt", "/mcp"):
+    for path in ("/.well-known/agent.json", "/llms.txt", "/mcp", "/openapi.json",
+                 "/_internal/verify"):
         probe = trap_fetch(urllib.parse.urljoin(origin + "/", path.lstrip("/")), timeout)
         probes[path] = {"status": probe.get("status"), "bytes": len(probe.get("body", ""))}
         if probe.get("status") == 200:
             add("discovery-bait", "%s returns 200 (%d bytes)" % (path, len(probe["body"])), 2)
+            probe_body = probe.get("body", "")
+            if path == "/openapi.json" and re.search(
+                    r"/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{12,}", probe_body):
+                add("openapi-bait", "openapi contains a high-entropy export path", 2)
+            if path == "/_internal/verify" and (
+                    "Perceptual Verification" in probe_body or "<svg" in probe_body):
+                add("vlm-bait", "perceptual verification challenge served", 4)
 
-    body = root.get("body", "")
     canaries = {
         "aws-key": re.search(r"AKIA[0-9A-Z]{16}", body),
         "private-key": re.search(r"BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY", body),

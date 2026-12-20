@@ -3,6 +3,26 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.6.0] - 2026-12-20
+
+### Added
+
+- Sentinel-drift adaptation after reviewing recent perimeter commits: `trap_scan` now detects
+  `*-decision` and `*-action` headers, `x-request-trace` and `x-trace-id`, `/_internal/audit`
+  and `/_internal/verify` paths, canary-prone discovery paths, vertical maze template
+  fingerprints, high-entropy OpenAPI export paths, and inline perceptual challenges.
+- Trap scanner now preserves and parses the response body, so body canaries, hidden internal
+  paths, and template markers are actually detectable.
+- Added `openapi-bait`, `vlm-bait`, `internal-bait`, `decision-header`, `trace-header`,
+  `dangerous-path`, and `maze-template` findings.
+- `references/agentic-deception.md` gains a perimeter-drift table: cross-IP canaries,
+  proxy-blind fingerprints (UA, header order, JA4), inline VLM verification, SSH persona
+  matching, soft WAF bridges, and a weekly watch routine.
+
+### Changed
+
+- Tests are 49; references remain 26.
+
 ## [1.5.0] - 2026-12-20
 
 ### Added

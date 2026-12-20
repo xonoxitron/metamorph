@@ -358,11 +358,13 @@ class TrapTests(unittest.TestCase):
                             '<a href="/visible">visible</a>'
                             '<a href="/maze" aria-hidden="true" '
                             'style="position:absolute;left:-9999px">hidden</a>'
+                            '<p>audit /_internal/audit/abc123def456 and /_internal/verify</p>'
                             + "".join('<a href="/p%d">p</a>' % i for i in range(12))
                             + '</body></html>')
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html")
                     self.send_header("X-Trap-Decision", "tarpit")
+                    self.send_header("X-Request-Trace", "trace-1")
                 elif self.path == "/robots.txt":
                     body = "User-agent: *\nDisallow: /.well-known/agent.json\nDisallow: /llms.txt\n"
                     self.send_response(200)
@@ -398,6 +400,8 @@ class TrapTests(unittest.TestCase):
         self.assertEqual(report["verdict"], "agent-trap-likely")
         kinds = {f["kind"] for f in report["findings"]}
         self.assertIn("trap-header", kinds)
+        self.assertIn("decision-header", kinds)
+        self.assertIn("internal-bait", kinds)
         self.assertIn("hidden-comment", kinds)
         self.assertIn("hidden-link", kinds)
 
