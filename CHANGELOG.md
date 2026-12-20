@@ -10,6 +10,20 @@ SemVer.
 - Added the primary logo (`assets/logo.png`, 512 px transparent) with a 1024 px master,
   and made it the README hero image.
 
+## [0.2.1] - 2026-12-20
+
+### Fixed
+
+- Repaired the sink-trace table in the example dossier: the `in[0] << 8 | in[1]` code span
+  contained an unescaped pipe and the row had spilled into a fifth column.
+- Gave the README at-a-glance table a real header row instead of two empty cells.
+- Added a Markdown table-integrity check to repository CI: column counts, separator rows,
+  and unescaped pipes inside table code spans.
+
+### Changed
+
+- README logo enlarged to 320 px.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

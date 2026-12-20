@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.png" alt="METAMORPH logo" width="250">
+  <img src="assets/logo.png" alt="METAMORPH logo" width="320">
 </p>
 
 <p align="center">
@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-0.2.0-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.2.1-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -21,7 +21,7 @@
 
 **At a glance**
 
-| | |
+| Aspect | Detail |
 |---|---|
 | **What** | Nine-stage offensive loop: map → enumerate CVEs → quarantine PoCs → diff patches → model a primitive → exploit in a lab → rule out duplicates → prepare weapon/CVE → harden |
 | **Who** | Red teams, APT-simulation operators, bug-bounty hunters, exploit developers, vulnerability researchers |
@@ -330,8 +330,8 @@ No dependencies. Python 3.9+. Network responses cached under `~/.cache/metamorph
 
 - **16 unit tests**, network mocked, every gate tested to fail closed.
 - **13 strict gates** on the example dossier, plus `audit` at **100/100**.
-- **Repository checks**: skill structure and line budget, template/JSON validity, relative
-  links, secret scan, version consistency.
+- **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
+  table integrity, relative links, secret scan, version consistency.
 - **Real lab evidence**: ASan stack-buffer-overflow, ret2win to a controlled address,
   20/20 reliability on a clean build, regression proving the fix.
 - **CI**: Python 3.9 smoke + 3.12 full, toy-lab regression, dossier gates, audit.

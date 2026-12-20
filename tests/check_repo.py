@@ -129,6 +129,58 @@ def check_assets():
             err("README missing expected keyword: %s" % keyword)
 
 
+def check_tables():
+    """Detect broken Markdown tables: column drift and unescaped pipes in cells."""
+    for md in ROOT.rglob("*.md"):
+        if ".git" in md.parts:
+            continue
+        lines = md.read_text(encoding="utf-8").splitlines()
+        in_fence = False
+        table = []
+        start = 0
+
+        def split_cells(line):
+            s = line.strip()
+            if s.startswith("|"):
+                s = s[1:]
+            if s.endswith("|"):
+                s = s[:-1]
+            return re.split(r"(?<!\\)\|", s)
+
+        def flush():
+            nonlocal table, start
+            if not table:
+                return
+            counts = [len(split_cells(line)) for line in table]
+            if len(set(counts)) != 1:
+                err("broken table at %s:%d (column counts %s)" % (md.relative_to(ROOT), start, counts))
+            if len(table) > 1:
+                sep = table[1].strip().strip("|").strip()
+                if not re.fullmatch(r"[ :|-]+", sep) or "-" not in sep:
+                    err("table at %s:%d has no separator row" % (md.relative_to(ROOT), start + 1))
+            for offset, line in enumerate(table):
+                for cell in re.finditer(r"`([^`]*)`", line):
+                    if "|" in cell.group(1) and "\\|" not in cell.group(1):
+                        err("unescaped pipe in table code span at %s:%d (breaks columns)"
+                            % (md.relative_to(ROOT), start + offset))
+            table = []
+
+        for i, line in enumerate(lines, 1):
+            if line.strip().startswith("```"):
+                flush()
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            if line.lstrip().startswith("|"):
+                if not table:
+                    start = i
+                table.append(line)
+            else:
+                flush()
+        flush()
+
+
 def check_secrets():
     patterns = {
         "aws_access_key": re.compile(r"AKIA[0-9A-Z]{16}"),
@@ -158,12 +210,13 @@ def main():
     check_links()
     check_versions()
     check_assets()
+    check_tables()
     check_secrets()
     if errors:
         for e in errors:
             print("FAIL %s" % e)
         return 1
-    print("OK: skill structure, templates, JSON, links, versions, assets, secrets")
+    print("OK: skill structure, templates, JSON, links, versions, assets, tables, secrets")
     return 0
 
 

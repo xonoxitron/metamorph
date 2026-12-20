@@ -39,7 +39,7 @@ uses `out->len` directly as a write length.
 
 | Step | Location | Transformation | Attacker control |
 |---|---|---|---|
-| 1 | `morphd.c:34` | `len = (in[0] << 8) | in[1]` | full (both bytes) |
+| 1 | `morphd.c:34` | `len = (in[0] << 8) \| in[1]` | full (both bytes) |
 | 2 | `morphd.c:37` | reject if `n - 2 < len` | attacker can satisfy by sending `len` bytes |
 | 3 | `morphd.c:40` | `memcpy(out->data, in + 2, len)` into 256-byte member | full (length and contents) |
 
