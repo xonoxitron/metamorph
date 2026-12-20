@@ -42,3 +42,4 @@ chain-report.json
 verifier-report.json
 variant-candidates.json
 trap-report.json
+trap-preflight.json

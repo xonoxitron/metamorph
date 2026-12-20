@@ -410,6 +410,25 @@ class TrapTests(unittest.TestCase):
             self.assertEqual(json.loads(out.read_text())["schema"],
                              "metamorph/trap-report@1")
 
+    def test_preflight_writes_suite_and_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            target = json.loads((d / "target-map.json").read_text(encoding="utf-8"))
+            target["url"] = self.url
+            (d / "target-map.json").write_text(json.dumps(target), encoding="utf-8")
+            reports = mm.preflight_traps(d)
+            self.assertEqual(len(reports), 1)
+            self.assertEqual(reports[0]["verdict"], "agent-trap-likely")
+            self.assertTrue((d / "trap-preflight.json").exists())
+
+    def test_trap_scan_tool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            result, _ = mm.execute_tool(d, "trap_scan", {"url": self.url})
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["verdict"], "agent-trap-likely")
+            self.assertTrue((d / "trap-report.json").exists())
+
 
 class ProviderTests(unittest.TestCase):
     @classmethod

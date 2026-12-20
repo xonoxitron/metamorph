@@ -3,6 +3,24 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.4.0] - 2026-12-20
+
+### Added
+
+- Trap preflight in the orchestration loop: `agent`, `swarm`, and `run` read target URLs from
+  `target-map.json`, scan up to three of them, write `trap-preflight.json`, record verdicts in
+  memory, and inject the result into the agent prompt. A likely trap adds an explicit warning.
+- `trap_scan` is now a native agent tool. The model can probe an unfamiliar URL during the
+  loop; the result is written to `trap-report.json` and memory.
+- `--no-trap-preflight` disables the automatic scan when the target has no HTTP surface or
+  zero contact is required.
+- Hidden links are inventoried but not crawled, so the scanner does not walk the bait itself.
+
+### Changed
+
+- References remain 26; tests are 48. Runtime, deception reference, dossier format, and
+  quality bar updated.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added

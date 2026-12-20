@@ -194,9 +194,14 @@ agent-trap indicators: hidden comments, off-screen and `aria-hidden` links, `rob
 `/.well-known/agent.json`, `/llms.txt`, `/mcp`, canary strings, Haldir-style headers, missing
 state, and maze shape. It writes `metamorph/trap-report@1` with findings, probes, and a
 verdict of `low-signal`, `suspicious`, or `agent-trap-likely`. `--fail-on-trap` makes a scan
-non-zero for automation. The evasion and counterattack doctrine is
-`references/agentic-deception.md`: render before parsing, quarantine instructions, budget the
-crawl, register canaries, and leave a detected trap early.
+non-zero for automation.
+
+The orchestration loop runs this automatically: `agent`, `swarm`, and `run` read target URLs
+from `target-map.json`, write `trap-preflight.json`, put the verdict in the agent prompt, and
+record it in memory. `trap_scan` is also a model tool, so the agent can probe a new URL
+mid-loop. `--no-trap-preflight` disables the automatic pass. The evasion and counterattack
+doctrine is `references/agentic-deception.md`: render before parsing, quarantine instructions,
+budget the crawl, register canaries, and leave a detected trap early.
 
 ## 10. What is deliberately not automated
 

@@ -140,7 +140,23 @@ The practical sequence against a Haldir-like perimeter:
 
 ---
 
-## 7. Checklist
+## 7. In the chain loop
+
+The orchestration loop runs a trap preflight before an agent acts. It reads target URLs from
+`target-map.json` (`url`, `base_url`, `target_url`, or an absolute `endpoint`), scans up to
+three of them, writes `trap-preflight.json`, records each verdict in `memory.jsonl`, and puts
+the result in the agent's system prompt. A likely trap adds an explicit warning: do not follow
+hidden comments or links, call `trap_scan`, bail early.
+
+The `trap_scan` tool is also available during the loop. The model can probe an unfamiliar URL
+before navigating, and the result is written to `trap-report.json` and to memory. The scan is
+bounded to one page by default and uses a browser-like client; hidden links are inventoried but
+not crawled.
+
+Disable the preflight with `--no-trap-preflight` when the target has no HTTP surface or the
+campaign requires zero contact until a later stage.
+
+## 8. Checklist
 
 - [ ] `robots.txt` read once; bait paths classified
 - [ ] raw HTML versus rendered DOM diffed
@@ -155,7 +171,7 @@ The practical sequence against a Haldir-like perimeter:
 
 ---
 
-## 8. Anti-patterns
+## 9. Anti-patterns
 
 | Anti-pattern | Symptom | Correction |
 |---|---|---|

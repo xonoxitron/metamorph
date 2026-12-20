@@ -24,6 +24,7 @@ dossiers/<slug>/
 ├── memory.jsonl                 # machine-readable lessons and dead ends
 ├── verifier-report.json         # adversarial verifier output
 ├── trap-report.json             # honeypot and agent-trap scan (optional)
+├── trap-preflight.json          # automatic trap scan before orchestration
 ├── lab-validation.md            # O
 ├── novelty-dossier.md           # R
 ├── weaponization.md             # P (weapon track)
