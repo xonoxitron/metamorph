@@ -3,6 +3,26 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [0.7.0] - 2026-12-20
+
+### Added
+
+- Campaign state machine: `status`, `next`, and `run` evaluate each stage against its gates,
+  advance only when they pass, record history, and expose blocking gates. The Model stage now
+  has a distinct `M2` key, and older manifests migrate on read.
+- `hypotheses` gate: a dossier cannot reach Observe without at least one testable hypothesis.
+  Strict validation is now 14 gates.
+- Variant engine: `variant <dir> --path <src>` searches source for root-cause identifiers or
+  a literal/regex query, writes `variant-candidates.json`, and records per-pattern counts.
+- Harness self-evaluation: `eval` runs doctor, tests, repo checks, example gates, audit, toy
+  regression, and the variant engine into a weighted score with a 90/100 threshold.
+- `docs/runtime.md`: state machine, variant discipline, eval, operator loop, failure modes.
+
+### Changed
+
+- Stage keys are `M, E, T, A, M2, O, R, P, H`; stage order and gates are explicit in code.
+- README CLI reference, artifact tree, quality bar, and gate counts updated.
+
 ## [0.6.0] - 2026-12-20
 
 ### Added

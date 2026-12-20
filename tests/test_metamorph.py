@@ -43,6 +43,9 @@ def fill_dossier(d):
     (d / "root-cause.md").write_text(
         "# Root cause\n\n## Statement\n\nacme-gw 4.2.1 trusts frame.len without a bounds check.\n",
         encoding="utf-8")
+    (d / "hypotheses.json").write_text(json.dumps({"hypotheses": [
+        {"id": "H-001", "statement": "oversized frame overflows the destination", "primitive": "oob_write"}
+    ]}), encoding="utf-8")
     (d / "lab-validation.md").write_text(
         "# Lab validation\n\n## Environment\n\nDebian 12, ASan build.\n\n"
         "## Reproducer\n\n`./morphd < trigger.bin`\n\n"
@@ -173,6 +176,60 @@ class NoveltyParseTests(unittest.TestCase):
         self.assertEqual(rows, 3)
         self.assertIn("nvd", sources)
         self.assertIn("osv", sources)
+
+
+class CampaignTests(unittest.TestCase):
+    def test_next_blocks_on_empty_dossier(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "acme"
+            mm.main(["init", str(d), "--name", "acme"])
+            self.assertEqual(mm.main(["next", str(d)]), 1)
+
+    def test_run_all_advances_complete_dossier(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+            self.assertEqual(mm.main(["next", str(d)]), 0)
+            self.assertEqual(mm.main(["run", str(d), "--all"]), 0)
+            manifest = json.loads((d / "dossier.json").read_text(encoding="utf-8"))
+            self.assertTrue(all(v == "complete" for v in manifest["stages"].values()))
+            self.assertEqual(len(manifest["history"]), len(mm.STAGES))
+
+    def test_status_reports_missing_gates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "acme"
+            mm.main(["init", str(d), "--name", "acme"])
+            rows = mm.stage_rows(d)
+            self.assertEqual(rows[0]["key"], "M")
+            self.assertIn("scope", rows[0]["missing"])
+
+
+class VariantTests(unittest.TestCase):
+    def test_find_variants_literal_and_regex(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            src.mkdir()
+            (src / "a.c").write_text("void f(void) { danger_copy(x); }\n", encoding="utf-8")
+            (src / "b.c").write_text("void g(void) { safe_copy(x); }\n", encoding="utf-8")
+            res = mm.find_variants(src, ["danger_copy"])
+            self.assertEqual(len(res["matches"]), 1)
+            self.assertEqual(res["matches"][0]["line"], 1)
+            res2 = mm.find_variants(src, [r"danger_(copy|move)"], regex=True)
+            self.assertEqual(len(res2["matches"]), 1)
+
+    def test_variant_command_writes_candidates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+            src = Path(tmp) / "src"
+            src.mkdir()
+            (src / "a.c").write_text("void f(void) { danger_copy(x); }\n", encoding="utf-8")
+            rc = mm.main(["variant", str(d), "--path", str(src),
+                          "--query", "danger_copy", "--json"])
+            self.assertEqual(rc, 0)
+            out = json.loads((d / "variant-candidates.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(out["matches"]), 1)
+            self.assertEqual(out["schema"], "metamorph/variant-candidates@1")
 
 
 class KevTests(unittest.TestCase):

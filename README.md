@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-0.6.0-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.7.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -126,9 +126,9 @@ flowchart LR
 | **P · Prepare** | How is it delivered and disclosed? | `weaponization.md`, `cve-request.json` | burn list + CVE 5.1 |
 | **H · Harden** | What proves the fix, what detects the bug? | `detection/`, `90-regression/` | fails pre-patch, passes post-patch |
 
-`metamorph validate --strict` enforces **13 gates**: the nine stages plus manifest,
-weapon-track depth, reliability N ≥ 20, and a parseable CVSS 4.0 vector. A dossier that
-skips a step cannot be certified, and a crash cannot be sold as an exploit.
+`metamorph validate --strict` enforces **14 gates**: the nine stages plus manifest,
+hypotheses, weapon-track depth, reliability N ≥ 20, and a parseable CVSS 4.0 vector. A
+dossier that skips a step cannot be certified, and a crash cannot be sold as an exploit.
 
 ---
 
@@ -200,7 +200,7 @@ python3 skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier 
 python3 skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 ```
 
-Expected: `PASS` from the regression, **13/13 gates**, audit **100/100**. The example is
+Expected: `PASS` from the regression, **14/14 gates**, audit **100/100**. The example is
 synthetic and labelled as such.
 
 ---
@@ -240,6 +240,8 @@ dossiers/<slug>/
 ├── poc-provenance.json    # quarantine: URL, SHA-256, lint, IOCs
 ├── root-cause.md          # annotated diff, sink trace, incomplete-fix analysis
 ├── hypotheses.json        # primitive, oracle, strategy, status
+├── lateral-log.md         # ideation ledger
+├── variant-candidates.json # variant engine output (optional)
 ├── lab-validation.md      # reproducer, raw sanitizer output, rung, reliability
 ├── novelty-dossier.md     # sweep log, nearest prior art, verdict + confidence
 ├── weaponization.md       # delivery, evasion, C2, persistence, ATT&CK, burn list
@@ -351,7 +353,12 @@ survives review.
 |---|---|
 | `doctor` | verify install: Python, templates, references, cache |
 | `init <dir> --name <slug>` | scaffold a dossier from the templates |
-| `validate <dir> [--strict]` | enforce 13 gates; non-zero exit on failure |
+| `validate <dir> [--strict]` | enforce 14 gates; non-zero exit on failure |
+| `status <dir>` | campaign stage table: status and blocking gates |
+| `next <dir>` | show the next stage and what is missing |
+| `run <dir> [--all]` | advance the state machine when stage gates pass |
+| `variant <dir> --path <src>` | search source for root-cause variants; writes `variant-candidates.json` |
+| `eval` | harness self-evaluation scorecard |
 | `audit <dir> [--min-score 90]` | weighted offensive-quality audit (rung, reliability, burn list, ATT&CK, novelty) |
 | `fetch <url> --out <dir>` | quarantined download + SHA-256 + provenance + lint |
 | `lint <path>` | static PoC triage (`curl\|bash`, eval, miners, beacons, blobs) |
@@ -366,13 +373,13 @@ No dependencies. Python 3.9+. Network responses cached under `~/.cache/metamorph
 
 ## Quality bar
 
-- **20 unit tests**, network mocked, every gate tested to fail closed.
-- **13 strict gates** on the example dossier, plus `audit` at **100/100**.
+- **25 unit tests**, network mocked, every gate tested to fail closed.
+- **14 strict gates** on the example dossier, plus `audit` at **100/100**.
 - **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
   table integrity, relative links, secret scan, version consistency.
 - **Real lab evidence**: ASan stack-buffer-overflow, ret2win to a controlled address,
   20/20 reliability on a clean build, regression proving the fix.
-- **CI**: Python 3.9 smoke + 3.12 full, toy-lab regression, dossier gates, audit.
+- **CI**: Python 3.9 smoke + 3.12 full, toy-lab regression, dossier gates, audit, self-eval.
 
 Run it yourself:
 
@@ -394,18 +401,19 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 │   ├── SKILL.md                  # loop, hard rules, stage checklists, model fit
 │   ├── references/               # 23 deep playbooks (the product)
 │   ├── assets/templates/         # 15 dossier templates
-│   └── scripts/metamorph.py      # stdlib CLI: doctor/init/validate/audit/fetch/lint/query/render/score/kev
+│   └── scripts/metamorph.py      # stdlib CLI: doctor/init/validate/status/next/run/variant/eval/audit/fetch/lint/query/render/score/kev
 ├── examples/toy-lab/             # synthetic target + fully worked dossier
 ├── docs/
 │   ├── bootstrap.md              # providers, models, install, troubleshooting
 │   ├── bootstrap-prompt.md       # copy-paste agent prompts
+│   ├── runtime.md                # campaign state machine, variant engine, eval
 │   └── dossier-format.md         # artifact contract and gates
 ├── bootstrap.sh                  # install into claude/codex/hermes, run doctor
 ├── assets/
 │   ├── logo.png                  # primary logo (512 px, transparent)
 │   ├── logo-1024.png             # high-res master for releases/social
 │   └── banner.svg                # wordmark banner
-├── tests/                        # 20 unit tests + repo/secret/link checks
+├── tests/                        # 25 unit tests + repo/secret/link checks
 └── .github/workflows/ci.yml      # tests, checks, regression, gates, audit
 ```
 

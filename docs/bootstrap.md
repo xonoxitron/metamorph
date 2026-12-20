@@ -121,7 +121,7 @@ python3 skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier 
 python3 skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 ```
 
-The dossier should report **13/13 gates** and an audit score of **100/100**.
+The dossier should report **14/14 gates** and an audit score of **100/100**.
 
 ---
 

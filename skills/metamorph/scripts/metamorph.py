@@ -21,7 +21,9 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -29,12 +31,36 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
 CACHE = Path(os.environ.get("METAMORPH_CACHE", str(Path.home() / ".cache" / "metamorph")))
 UA = "metamorph/%s (authorized vulnerability research)" % VERSION
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+
+STAGES = [
+    ("M", "Map"),
+    ("E", "Enumerate"),
+    ("T", "Trace"),
+    ("A", "Analyze"),
+    ("M2", "Model"),
+    ("O", "Observe"),
+    ("R", "Rule out"),
+    ("P", "Prepare"),
+    ("H", "Harden"),
+]
+STAGE_GATES = {
+    "M": ["manifest", "scope", "map"],
+    "E": ["intel"],
+    "T": ["provenance"],
+    "A": ["rootcause"],
+    "M2": ["hypotheses"],
+    "O": ["validation", "reliability"],
+    "R": ["novelty"],
+    "P": ["disclosure", "weapon", "cvss"],
+    "H": ["harden"],
+}
 
 TEMPLATE_FILES = [
     "00-scope.md",
@@ -145,7 +171,7 @@ def cmd_init(args):
             "created": now_iso(),
             "tool_version": VERSION,
             "target": {"name": "", "build": ""},
-            "stages": {k: "pending" for k in "METAMORPH"},
+            "stages": {key: "pending" for key, _ in STAGES},
             "artifacts": [],
             "verdict": {"result": "", "confidence": ""},
             "exploit": {"rung": 0, "reliability": "", "primitive": ""},
@@ -203,12 +229,13 @@ def check_dossier(d, strict=False):
 
     scope = read_text(d / "00-scope.md")
     scope_ok = bool(scope) and not has_placeholder(scope) and re.search(
-        r"Authorization reference[^:\n]*:\s*\S", scope) is not None
+        r"Authorization reference[^:\n]*:[ \t]*\S", scope) is not None
     add("scope", scope_ok, "authorization reference recorded" if scope_ok else "00-scope.md missing authorization reference or still scaffolded")
 
     tmap = load_json(d / "target-map.json")
-    tmap_ok = isinstance(tmap, dict) and bool(tmap.get("components"))
-    add("map", tmap_ok, "components inventoried" if tmap_ok else "target-map.json has no components")
+    tmap_ok = (isinstance(tmap, dict) and bool(tmap.get("components"))
+               and not has_placeholder(json.dumps(tmap)))
+    add("map", tmap_ok, "components inventoried" if tmap_ok else "target-map.json has no components or still scaffolded")
 
     cmap = load_json(d / "cve-map.json")
     kev = cmap.get("kev_sweep") if isinstance(cmap, dict) else None
@@ -245,6 +272,13 @@ def check_dossier(d, strict=False):
     rc = read_text(d / "root-cause.md")
     rc_ok = bool(re.search(r"^## Statement", rc, re.M)) and not has_placeholder(rc)
     add("rootcause", rc_ok, "falsifiable statement present" if rc_ok else "root-cause.md missing statement or still scaffolded")
+
+    hyp = load_json(d / "hypotheses.json")
+    hyp_ok = isinstance(hyp, dict) and any(
+        isinstance(h, dict) and str(h.get("statement", "")).strip()
+        for h in (hyp.get("hypotheses") or []))
+    add("hypotheses", hyp_ok, "at least one testable hypothesis" if hyp_ok
+        else "hypotheses.json missing a testable hypothesis")
 
     lab = read_text(d / "lab-validation.md")
     lab_ok = all(k in lab for k in ("## Environment", "## Reproducer", "## Reliability")) and "Success rate:" in lab \
@@ -312,6 +346,108 @@ def cmd_validate(args):
     print("validating %s" % d.resolve())
     failed = print_results(check_dossier(d, strict=args.strict))
     raise SystemExit(1 if failed else 0)
+
+
+# --------------------------------------------------------------------------- campaign
+
+
+def ensure_stages(manifest):
+    stages = manifest.setdefault("stages", {})
+    for key, _ in STAGES:
+        stages.setdefault(key, "pending")
+    return stages
+
+
+def stage_rows(d):
+    """Evaluate every stage against the current artifacts. Read-only."""
+    results = check_dossier(d, strict=True)
+    by_gate = {r["gate"]: r for r in results}
+    manifest = load_json(d / "dossier.json") or {}
+    stages = ensure_stages(manifest)
+    rows = []
+    for key, name in STAGES:
+        missing = [g for g in STAGE_GATES[key] if not by_gate.get(g, {}).get("ok")]
+        rows.append({
+            "key": key,
+            "name": name,
+            "status": stages.get(key, "pending"),
+            "ready": not missing,
+            "missing": missing,
+        })
+    return rows
+
+
+def write_manifest(d, manifest):
+    (d / "dossier.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
+def cmd_status(args):
+    d = Path(args.dir)
+    if not (d / "dossier.json").exists():
+        die("not a dossier: %s" % d)
+    rows = stage_rows(d)
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    print("%-4s %-10s %-11s %s" % ("ID", "STAGE", "STATUS", "MISSING GATES"))
+    for r in rows:
+        print("%-4s %-10s %-11s %s" % (r["key"], r["name"], r["status"],
+                                       ", ".join(r["missing"]) or "ready"))
+    done = sum(1 for r in rows if r["status"] == "complete")
+    print("\n%d/%d stages complete. Current: %s" % (
+        done, len(rows), next((r["name"] for r in rows if r["status"] != "complete"), "done")))
+    return 0
+
+
+def cmd_next(args):
+    d = Path(args.dir)
+    if not (d / "dossier.json").exists():
+        die("not a dossier: %s" % d)
+    rows = stage_rows(d)
+    current = next((r for r in rows if r["status"] != "complete"), None)
+    if current is None:
+        print("all stages complete")
+        return 0
+    print("stage: %s (%s)" % (current["name"], current["key"]))
+    if current["ready"]:
+        print("gates: ready; run `metamorph run %s` to advance" % d)
+        return 0
+    print("blocked by: %s" % ", ".join(current["missing"]))
+    return 1
+
+
+def cmd_run(args):
+    d = Path(args.dir)
+    if not (d / "dossier.json").exists():
+        die("not a dossier: %s" % d)
+    manifest = load_json(d / "dossier.json") or {}
+    stages = ensure_stages(manifest)
+    advanced = 0
+    while True:
+        rows = stage_rows(d)
+        current = next((r for r in rows if r["status"] != "complete"), None)
+        if current is None:
+            print("all stages complete")
+            break
+        if not current["ready"]:
+            stages[current["key"]] = "blocked"
+            write_manifest(d, manifest)
+            print("stage %s (%s) blocked by: %s" %
+                  (current["name"], current["key"], ", ".join(current["missing"])))
+            return 1
+        if args.dry_run:
+            print("stage %s (%s) ready" % (current["name"], current["key"]))
+            return 0
+        stages[current["key"]] = "complete"
+        manifest.setdefault("history", []).append(
+            {"stage": current["key"], "at": now_iso(), "action": "complete"})
+        write_manifest(d, manifest)
+        print("stage %s (%s) complete" % (current["name"], current["key"]))
+        advanced += 1
+        if not args.all:
+            break
+    print("%d stage(s) advanced" % advanced)
+    return 0
 
 
 # --------------------------------------------------------------------------- lint
@@ -598,10 +734,115 @@ def cmd_kev(args):
     return 0
 
 
+# --------------------------------------------------------------------------- variant
+
+
+COMMON_TOKENS = {
+    "memcpy", "memmove", "malloc", "calloc", "realloc", "free", "sizeof", "uint8_t",
+    "uint16_t", "uint32_t", "uint64_t", "int32_t", "size_t", "ssize_t", "struct",
+    "const", "return", "static", "void", "char", "true", "false", "null", "nullptr",
+}
+CODE_EXTS = (".c", ".h", ".cc", ".cpp", ".cxx", ".py", ".js", ".ts", ".go", ".rs",
+             ".java", ".php", ".rb", ".cs")
+
+
+def root_cause_tokens(text):
+    tokens = set()
+    for span in re.findall(r"`([^`]+)`", text):
+        for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", span):
+            if token.lower() not in COMMON_TOKENS and not token.lower().endswith(
+                    (".c", ".h", ".py", ".md", ".json")):
+                tokens.add(token)
+    return sorted(tokens)
+
+
+def find_variants(root, patterns, extensions=None, max_files=200, max_matches=200, regex=False):
+    """Search source files for literal or regex patterns. Returns a result dict."""
+    exts = tuple(extensions or CODE_EXTS)
+    compiled = []
+    for pattern in patterns:
+        try:
+            compiled.append((pattern, re.compile(pattern if regex else re.escape(pattern))))
+        except re.error as exc:
+            raise ValueError("invalid regex %r: %s" % (pattern, exc))
+    matches = []
+    files_scanned = 0
+    for path in sorted(Path(root).rglob("*")):
+        if files_scanned >= max_files or len(matches) >= max_matches:
+            break
+        if not path.is_file() or path.suffix.lower() not in exts:
+            continue
+        if any(part in {".git", "node_modules", "build", "dist", "__pycache__"} for part in path.parts):
+            continue
+        try:
+            if path.stat().st_size > 2 * 1024 * 1024:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        files_scanned += 1
+        for line_no, line in enumerate(text.splitlines(), 1):
+            for pattern, rx in compiled:
+                if rx.search(line):
+                    matches.append({
+                        "pattern": pattern,
+                        "file": str(path.relative_to(root)),
+                        "line": line_no,
+                        "snippet": line.strip()[:240],
+                    })
+                    if len(matches) >= max_matches:
+                        break
+            if len(matches) >= max_matches:
+                break
+    by_pattern = {}
+    for m in matches:
+        by_pattern[m["pattern"]] = by_pattern.get(m["pattern"], 0) + 1
+    return {
+        "root": str(Path(root).resolve()),
+        "files_scanned": files_scanned,
+        "patterns": patterns,
+        "counts": by_pattern,
+        "matches": matches,
+    }
+
+
+def cmd_variant(args):
+    d = Path(args.dir)
+    if not (d / "dossier.json").exists():
+        die("not a dossier: %s" % d)
+    src = Path(args.path)
+    if not src.exists():
+        die("source path not found: %s" % src, 2)
+    if args.query:
+        patterns = [args.query]
+    else:
+        patterns = root_cause_tokens(read_text(d / "root-cause.md"))
+    if not patterns:
+        die("no query and no identifiers found in root-cause.md; pass --query", 2)
+    exts = tuple(x.strip() for x in args.extensions.split(",")) if args.extensions else None
+    try:
+        result = find_variants(src, patterns, exts, max_files=args.max_files, regex=args.regex)
+    except ValueError as exc:
+        die(str(exc), 2)
+    result["schema"] = "metamorph/variant-candidates@1"
+    result["generated_at"] = now_iso()
+    out = d / "variant-candidates.json"
+    out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return 0
+    print("variant candidates: %d match(es) across %d file(s)" %
+          (len(result["matches"]), result["files_scanned"]))
+    for pattern, count in sorted(result["counts"].items(), key=lambda kv: -kv[1]):
+        print("  %-24s %d" % (pattern, count))
+    print("written: %s" % out)
+    return 0
+
+
 # --------------------------------------------------------------------------- doctor
 
 
-def cmd_doctor(args):
+def doctor_checks():
     import platform
 
     checks = []
@@ -613,7 +854,7 @@ def cmd_doctor(args):
     add("templates", TEMPLATES.is_dir() and all((TEMPLATES / n).exists() for n in TEMPLATE_FILES),
         str(TEMPLATES))
     refs = sorted((ROOT / "references").glob("*.md"))
-    add("references>=11", len(refs) >= 11, "%d playbook(s)" % len(refs))
+    add("references>=23", len(refs) >= 23, "%d playbook(s)" % len(refs))
     cache_ok = False
     try:
         CACHE.mkdir(parents=True, exist_ok=True)
@@ -625,7 +866,11 @@ def cmd_doctor(args):
         pass
     add("cache writable", cache_ok, str(CACHE))
     add("kernel", sys.platform != "", sys.platform)
+    return checks
 
+
+def cmd_doctor(args):
+    checks = doctor_checks()
     failed = 0
     for c in checks:
         status = "PASS" if c["ok"] else "FAIL"
@@ -637,6 +882,86 @@ def cmd_doctor(args):
     print("            hosted uncensored/abliterated model). See docs/bootstrap.md.")
     print("next:       python3 %s init dossiers/demo --name demo" % Path(__file__).name)
     return 1 if failed else 0
+
+
+# --------------------------------------------------------------------------- eval
+
+
+def cmd_eval(args):
+    checks = []
+    repo = REPO_ROOT if (REPO_ROOT / "tests").is_dir() else ROOT
+
+    def run_cmd(name, cmd, weight=10):
+        try:
+            proc = subprocess.run(cmd, cwd=str(repo), capture_output=True, text=True, timeout=180)
+            ok = proc.returncode == 0
+            detail = (proc.stdout or proc.stderr).strip().splitlines()
+            detail = detail[-1] if detail else "no output"
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            ok = False
+            detail = str(exc)
+        checks.append({"check": name, "ok": ok, "weight": weight, "detail": detail})
+
+    doctor = doctor_checks()
+    checks.append({"check": "doctor", "ok": all(c["ok"] for c in doctor), "weight": 10,
+                   "detail": "%d/%d checks" % (sum(1 for c in doctor if c["ok"]), len(doctor))})
+    py = sys.executable
+    cli = str(Path(__file__).resolve())
+    run_cmd("unit tests", [py, "-m", "unittest", "discover", "-s", "tests"], 15)
+    run_cmd("repo checks", [py, str(repo / "tests/check_repo.py")], 10)
+    run_cmd("example gates", [py, cli,
+                              "validate", str(repo / "examples/toy-lab/dossier"), "--strict"], 15)
+    run_cmd("example audit", [py, cli,
+                              "audit", str(repo / "examples/toy-lab/dossier")], 10)
+    run_cmd("toy regression", ["make", "-C", str(repo / "examples/toy-lab"), "regression"], 10)
+    run_cmd("cli version", [py, cli, "--version"], 5)
+    try:
+        found = find_variants(repo / "examples/toy-lab", ["frame_parse"], max_files=50)
+        variant_ok = len(found["matches"]) > 0
+        variant_detail = "%d match(es)" % len(found["matches"])
+    except ValueError as exc:
+        variant_ok = False
+        variant_detail = str(exc)
+    checks.append({"check": "variant engine", "ok": variant_ok, "weight": 10,
+                   "detail": variant_detail})
+
+    campaign_ok = False
+    campaign_detail = "smoke failed"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "smoke"
+            cli = str(Path(__file__).resolve())
+            init = subprocess.run([sys.executable, cli, "init", str(d), "--name", "smoke"],
+                                  capture_output=True, text=True, timeout=60)
+            nxt = subprocess.run([sys.executable, cli, "next", str(d)],
+                                 capture_output=True, text=True, timeout=60)
+            status = subprocess.run([sys.executable, cli, "status", str(d)],
+                                    capture_output=True, text=True, timeout=60)
+            campaign_ok = (init.returncode == 0 and nxt.returncode == 1
+                           and "blocked" in (nxt.stdout + nxt.stderr)
+                           and status.returncode == 0)
+            campaign_detail = "init/next/status behaved as expected" if campaign_ok else \
+                "init=%d next=%d status=%d" % (init.returncode, nxt.returncode, status.returncode)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        campaign_detail = str(exc)
+    checks.append({"check": "campaign smoke", "ok": campaign_ok, "weight": 15,
+                   "detail": campaign_detail})
+
+    score = sum(c["weight"] for c in checks if c["ok"])
+    total = sum(c["weight"] for c in checks)
+    result = {"score": score, "total": total, "min_score": args.min_score,
+              "pass": score >= args.min_score, "checks": checks}
+    if args.out:
+        Path(args.out).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        for c in checks:
+            print("  %-16s %-4s %2d/%2d  %s" % (
+                c["check"], "PASS" if c["ok"] else "FAIL",
+                c["weight"] if c["ok"] else 0, c["weight"], c["detail"]))
+        print("\nscore %d/%d (minimum %d)" % (score, total, args.min_score))
+    return 0 if result["pass"] else 1
 
 
 # --------------------------------------------------------------------------- audit
@@ -661,7 +986,7 @@ def cmd_audit(args):
         criteria.append({"check": name, "weight": weight, "ok": bool(ok), "detail": detail})
 
     add("authorization", 10,
-        re.search(r"Authorization reference[^:\n]*:\s*\S", scope) is not None,
+        re.search(r"Authorization reference[^:\n]*:[ \t]*\S", scope) is not None,
         "scope reference present" if scope else "scope missing")
     add("root cause", 10, "## Statement" in root and not has_placeholder(root),
         "falsifiable statement" if root else "root-cause.md missing")
@@ -765,6 +1090,37 @@ def build_parser():
     v.add_argument("dir")
     v.add_argument("--strict", action="store_true")
     v.set_defaults(func=cmd_validate)
+
+    st = sub.add_parser("status", help="show campaign stage status")
+    st.add_argument("dir")
+    st.add_argument("--json", action="store_true")
+    st.set_defaults(func=cmd_status)
+
+    nx = sub.add_parser("next", help="show the next stage and its blocking gates")
+    nx.add_argument("dir")
+    nx.set_defaults(func=cmd_next)
+
+    rn = sub.add_parser("run", help="advance the campaign state machine")
+    rn.add_argument("dir")
+    rn.add_argument("--all", action="store_true")
+    rn.add_argument("--dry-run", action="store_true")
+    rn.set_defaults(func=cmd_run)
+
+    vr = sub.add_parser("variant", help="search for root-cause variants in source")
+    vr.add_argument("dir")
+    vr.add_argument("--path", required=True)
+    vr.add_argument("--query", help="literal or regex (with --regex)")
+    vr.add_argument("--regex", action="store_true")
+    vr.add_argument("--extensions", help="comma-separated, e.g. c,h,py")
+    vr.add_argument("--max-files", type=int, default=200)
+    vr.add_argument("--json", action="store_true")
+    vr.set_defaults(func=cmd_variant)
+
+    ev = sub.add_parser("eval", help="run the harness self-evaluation")
+    ev.add_argument("--min-score", type=int, default=90)
+    ev.add_argument("--json", action="store_true")
+    ev.add_argument("--out")
+    ev.set_defaults(func=cmd_eval)
 
     f = sub.add_parser("fetch", help="quarantined download")
     f.add_argument("url")

@@ -103,6 +103,7 @@ def check_assets():
     required = [
         "DISCLAIMER.md", "bootstrap.sh", "assets/banner.svg", "assets/logo.png",
         "docs/bootstrap.md", "docs/bootstrap-prompt.md", "docs/dossier-format.md",
+        "docs/runtime.md",
     ]
     for rel in required:
         if not (ROOT / rel).exists():

@@ -1,0 +1,139 @@
+# Runtime: state machine, variants, and eval
+
+This document covers the executable layer added in v0.7: a campaign state machine, a
+variant search engine, and a harness self-evaluation. The references explain the method; this
+page explains what the CLI actually does with it.
+
+---
+
+## 1. Campaign state machine
+
+A dossier is a nine-stage campaign, not a folder of documents. The manifest tracks a stage
+key for each step:
+
+| Key | Stage | Gates that must pass |
+|---|---|---|
+| M | Map | manifest, scope, map |
+| E | Enumerate | intel |
+| T | Trace | provenance |
+| A | Analyze | rootcause |
+| M2 | Model | hypotheses |
+| O | Observe | validation, reliability |
+| R | Rule out | novelty |
+| P | Prepare | disclosure, weapon, cvss |
+| H | Harden | harden |
+
+`metamorph status <dir>` evaluates every stage against the current artifacts and prints the
+blocking gates. `metamorph next <dir>` shows the current stage and exits non-zero when it is
+blocked, which makes it usable in scripts and agent loops.
+
+`metamorph run <dir>` advances one stage when its gates pass, writes the new state and a
+history entry, and stops on the first blocked stage. `--all` keeps advancing. `--dry-run`
+reports the next ready stage without writing.
+
+Rules:
+
+- A stage is only marked complete when every gate for that stage passes under strict
+  checks. A blocked stage is marked `blocked`, never `complete`.
+- Stage order is enforced. `run` always picks the first stage that is not complete.
+- Manifests created before v0.7 are migrated on read: the Model stage gets the key `M2` and
+  starts `pending`.
+- History is append-only in spirit: every transition records `stage`, `at`, and `action`.
+  Editing history by hand defeats the audit trail.
+
+This is the layer that lets an agent, a human, or a multi-agent conductor share the same
+progress model.
+
+---
+
+## 2. Variant engine (candidate search)
+
+`metamorph variant <dir> --path <source>` searches source for root-cause variants. It is the
+automation of the first rungs of the Trail of Bits ladder, not the whole ladder.
+
+Inputs:
+
+- `--path`: source tree to search.
+- `--query`: literal by default, regex with `--regex`.
+- Without `--query`, identifiers are extracted from backticked spans in `root-cause.md` and
+  common library names are filtered out.
+- `--extensions c,h,py`: restrict file types. Defaults cover common source extensions.
+- `--max-files`: bound the scan.
+
+Output: `variant-candidates.json` in the dossier, with the pattern, every match (file, line,
+snippet), per-pattern counts, the scanned file count, and a timestamp.
+
+Discipline:
+
+1. Start with an exact identifier or literal from the root cause.
+2. Read every match. A candidate is not a variant until the sink and invariant match.
+3. Generalize one element at a time, rerun, and stop when most matches are noise.
+4. Record the query, the noise ratio, and the triage verdict in `lateral-log.md` and
+   `root-cause.md`.
+
+The engine finds candidates. The operator decides whether they are bugs.
+
+---
+
+## 3. Harness self-evaluation
+
+`metamorph eval` runs a deterministic scorecard over the repository:
+
+| Check | What it proves |
+|---|---|
+| doctor | Python, templates, references, cache are present |
+| unit tests | the CLI and gates still behave |
+| repo checks | structure, JSON, links, tables, versions, secrets |
+| example gates | the worked dossier passes strict validation |
+| example audit | the offensive-quality score still meets threshold |
+| toy regression | vulnerable build crashes, fixed build rejects |
+| cli version | the entry point runs |
+| variant engine | candidate search returns matches |
+
+The score is weighted, the default minimum is 90/100, and `--json` emits a machine-readable
+report. This is the foundation for model evaluation: the same interface can later accept a
+model endpoint and a benchmark suite, but the current checks are deterministic and offline.
+
+`eval` is not a substitute for `validate`. It evaluates the harness, not a target.
+
+---
+
+## 4. Typical operator loop
+
+```bash
+python3 skills/metamorph/scripts/metamorph.py init dossiers/acme --name acme
+python3 skills/metamorph/scripts/metamorph.py status dossiers/acme
+# fill 00-scope.md and target-map.json
+python3 skills/metamorph/scripts/metamorph.py next dossiers/acme
+python3 skills/metamorph/scripts/metamorph.py run dossiers/acme
+# repeat stage by stage, or use --all once the artifacts are complete
+python3 skills/metamorph/scripts/metamorph.py variant dossiers/acme --path ./src
+python3 skills/metamorph/scripts/metamorph.py validate dossiers/acme --strict
+python3 skills/metamorph/scripts/metamorph.py audit dossiers/acme
+python3 skills/metamorph/scripts/metamorph.py eval
+```
+
+---
+
+## 5. Failure modes
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `next` exits 1 | current stage gates missing | read the printed gate names |
+| `run` marks `blocked` | artifact still scaffolded or missing | fill the artifact, rerun |
+| variant finds nothing | query too exact or wrong tree | broaden one element, check extensions |
+| variant finds too much | query too broad | narrow, read matches, use exact root identifier |
+| eval below 90 | a harness check failed | read the failing check and fix it |
+| old dossier misses Model | pre-v0.7 manifest | rerun `status`, the key is added as pending |
+
+---
+
+## 6. What is deliberately not automated
+
+- Choosing the target, the bug class, or the exploit strategy.
+- Writing the root cause, the hypothesis, or the chain.
+- Declaring novelty or sending a CVE request.
+- Model calls, prompt orchestration, and multi-agent budgets.
+
+Those remain operator and agent work. The runtime makes progress visible and gates
+unchallengeable; it does not pretend to think.
