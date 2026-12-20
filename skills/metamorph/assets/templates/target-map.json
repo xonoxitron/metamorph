@@ -1,0 +1,48 @@
+{
+  "schema": "metamorph/target-map@1",
+  "target": {
+    "name": "REPLACE",
+    "build": "REPLACE",
+    "environment": "lab",
+    "evidence": []
+  },
+  "components": [
+    {
+      "name": "REPLACE",
+      "version": "REPLACE",
+      "purl": null,
+      "cpe": null,
+      "source": "REPLACE (how the version was determined)",
+      "confidence": "high"
+    }
+  ],
+  "surfaces": [
+    {
+      "kind": "http",
+      "endpoint": "/REPLACE",
+      "auth": "none",
+      "inputs": ["REPLACE"],
+      "parser": "REPLACE",
+      "reachability": "pre-auth network"
+    }
+  ],
+  "invariants": [
+    {
+      "surface": "/REPLACE",
+      "assumption": "REPLACE (e.g. declared_len <= 256)",
+      "evidence": "REPLACE (file:line or function+offset)"
+    }
+  ],
+  "mitigations": {
+    "aslr": null,
+    "pie": null,
+    "canary": null,
+    "nx": null,
+    "relro": null,
+    "cet": null,
+    "pac": null,
+    "mte": null,
+    "sandbox": null
+  },
+  "notes": []
+}

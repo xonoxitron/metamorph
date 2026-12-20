@@ -1,0 +1,37 @@
+{
+  "schema": "metamorph/poc-provenance@1",
+  "artifacts": [
+    {
+      "name": "REPLACE",
+      "path": "quarantine/REPLACE/artifact",
+      "sha256": "REPLACE",
+      "size": 0,
+      "source_url": "REPLACE",
+      "final_url": "REPLACE",
+      "fetched_at": "REPLACE (ISO-8601 UTC)",
+      "content_type": "REPLACE",
+      "http_status": 200,
+      "license": "unknown",
+      "lint": {
+        "verdict": "clean|suspicious|malicious",
+        "findings": []
+      },
+      "claims": "REPLACE",
+      "actually_does": "REPLACE",
+      "trigger_constraints": {
+        "version": "REPLACE",
+        "arch": "REPLACE",
+        "config": "REPLACE",
+        "preconditions": "REPLACE"
+      },
+      "iocs": {
+        "urls": [],
+        "domains": [],
+        "ips": [],
+        "hashes": [],
+        "filenames": []
+      },
+      "rebuild": "REPLACE (what was kept/dropped/rewritten)"
+    }
+  ]
+}

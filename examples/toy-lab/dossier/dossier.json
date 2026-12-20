@@ -1,0 +1,39 @@
+{
+  "schema": "metamorph/dossier@1",
+  "name": "toy-morphd",
+  "created": "2026-12-20T08:48:36Z",
+  "tool_version": "0.1.0",
+  "target": {
+    "name": "morphd (synthetic)",
+    "build": "v0.0.1"
+  },
+  "stages": {
+    "M": "complete",
+    "E": "complete",
+    "T": "complete",
+    "A": "complete",
+    "O": "complete",
+    "R": "complete",
+    "P": "complete",
+    "H": "complete"
+  },
+  "artifacts": [
+    {
+      "path": "dossier/evidence/asan.txt",
+      "sha256": "cd3fdfb99098709755b40c94d14f26d202690ede0832ce48f11b599839549207",
+      "stage": "O",
+      "source": "local run 2026-12-20"
+    },
+    {
+      "path": "dossier/evidence/pwn.txt",
+      "sha256": "371d85abc95a0a0091a1fa1ed8b08bcf8856d1fb213ebd9c0cdbf904678db213",
+      "stage": "O",
+      "source": "local run 2026-12-20"
+    }
+  ],
+  "verdict": {
+    "result": "novel-candidate",
+    "confidence": "high",
+    "synthetic": true
+  }
+}

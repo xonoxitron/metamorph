@@ -1,0 +1,38 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environments
+.venv/
+venv/
+env/
+
+# Dossiers are engagement data, not repo content
+dossiers/
+quarantine/
+*.dossier.tar.gz
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Build output from the toy lab
+examples/toy-lab/build/
+examples/toy-lab/*.o
+examples/toy-lab/morphd
+examples/toy-lab/morphd-asan
+examples/toy-lab/morphd-nopt
+examples/toy-lab/morphd-fixed-asan
+examples/toy-lab/trigger.bin
+examples/toy-lab/exploit.bin
+examples/toy-lab/fixed.out
+examples/toy-lab/core
+examples/toy-lab/*.core
+
+# Cache
+.metamorph-cache/
+.cache/

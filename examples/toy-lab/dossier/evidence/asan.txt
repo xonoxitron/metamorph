@@ -1,0 +1,51 @@
+=================================================================
+==1003423==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x7e35dae00132 at pc 0x7e35ddcfb303 bp 0x7ffffd6ec7d0 sp 0x7ffffd6ebf78
+WRITE of size 480 at 0x7e35dae00132 thread T0
+    #0 0x7e35ddcfb302 in memcpy ../../../../src/libsanitizer/sanitizer_common/sanitizer_common_interceptors_memintrinsics.inc:115
+    #1 0x59ff1d8984cf in memcpy /usr/include/x86_64-linux-gnu/bits/string_fortified.h:29
+    #2 0x59ff1d8984cf in frame_parse /home/matteo/Development/metamorph/examples/toy-lab/morphd.c:40
+    #3 0x59ff1d8986bd in main /home/matteo/Development/metamorph/examples/toy-lab/morphd.c:53
+    #4 0x7e35dd02a1c9 in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58
+    #5 0x7e35dd02a28a in __libc_start_main_impl ../csu/libc-start.c:360
+    #6 0x59ff1d8982a4 in _start (/home/matteo/Development/metamorph/examples/toy-lab/morphd-asan+0x22a4) (BuildId: 6cfa16eb0d59a37846f52700f5ccc31f5e238c86)
+
+Address 0x7e35dae00132 is located in stack of thread T0 at offset 306 in frame
+    #0 0x59ff1d8985d0 in main /home/matteo/Development/metamorph/examples/toy-lab/morphd.c:46
+
+  This frame has 1 object(s):
+    [48, 306) 'f' (line 49) <== Memory access at offset 306 overflows this variable
+HINT: this may be a false positive if your program uses some custom stack unwind mechanism, swapcontext or vfork
+      (longjmp and C++ exceptions *are* supported)
+SUMMARY: AddressSanitizer: stack-buffer-overflow ../../../../src/libsanitizer/sanitizer_common/sanitizer_common_interceptors_memintrinsics.inc:115 in memcpy
+Shadow bytes around the buggy address:
+  0x7e35dadffe80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7e35dadfff00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7e35dadfff80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7e35dae00000: f1 f1 f1 f1 f1 f1 00 00 00 00 00 00 00 00 00 00
+  0x7e35dae00080: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+=>0x7e35dae00100: 00 00 00 00 00 00[02]f3 f3 f3 f3 f3 f3 f3 f3 f3
+  0x7e35dae00180: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7e35dae00200: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7e35dae00280: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7e35dae00300: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7e35dae00380: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07 
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+==1003423==ABORTING

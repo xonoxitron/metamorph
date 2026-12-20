@@ -1,0 +1,16 @@
+title: morphd oversized frame declared length
+id: 3f7c1a2b-9d4e-4a5b-8c6d-0e1f2a3b4c5d
+status: experimental
+description: Detects a frame header whose 16-bit declared length exceeds the 256-byte frame buffer
+logsource:
+  product: morphd
+  service: frame_parser
+detection:
+  selection:
+    event: frame_received
+  filter:
+    declared_len|lte: 256
+  condition: selection and not filter
+falsepositives:
+  - None known for morphd 0.0.1; the parser has a single frame format
+level: high

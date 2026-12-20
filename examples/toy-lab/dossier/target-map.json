@@ -1,0 +1,42 @@
+{
+  "schema": "metamorph/target-map@1",
+  "target": {
+    "name": "morphd (synthetic)",
+    "build": "v0.0.1 (source morphd.c)",
+    "environment": "lab",
+    "evidence": [
+      "ASan BuildId 6cfa16eb0d59a37846f52700f5ccc31f5e238c86",
+      "source: morphd.c:33-40"
+    ]
+  },
+  "components": [
+    {"name": "morphd", "version": "0.0.1", "purl": null, "cpe": null,
+     "source": "repository source, synthetic", "confidence": "high"},
+    {"name": "glibc", "version": "2.39-0ubuntu8", "purl": "pkg:deb/ubuntu/libc6@2.39-0ubuntu8",
+     "cpe": "cpe:2.3:a:gnu:glibc:2.39:*:*:*:*:*:*:*", "source": "dpkg -l libc6", "confidence": "high"},
+    {"name": "gcc", "version": "13.2.0", "purl": null, "cpe": null,
+     "source": "cc --version", "confidence": "high"}
+  ],
+  "surfaces": [
+    {"kind": "stdin", "endpoint": "fd0", "auth": "none", "inputs": ["u16 declared_len", "payload bytes"],
+     "parser": "hand-rolled TLV", "reachability": "local process invocation"}
+  ],
+  "invariants": [
+    {"surface": "fd0", "assumption": "declared_len <= 256 (sizeof frame.data)",
+     "evidence": "morphd.c:30-40 — checked only against n-2, not against MAX_FRAME"}
+  ],
+  "mitigations": {
+    "aslr": true,
+    "pie": false,
+    "canary": false,
+    "nx": true,
+    "relro": "partial",
+    "cet": true,
+    "pac": null,
+    "mte": null,
+    "sandbox": false
+  },
+  "notes": [
+    "ASan build used for root-cause evidence; -fno-stack-protector -no-pie -O0 build used for the primitive demonstration."
+  ]
+}

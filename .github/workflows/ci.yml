@@ -1,0 +1,44 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Repository checks (skill, templates, JSON, links, secrets)
+        run: python tests/check_repo.py
+
+      - name: Toy lab regression
+        run: make -C examples/toy-lab regression
+
+      - name: Example dossier gates
+        run: python skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier --strict
+
+  cli-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: CLI smoke test on Python 3.9
+        run: |
+          python skills/metamorph/scripts/metamorph.py --version
+          python skills/metamorph/scripts/metamorph.py init /tmp/smoke --name smoke
+          python skills/metamorph/scripts/metamorph.py score /tmp/smoke

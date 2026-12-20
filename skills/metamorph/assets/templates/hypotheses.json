@@ -1,0 +1,36 @@
+{
+  "schema": "metamorph/hypotheses@1",
+  "hypotheses": [
+    {
+      "id": "H-001",
+      "statement": "Input X reaches Y, violating invariant Z, yielding primitive P",
+      "surface": "REPLACE",
+      "input": "REPLACE (exact bytes / request)",
+      "reachability": {
+        "auth": "none|user|admin",
+        "network": "REPLACE",
+        "preconditions": []
+      },
+      "primitive": "info_leak|oob_read|oob_write|uaf|double_free|type_confusion|race|arbitrary_free|logic_bypass|injection|deserialization|path_traversal|ssrf",
+      "mitigations": {
+        "aslr": null,
+        "canary": null,
+        "nx": null,
+        "pie": null,
+        "heap_hardening": null,
+        "cet_cfg": null,
+        "pac_mte": null,
+        "sandbox": null
+      },
+      "oracle": {
+        "kind": "crash_signature|output_diff|timing|memory_state|bypass",
+        "expected": "REPLACE",
+        "refuted_if": "REPLACE"
+      },
+      "strategy": "stack_rop|heap_groom|spray|info_leak_chain|race_widen|authz_state|gadget_chain|REPLACE",
+      "status": "open|confirmed|refuted|parked",
+      "evidence": [],
+      "notes": ""
+    }
+  ]
+}

