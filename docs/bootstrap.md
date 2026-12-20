@@ -153,8 +153,11 @@ python3 skills/metamorph/scripts/metamorph.py orchestrate run dossiers/demo \
 `--provider` supports `openai`, `anthropic`, `ollama`, `lmstudio`, `openrouter`, and `venice`.
 `ping` sends a one-word probe and prints the reply. `run` sends the full role brief and stores
 the reply under `agents/` plus `agents.jsonl`; the stage advances only if its gates pass.
-For a tool-using agent (Claude Code, Codex, a local harness), use `--cmd` instead; the brief
-arrives on stdin.
+`agent` and `swarm` are the tool-using modes: the model gets read/write/search/memory/gate
+tools and a `finish` call, and the stage advances only when the resulting artifacts pass.
+`--allow-run` adds the shell tool; enable it only inside a disposable lab. `swarm --rounds`
+keeps the role pool moving until no requested role has an incomplete stage. For a tool-using
+agent CLI (Claude Code, Codex, a local harness), use `--cmd`; the brief arrives on stdin.
 
 ---
 

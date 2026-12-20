@@ -181,8 +181,11 @@ openai, anthropic, ollama, lmstudio, openrouter, and venice. The reply is saved 
 `agents/` and recorded in `agents.jsonl`. Provider mode is one-shot: it reasons and returns
 text, but does not edit the dossier. Use `--cmd` for a tool-using agent.
 `orchestrate providers` lists resolved endpoints and key presence; `orchestrate ping` verifies
-one endpoint and model. The full protocol, including fan-out, verifier veto, and anti-patterns,
-is `references/multi-agent.md`.
+one endpoint and model. `orchestrate agent` runs a goal-driven tool loop for one role:
+read, write, search, memory, gates, optional shell with `--allow-run`, and `finish`. Every
+step is recorded under `agents/`. `orchestrate swarm` runs those loops concurrently across
+roles with leases and `--rounds`, then applies a strict gate check. The full protocol,
+including fan-out, verifier veto, and anti-patterns, is `references/multi-agent.md`.
 
 ## 9. What is deliberately not automated
 

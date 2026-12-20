@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-1.1.0-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-1.2.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -179,6 +179,14 @@ python3 skills/metamorph/scripts/metamorph.py orchestrate providers
 python3 skills/metamorph/scripts/metamorph.py orchestrate ping --provider ollama --model dolphin3:8b
 python3 skills/metamorph/scripts/metamorph.py orchestrate run dossiers/acme \
   --role analyst --stage A --provider ollama --model dolphin3:8b
+
+# Goal-driven tool loop and swarm
+python3 skills/metamorph/scripts/metamorph.py orchestrate agent dossiers/acme \
+  --role analyst --stage A --goal "prove the primitive" \
+  --provider ollama --model dolphin3:8b --max-steps 12
+python3 skills/metamorph/scripts/metamorph.py orchestrate swarm dossiers/acme \
+  --goal "advance the campaign" --roles planner,intel,analyst \
+  --provider ollama --model dolphin3:8b --workers 3 --rounds 3
 ```
 
 `--provider` supports `openai`, `anthropic`, `ollama`, `lmstudio`, `openrouter`, and `venice`.
@@ -317,7 +325,8 @@ is the product:
   compaction, evolution ledger, and the anti-patterns that turn a harness into sludge.
 - **[`references/multi-agent.md`](skills/metamorph/references/multi-agent.md)**:
   role contracts, stage leases, the five-field handoff, fan-out and fan-in, verifier veto,
-  security boundaries, and the anti-patterns that turn orchestration into a swarm.
+  goal-driven tool loops, concurrent swarms, security boundaries, and the anti-patterns that
+  turn orchestration into a swarm.
 - **[`references/offensive-qa.md`](skills/metamorph/references/offensive-qa.md)**: the hostile
   reviewer: 40+ pass/fail questions calibrated to `metamorph audit`, with explicit
   reject conditions (crash sold as RCE, ASLR off for reliability, NVD-only novelty sweep).
@@ -388,7 +397,9 @@ survives review.
 | `variant <dir> --path <src>` | search source for root-cause variants; writes `variant-candidates.json` |
 | `distill <path> [--apply]` | compact memory, flag stale entries and reference drift |
 | `evolve <path>` | one self-evolution cycle: distill, verify, eval |
-| `orchestrate <action>` | roles, leases, handoffs, prompt, and provider-backed or command-backed agent runs |
+| `orchestrate <action>` | roles, leases, handoffs, prompt, provider-backed runs, and goal-driven tool loops |
+| `orchestrate agent <dir>` | one role, one goal, bounded tool loop with `finish` and gate check |
+| `orchestrate swarm <dir>` | concurrent goal-driven roles with leases and a final gate check |
 | `eval` | harness self-evaluation scorecard |
 | `audit <dir> [--min-score 90]` | weighted offensive-quality audit (rung, reliability, burn list, ATT&CK, novelty) |
 | `fetch <url> --out <dir>` | quarantined download + SHA-256 + provenance + lint |
@@ -404,7 +415,7 @@ No dependencies. Python 3.9+. Network responses cached under `~/.cache/metamorph
 
 ## Quality bar
 
-- **40 unit tests**, network mocked, every gate tested to fail closed.
+- **44 unit tests**, network mocked, every gate tested to fail closed.
 - **15 strict gates** on the example dossier, plus `audit` at **100/100**.
 - **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
   table integrity, relative links, secret scan, version consistency.
@@ -444,7 +455,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 │   ├── logo.png                  # primary logo (512 px, transparent)
 │   ├── logo-1024.png             # high-res master for releases/social
 │   └── banner.svg                # wordmark banner
-├── tests/                        # 40 unit tests + repo/secret/link checks
+├── tests/                        # 44 unit tests + repo/secret/link checks
 └── .github/workflows/ci.yml      # tests, checks, regression, gates, audit
 ```
 

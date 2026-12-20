@@ -19,6 +19,7 @@ dossiers/<slug>/
 ├── chain.json                   # O (typed chain, required for strict)
 ├── orchestration.json           # roles, stage ownership, leases (multi-agent)
 ├── agents.jsonl                 # agent command runs: exit, time, log path
+├── agents/                      # per-step tool transcripts
 ├── handoffs.jsonl               # from/to, stage, summary, evidence
 ├── memory.jsonl                 # machine-readable lessons and dead ends
 ├── verifier-report.json         # adversarial verifier output

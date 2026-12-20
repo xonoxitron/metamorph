@@ -103,7 +103,42 @@ exits. A successful command that leaves bad artifacts still fails.
 
 ---
 
-## 7. Real model providers
+## 7. Goal-driven tool loop
+
+`orchestrate agent` gives one role a goal and a bounded tool loop:
+
+```bash
+orchestrate agent <dossier> --role analyst --stage A \
+  --goal "prove the primitive and write root-cause.md" \
+  --provider openai --model gpt-4.1-mini --max-steps 12
+```
+
+Tools: `read_file`, `write_file`, `list_dir`, `search_files`, `memory_add`, `gate_status`,
+`finish`, and optionally `run` with `--allow-run`. The loop sends the tool schemas, executes
+the calls inside the dossier, appends results, and stops on `finish`, on plain text, on the
+step cap, or on a provider error. Every step is written to
+`agents/<role>-<stage>-<stamp>.jsonl`; the summary is appended to `agents.jsonl`.
+
+The stage advances only when its gates pass after the loop. A model that writes prose but no
+artifacts leaves the stage blocked, which is the point.
+
+`orchestrate swarm` runs the same loop for several roles concurrently:
+
+```bash
+orchestrate swarm <dossier> --goal "advance the campaign" \
+  --roles planner,intel,analyst --workers 3 \
+  --provider openai --model gpt-4.1-mini --max-steps 12
+```
+
+Each role takes its first incomplete stage, claims a lease, runs its own context, and releases.
+The swarm runs a strict gate check at the end and reports PASS or INCOMPLETE. `--dry-run`
+shows the plan. `--workers` bounds concurrency; leases bound write collisions. `--rounds`
+continues the plan until the requested roles have no incomplete stage or a round fails.
+
+`--allow-run` enables the shell tool. Without it, an agent can inspect and write artifacts but
+cannot compile, test, or detonate. Enable it only inside a disposable lab.
+
+## 8. Real model providers
 
 `orchestrate run` can call a provider directly:
 
@@ -123,7 +158,7 @@ and recorded in `agents.jsonl`, but the model cannot edit files by itself. The s
 only if the artifacts already pass the gates. For a tool-using agent, use `--cmd` with that
 agent's CLI; it receives the same brief on stdin and can write the dossier.
 
-## 8. Security boundaries
+## 9. Security boundaries
 
 1. The agent command is operator-supplied. It runs with the operator's privileges. Do not
    feed it untrusted input.
@@ -135,7 +170,7 @@ agent's CLI; it receives the same brief on stdin and can write the dossier.
 
 ---
 
-## 9. Failure modes
+## 10. Failure modes
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -149,7 +184,7 @@ agent's CLI; it receives the same brief on stdin and can write the dossier.
 
 ---
 
-## 10. Anti-patterns
+## 11. Anti-patterns
 
 | Anti-pattern | Symptom | Correction |
 |---|---|---|
@@ -163,7 +198,7 @@ agent's CLI; it receives the same brief on stdin and can write the dossier.
 
 ---
 
-## 11. When not to orchestrate
+## 12. When not to orchestrate
 
 A one-hour authenticated parameter bug does not need seven roles. Orchestration pays when the
 campaign is long, the surface is broad, the verifier must be independent, or several

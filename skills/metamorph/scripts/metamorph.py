@@ -25,14 +25,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1004,6 +1006,322 @@ def provider_table():
     return rows
 
 
+# --------------------------------------------------------------------------- tool loop
+
+
+ORCH_LOCK = threading.Lock()
+
+
+def tool_schemas(allow_run=False):
+    schemas = [
+        {"name": "read_file", "description": "Read a UTF-8 text file from the dossier.",
+         "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
+                        "required": ["path"]}},
+        {"name": "write_file", "description": "Write a UTF-8 text artifact inside the dossier.",
+         "parameters": {"type": "object", "properties": {
+             "path": {"type": "string"}, "content": {"type": "string"}},
+             "required": ["path", "content"]}},
+        {"name": "list_dir", "description": "List files and directories in the dossier.",
+         "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
+                        "required": []}},
+        {"name": "search_files", "description": "Search dossier text files for a literal string.",
+         "parameters": {"type": "object", "properties": {
+             "query": {"type": "string"}, "max_results": {"type": "integer"}},
+             "required": ["query"]}},
+        {"name": "memory_add", "description": "Record a dead end or lesson in memory.jsonl.",
+         "parameters": {"type": "object", "properties": {
+             "kind": {"type": "string"}, "text": {"type": "string"}},
+             "required": ["kind", "text"]}},
+        {"name": "gate_status", "description": "Return the stage gate status for the dossier.",
+         "parameters": {"type": "object", "properties": {}, "required": []}},
+        {"name": "finish", "description": "End the loop with a short summary of what was proven.",
+         "parameters": {"type": "object", "properties": {"summary": {"type": "string"}},
+                        "required": ["summary"]}},
+    ]
+    if allow_run:
+        schemas.append({
+            "name": "run",
+            "description": "Run a shell command in the dossier (tests, builds, reproducers).",
+            "parameters": {"type": "object", "properties": {
+                "command": {"type": "string"}, "timeout": {"type": "integer"}},
+                "required": ["command"]}})
+    return schemas
+
+
+def _openai_tools(schemas):
+    return [{"type": "function", "function": schema} for schema in schemas]
+
+
+def _anthropic_tools(schemas):
+    return [{"name": s["name"], "description": s["description"],
+             "input_schema": s["parameters"]} for s in schemas]
+
+
+def _openai_messages(system, history):
+    messages = [{"role": "system", "content": system}]
+    for event in history:
+        if event["type"] == "user":
+            messages.append({"role": "user", "content": event["content"]})
+        elif event["type"] == "assistant":
+            message = {"role": "assistant", "content": event.get("text") or None}
+            if event.get("tool_calls"):
+                message["tool_calls"] = [
+                    {"id": call["id"], "type": "function",
+                     "function": {"name": call["name"],
+                                  "arguments": json.dumps(call["arguments"])}}
+                    for call in event["tool_calls"]]
+            messages.append(message)
+        elif event["type"] == "tool":
+            messages.append({"role": "tool", "tool_call_id": event["id"],
+                             "content": event["content"]})
+    return messages
+
+
+def _anthropic_messages(history):
+    messages = []
+    for event in history:
+        if event["type"] == "user":
+            messages.append({"role": "user", "content": [{"type": "text",
+                                                          "text": event["content"]}]})
+        elif event["type"] == "assistant":
+            blocks = []
+            if event.get("text"):
+                blocks.append({"type": "text", "text": event["text"]})
+            for call in event.get("tool_calls", []):
+                blocks.append({"type": "tool_use", "id": call["id"],
+                               "name": call["name"], "input": call["arguments"]})
+            messages.append({"role": "assistant", "content": blocks})
+        elif event["type"] == "tool":
+            block = {"type": "tool_result", "tool_use_id": event["id"],
+                     "content": event["content"]}
+            if messages and messages[-1]["role"] == "user" and isinstance(
+                    messages[-1]["content"], list) and messages[-1]["content"] and \
+                    messages[-1]["content"][-1].get("type") == "tool_result":
+                messages[-1]["content"].append(block)
+            else:
+                messages.append({"role": "user", "content": [block]})
+    return messages
+
+
+def call_provider_tools(config, system, history, schemas, temperature=0.3,
+                        max_tokens=4096, timeout=600):
+    api = config.get("api", config["provider"])
+    base = config["base_url"]
+    key = config.get("api_key")
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if api == "openai":
+        url = base + "/chat/completions"
+        body = {"model": config["model"], "messages": _openai_messages(system, history),
+                "tools": _openai_tools(schemas), "tool_choice": "auto",
+                "temperature": float(temperature), "max_tokens": int(max_tokens)}
+        if key:
+            headers["Authorization"] = "Bearer " + key
+    else:
+        url = base + ("/messages" if base.endswith("/v1") else "/v1/messages")
+        body = {"model": config["model"], "system": system,
+                "messages": _anthropic_messages(history),
+                "tools": _anthropic_tools(schemas), "temperature": float(temperature),
+                "max_tokens": int(max_tokens)}
+        if key:
+            headers["x-api-key"] = key
+        headers["anthropic-version"] = "2023-06-01"
+    request = urllib.request.Request(
+        url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:500]
+        raise ProviderError("HTTP %s from %s: %s" % (exc.code, url, detail))
+    except urllib.error.URLError as exc:
+        raise ProviderError("cannot reach %s: %s" % (url, exc.reason))
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise ProviderError("provider returned non-JSON: %s" % raw[:300])
+    calls = []
+    text = ""
+    if api == "openai":
+        choices = data.get("choices") or []
+        message = (choices[0] or {}).get("message", {}) if choices else {}
+        text = message.get("content") or ""
+        for index, call in enumerate(message.get("tool_calls") or []):
+            function = call.get("function", {})
+            try:
+                arguments = json.loads(function.get("arguments") or "{}")
+            except ValueError:
+                raise ProviderError("bad tool arguments: %s" % function.get("arguments"))
+            calls.append({"id": call.get("id") or "call_%d" % index,
+                          "name": function.get("name", ""), "arguments": arguments})
+    else:
+        for block in data.get("content") or []:
+            if block.get("type") == "text":
+                text += block.get("text", "")
+            elif block.get("type") == "tool_use":
+                calls.append({"id": block.get("id") or "toolu_%d" % len(calls),
+                              "name": block.get("name", ""),
+                              "arguments": block.get("input") or {}})
+    return {"type": "assistant", "text": text, "tool_calls": calls,
+            "usage": data.get("usage", {})}
+
+
+def _inside(root, path):
+    try:
+        Path(path).resolve().relative_to(Path(root).resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def execute_tool(d, name, arguments, allow_run=False):
+    d = Path(d)
+    try:
+        if name == "finish":
+            return {"ok": True, "summary": arguments.get("summary", "")}, True
+        if name == "read_file":
+            path = d / str(arguments.get("path", ""))
+            if not _inside(d, path) or not path.is_file():
+                return {"ok": False, "error": "file not found or outside dossier"}, False
+            text = path.read_text(encoding="utf-8", errors="replace")
+            return {"ok": True, "content": text[:40000],
+                    "truncated": len(text) > 40000}, False
+        if name == "write_file":
+            path = d / str(arguments.get("path", ""))
+            if not _inside(d, path) or not str(arguments.get("path", "")).strip():
+                return {"ok": False, "error": "path outside dossier"}, False
+            content = str(arguments.get("content", ""))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+            return {"ok": True, "bytes": len(content.encode("utf-8"))}, False
+        if name == "list_dir":
+            path = d / str(arguments.get("path") or ".")
+            if not _inside(d, path) or not path.is_dir():
+                return {"ok": False, "error": "not a directory inside the dossier"}, False
+            entries = sorted(p.name + ("/" if p.is_dir() else "")
+                             for p in path.iterdir())[:200]
+            return {"ok": True, "entries": entries}, False
+        if name == "search_files":
+            query = str(arguments.get("query", ""))
+            limit = int(arguments.get("max_results", 20))
+            hits = []
+            for path in d.rglob("*"):
+                if len(hits) >= limit:
+                    break
+                if not path.is_file() or path.stat().st_size > 1024 * 1024:
+                    continue
+                if any(part in {".git", "agents", "node_modules"} for part in path.parts):
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                for number, line in enumerate(text.splitlines(), 1):
+                    if query in line:
+                        hits.append({"file": str(path.relative_to(d)), "line": number,
+                                     "text": line.strip()[:200]})
+                        break
+            return {"ok": True, "hits": hits}, False
+        if name == "memory_add":
+            entry = append_memory(d, str(arguments.get("kind", "note")),
+                                  str(arguments.get("text", "")), source="agent")
+            return {"ok": True, "entry": entry}, False
+        if name == "gate_status":
+            rows = stage_rows(d)
+            return {"ok": True, "stages": [
+                {"stage": r["key"], "status": r["status"], "ready": r["ready"],
+                 "missing": r["missing"]} for r in rows]}, False
+        if name == "run":
+            if not allow_run:
+                return {"ok": False, "error": "run tool disabled (pass --allow-run)"}, False
+            command = str(arguments.get("command", ""))
+            timeout = min(int(arguments.get("timeout", 120)), 900)
+            proc = subprocess.run(command, shell=True, cwd=str(d), capture_output=True,
+                                  text=True, timeout=timeout)
+            return {"ok": proc.returncode == 0, "exit": proc.returncode,
+                    "stdout": proc.stdout[-8000:], "stderr": proc.stderr[-4000:]}, False
+        return {"ok": False, "error": "unknown tool: %s" % name}, False
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        return {"ok": False, "error": str(exc)}, False
+
+
+def _claim_for_agent(d, role, stage, lease_minutes):
+    with ORCH_LOCK:
+        data = orchestration_load(d)
+        ok, detail = claim_role(data, role, stage, lease_minutes)
+        orchestration_save(d, data)
+    return ok, detail
+
+
+def _release_for_agent(d, role, status):
+    with ORCH_LOCK:
+        data = orchestration_load(d)
+        release_role(data, role, status)
+        orchestration_save(d, data)
+
+
+def agent_loop(d, role, stage, goal, config, max_steps=10, allow_run=False,
+               timeout=600, system_extra=""):
+    d = Path(d)
+    ok, detail = _claim_for_agent(d, role, stage, lease_minutes=max(30, max_steps * 5))
+    if not ok:
+        return {"role": role, "stage": stage, "exit": 1, "error": detail, "steps": 0}
+    system = (
+        "You are the %s agent in a METAMORPH campaign. Complete stage %s. "
+        "Use the tools to inspect the dossier and write the required artifacts. "
+        "Call gate_status to see blockers. Do not call finish until the stage gates pass. "
+        "%s" % (role, stage, system_extra)
+    )
+    brief = role_brief(d, role, stage)
+    history = [{"type": "user", "content": brief + "\n\nGOAL: " + goal}]
+    transcript = []
+    finished = False
+    error = None
+    steps = 0
+    schemas = tool_schemas(allow_run)
+    for step in range(1, max_steps + 1):
+        steps = step
+        try:
+            response = call_provider_tools(config, system, history, schemas, timeout=timeout)
+        except ProviderError as exc:
+            error = str(exc)
+            break
+        transcript.append(response)
+        history.append(response)
+        if not response.get("tool_calls"):
+            break
+        for call in response["tool_calls"]:
+            result, is_finish = execute_tool(d, call["name"], call["arguments"], allow_run)
+            event = {"type": "tool", "id": call["id"], "name": call["name"],
+                     "content": json.dumps(result)}
+            transcript.append(event)
+            history.append(event)
+            if is_finish:
+                finished = True
+        if finished:
+            break
+    if not finished and error is None and steps >= max_steps:
+        error = "max steps reached"
+    _release_for_agent(d, role, "done" if error is None else "blocked")
+    rows = stage_rows(d)
+    current = next((r for r in rows if r["key"] == stage), None)
+    ready = bool(current and current["ready"])
+    if ready and error is None:
+        mark_stage_complete(d, stage)
+    agents_dir = d / "agents"
+    agents_dir.mkdir(exist_ok=True)
+    stamp = now_iso().replace(":", "")
+    transcript_path = agents_dir / ("%s-%s-%s.jsonl" % (role, stage, stamp))
+    transcript_path.write_text(
+        "".join(json.dumps(event) + "\n" for event in transcript), encoding="utf-8")
+    record = {"at": now_iso(), "role": role, "stage": stage, "goal": goal,
+              "exit": 0 if ready and error is None else 1, "steps": steps,
+              "finished": finished, "error": error, "ready": ready,
+              "transcript": str(transcript_path.relative_to(d))}
+    with (d / "agents.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record) + "\n")
+    return record
+
+
 # --------------------------------------------------------------------------- orchestration
 
 
@@ -1139,12 +1457,13 @@ def role_brief(d, role, stage):
 
 
 def mark_stage_complete(d, stage):
-    manifest = load_json(Path(d) / "dossier.json") or {}
-    stages = ensure_stages(manifest)
-    stages[stage] = "complete"
-    manifest.setdefault("history", []).append(
-        {"stage": stage, "at": now_iso(), "action": "orchestrate_run"})
-    write_manifest(Path(d), manifest)
+    with ORCH_LOCK:
+        manifest = load_json(Path(d) / "dossier.json") or {}
+        stages = ensure_stages(manifest)
+        stages[stage] = "complete"
+        manifest.setdefault("history", []).append(
+            {"stage": stage, "at": now_iso(), "action": "orchestrate_run"})
+        write_manifest(Path(d), manifest)
 
 
 def cmd_orchestrate(args):
@@ -1314,6 +1633,86 @@ def cmd_orchestrate(args):
             print("gates not ready; stage not advanced")
             return 1
         return 0
+    if action == "agent":
+        if not args.provider:
+            die("agent mode requires --provider", 2)
+        try:
+            config = resolve_provider(args.provider, args.base_url, args.model, args.api_key)
+        except ProviderError as exc:
+            die(str(exc), 2)
+        stage = args.stage
+        if not stage:
+            rows = stage_rows(d)
+            current = next((r for r in rows if r["status"] != "complete"), None)
+            stage = current["key"] if current else None
+        if not stage:
+            print("all stages complete")
+            return 0
+        record = agent_loop(d, args.role, stage, args.goal, config,
+                            max_steps=args.max_steps, allow_run=args.allow_run,
+                            timeout=args.timeout, system_extra=args.system or "")
+        print(json.dumps(record, indent=2))
+        return record["exit"]
+    if action == "swarm":
+        if not args.provider:
+            die("swarm mode requires --provider", 2)
+        try:
+            config = resolve_provider(args.provider, args.base_url, args.model, args.api_key)
+        except ProviderError as exc:
+            die(str(exc), 2)
+        data = orchestration_load(d)
+        rows = stage_rows(d)
+        role_names = ([r.strip() for r in args.roles.split(",") if r.strip()]
+                      if args.roles else [r for r, m in data["roles"].items()
+                                          if m.get("stages")])
+        tasks = []
+        for role in role_names:
+            if role not in data["roles"]:
+                die("unknown role: %s" % role, 2)
+            stage = next((s for s in data["roles"][role].get("stages", [])
+                          if next((r for r in rows if r["key"] == s), {}).get("status")
+                          != "complete"), None)
+            if stage:
+                tasks.append((role, stage))
+        if args.dry_run:
+            print("swarm plan: %s" % (", ".join("%s/%s" % t for t in tasks) or "nothing ready"))
+            return 0
+        records = []
+        for round_index in range(1, args.rounds + 1):
+            rows = stage_rows(d)
+            tasks = []
+            for role in role_names:
+                stage = next((s for s in data["roles"][role].get("stages", [])
+                              if next((r for r in rows if r["key"] == s), {}).get("status")
+                              != "complete"), None)
+                if stage:
+                    tasks.append((role, stage))
+            if not tasks:
+                break
+            print("swarm round %d: %s" % (
+                round_index, ", ".join("%s/%s" % t for t in tasks)))
+            with ThreadPoolExecutor(max_workers=args.workers) as pool:
+                futures = [pool.submit(agent_loop, d, role, stage, args.goal, config,
+                                       args.max_steps, args.allow_run, args.timeout, "")
+                           for role, stage in tasks]
+                round_records = [future.result() for future in futures]
+            records.extend(round_records)
+            for record in round_records:
+                print("  %-10s %-3s exit=%s steps=%s ready=%s" % (
+                    record.get("role"), record.get("stage"), record.get("exit"),
+                    record.get("steps"), record.get("ready")))
+            if any(record.get("exit") != 0 for record in round_records):
+                break
+        if not records:
+            print("no incomplete stage for the requested roles")
+            return 0
+        strict = check_dossier(d, strict=True)
+        failed = [r["gate"] for r in strict if not r["ok"]]
+        ok = all(r.get("exit") == 0 for r in records) and not failed
+        print("swarm: %s; gates %s" % (
+            "PASS" if ok else "INCOMPLETE",
+            "all pass" if not failed else ", ".join(failed)))
+        return 0 if ok else 1
     die("unknown orchestration action: %s" % action, 2)
 
 
@@ -2168,6 +2567,41 @@ def build_parser():
     oping.add_argument("--api-key")
     oping.add_argument("--timeout", type=int, default=60)
     oping.set_defaults(func=cmd_orchestrate)
+
+    oa = osub.add_parser("agent", help="goal-driven tool loop for one role")
+    oa.add_argument("dir")
+    oa.add_argument("--role", required=True)
+    oa.add_argument("--stage")
+    oa.add_argument("--goal", required=True)
+    oa.add_argument("--provider", required=True, choices=sorted(PROVIDERS))
+    oa.add_argument("--model")
+    oa.add_argument("--base-url")
+    oa.add_argument("--api-key")
+    oa.add_argument("--temperature", type=float, default=0.3)
+    oa.add_argument("--max-tokens", type=int, default=4096)
+    oa.add_argument("--max-steps", type=int, default=10)
+    oa.add_argument("--allow-run", action="store_true")
+    oa.add_argument("--timeout", type=int, default=600)
+    oa.add_argument("--system")
+    oa.set_defaults(func=cmd_orchestrate)
+
+    osw = osub.add_parser("swarm", help="run goal-driven agents concurrently across roles")
+    osw.add_argument("dir")
+    osw.add_argument("--goal", required=True)
+    osw.add_argument("--roles")
+    osw.add_argument("--workers", type=int, default=3)
+    osw.add_argument("--rounds", type=int, default=3)
+    osw.add_argument("--provider", required=True, choices=sorted(PROVIDERS))
+    osw.add_argument("--model")
+    osw.add_argument("--base-url")
+    osw.add_argument("--api-key")
+    osw.add_argument("--temperature", type=float, default=0.3)
+    osw.add_argument("--max-tokens", type=int, default=4096)
+    osw.add_argument("--max-steps", type=int, default=10)
+    osw.add_argument("--allow-run", action="store_true")
+    osw.add_argument("--timeout", type=int, default=600)
+    osw.add_argument("--dry-run", action="store_true")
+    osw.set_defaults(func=cmd_orchestrate)
 
     orun = osub.add_parser("run", help="lease, execute an agent command, gate the result")
     orun.add_argument("dir")

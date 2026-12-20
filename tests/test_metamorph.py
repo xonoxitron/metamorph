@@ -355,13 +355,44 @@ class ProviderTests(unittest.TestCase):
                 length = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
                 if self.path.endswith("/chat/completions"):
-                    payload = {"model": body.get("model"),
-                               "choices": [{"message": {"content": "MOCK-OK"}}],
-                               "usage": {"total_tokens": 3}}
+                    if body.get("tools"):
+                        tool_messages = [m for m in body.get("messages", [])
+                                         if m.get("role") == "tool"]
+                        if not tool_messages:
+                            payload = {"model": body.get("model"), "choices": [{
+                                "message": {"content": None, "tool_calls": [{
+                                    "id": "call-1", "type": "function",
+                                    "function": {"name": "write_file", "arguments": json.dumps(
+                                        {"path": "agent-note.txt", "content": "tool loop ok"})}}]}}]}
+                        else:
+                            payload = {"model": body.get("model"), "choices": [{
+                                "message": {"content": None, "tool_calls": [{
+                                    "id": "call-2", "type": "function",
+                                    "function": {"name": "finish", "arguments": json.dumps(
+                                        {"summary": "wrote the note"})}}]}}]}
+                    else:
+                        payload = {"model": body.get("model"),
+                                   "choices": [{"message": {"content": "MOCK-OK"}}],
+                                   "usage": {"total_tokens": 3}}
                 elif self.path.endswith("/messages"):
-                    payload = {"model": body.get("model"),
-                               "content": [{"type": "text", "text": "MOCK-OK"}],
-                               "usage": {"input_tokens": 3, "output_tokens": 1}}
+                    blocks = [block for message in body.get("messages", [])
+                              for block in (message.get("content") or [])
+                              if isinstance(block, dict)]
+                    has_result = any(block.get("type") == "tool_result" for block in blocks)
+                    if body.get("tools") and not has_result:
+                        payload = {"model": body.get("model"), "content": [{
+                            "type": "tool_use", "id": "tu-1", "name": "write_file",
+                            "input": {"path": "agent-note.txt", "content": "tool loop ok"}}],
+                            "usage": {"input_tokens": 3, "output_tokens": 1}}
+                    elif body.get("tools"):
+                        payload = {"model": body.get("model"), "content": [{
+                            "type": "tool_use", "id": "tu-2", "name": "finish",
+                            "input": {"summary": "wrote the note"}}],
+                            "usage": {"input_tokens": 3, "output_tokens": 1}}
+                    else:
+                        payload = {"model": body.get("model"),
+                                   "content": [{"type": "text", "text": "MOCK-OK"}],
+                                   "usage": {"input_tokens": 3, "output_tokens": 1}}
                 else:
                     self.send_response(404)
                     self.end_headers()
@@ -407,6 +438,50 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(record["exit"], 0)
             self.assertTrue(record["response"].endswith("-response.md"))
             self.assertTrue((d / record["response"]).exists())
+
+    def test_agent_tool_loop_openai(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+            mm.main(["orchestrate", "init", str(d)])
+            rc = mm.main(["orchestrate", "agent", str(d), "--role", "planner", "--stage", "M",
+                          "--goal", "write a note", "--provider", "openai",
+                          "--base-url", self.base + "/v1", "--model", "mock-model"])
+            self.assertEqual(rc, 0)
+            self.assertEqual((d / "agent-note.txt").read_text(encoding="utf-8"), "tool loop ok")
+            record = json.loads((d / "agents.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+            self.assertGreaterEqual(record["steps"], 2)
+            self.assertTrue((d / record["transcript"]).exists())
+
+    def test_agent_tool_loop_anthropic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+            mm.main(["orchestrate", "init", str(d)])
+            rc = mm.main(["orchestrate", "agent", str(d), "--role", "planner", "--stage", "M",
+                          "--goal", "write a note", "--provider", "anthropic",
+                          "--base-url", self.base, "--model", "mock-model"])
+            self.assertEqual(rc, 0)
+            self.assertEqual((d / "agent-note.txt").read_text(encoding="utf-8"), "tool loop ok")
+
+    def test_tool_path_traversal_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            result, _ = mm.execute_tool(d, "write_file",
+                                        {"path": "../escape.txt", "content": "x"})
+            self.assertFalse(result["ok"])
+
+    def test_swarm_runs_roles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+            mm.main(["orchestrate", "init", str(d)])
+            rc = mm.main(["orchestrate", "swarm", str(d), "--roles", "planner",
+                          "--goal", "write a note", "--provider", "openai",
+                          "--base-url", self.base + "/v1", "--model", "mock-model",
+                          "--workers", "1"])
+            self.assertEqual(rc, 0)
+            self.assertTrue((d / "agent-note.txt").exists())
 
 
 class CampaignTests(unittest.TestCase):

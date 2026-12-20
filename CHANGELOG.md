@@ -3,6 +3,29 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.2.0] - 2026-12-20
+
+### Added
+
+- Goal-driven tool loop: `orchestrate agent` gives one role a goal and a bounded loop over
+  `read_file`, `write_file`, `list_dir`, `search_files`, `memory_add`, `gate_status`,
+  `finish`, and optional `run`. The model can act on the dossier; the stage advances only
+  when the resulting artifacts pass the gates.
+- OpenAI-compatible and Anthropic tool calling, with normalized transcripts and provider
+  history conversion. Tool calls and results are recorded in
+  `agents/<role>-<stage>-<stamp>.jsonl`.
+- Agentic swarm: `orchestrate swarm` runs goal-driven loops concurrently across roles with
+  thread-safe leases, per-role contexts, a worker bound, `--dry-run`, and a final strict gate
+  check. Roles that finish advance their own stage; failures leave the stage blocked.
+- `--allow-run` gates the shell tool; `--max-steps` and `--timeout` bound the loop.
+- Path confinement rejects reads and writes outside the dossier.
+- Tests cover OpenAI and Anthropic tool loops, tool path traversal, and the swarm path.
+
+### Changed
+
+- Tests are 44; docs, README, bootstrap, and the multi-agent reference describe the loop.
+- References remain 25.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added
