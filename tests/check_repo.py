@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Repository checks: skill structure, links, JSON, and a light secret scan."""
+"""Repository checks: skill structure, links, JSON, versions, assets, secrets."""
 
 import json
 import re
+import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -75,6 +77,58 @@ def check_links():
                 err("broken relative link in %s: %s" % (md.relative_to(ROOT), target))
 
 
+def check_versions():
+    cli_text = (ROOT / "skills" / "metamorph" / "scripts" / "metamorph.py").read_text(encoding="utf-8")
+    skill_text = (ROOT / "skills" / "metamorph" / "SKILL.md").read_text(encoding="utf-8")
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+
+    cli_v = re.search(r'^VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"', cli_text, re.M)
+    skill_v = re.search(r'^\s+version: "([0-9]+\.[0-9]+\.[0-9]+)"', skill_text, re.M)
+    log_v = re.search(r"^## \[([0-9]+\.[0-9]+\.[0-9]+)\]", changelog, re.M)
+    badge_v = re.search(r"version-([0-9]+\.[0-9]+\.[0-9]+)-black\.svg", readme)
+    versions = {
+        "cli": cli_v.group(1) if cli_v else None,
+        "skill": skill_v.group(1) if skill_v else None,
+        "changelog": log_v.group(1) if log_v else None,
+        "readme": badge_v.group(1) if badge_v else None,
+    }
+    if None in versions.values():
+        err("version not found in one of: CLI, SKILL.md, CHANGELOG.md, README badge")
+    elif len(set(versions.values())) != 1:
+        err("version mismatch: %s" % versions)
+
+
+def check_assets():
+    required = [
+        "DISCLAIMER.md", "bootstrap.sh", "assets/banner.svg",
+        "docs/bootstrap.md", "docs/bootstrap-prompt.md", "docs/dossier-format.md",
+    ]
+    for rel in required:
+        if not (ROOT / rel).exists():
+            err("required asset missing: %s" % rel)
+
+    refs = sorted((ROOT / "skills" / "metamorph" / "references").glob("*.md"))
+    if len(refs) < 13:
+        err("expected 13 reference playbooks, found %d" % len(refs))
+
+    try:
+        subprocess.run(["sh", "-n", str(ROOT / "bootstrap.sh")], check=True,
+                       capture_output=True)
+    except (OSError, subprocess.CalledProcessError):
+        err("bootstrap.sh fails shell syntax check (sh -n)")
+
+    try:
+        ET.parse(ROOT / "assets" / "banner.svg")
+    except (OSError, ET.ParseError) as exc:
+        err("banner.svg is not valid XML (%s)" % exc)
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8").lower()
+    for keyword in ("zero-day", "abliterated", "exploit-archetypes", "bootstrap"):
+        if keyword not in readme:
+            err("README missing expected keyword: %s" % keyword)
+
+
 def check_secrets():
     patterns = {
         "aws_access_key": re.compile(r"AKIA[0-9A-Z]{16}"),
@@ -102,12 +156,14 @@ def main():
     check_templates()
     check_json()
     check_links()
+    check_versions()
+    check_assets()
     check_secrets()
     if errors:
         for e in errors:
             print("FAIL %s" % e)
         return 1
-    print("OK: skill structure, templates, JSON, links, secrets")
+    print("OK: skill structure, templates, JSON, links, versions, assets, secrets")
     return 0
 
 

@@ -29,7 +29,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
 CACHE = Path(os.environ.get("METAMORPH_CACHE", str(Path.home() / ".cache" / "metamorph")))
@@ -146,6 +146,7 @@ def cmd_init(args):
             "stages": {k: "pending" for k in "METAMORPH"},
             "artifacts": [],
             "verdict": {"result": "", "confidence": ""},
+            "exploit": {"rung": 0, "reliability": "", "primitive": ""},
         }
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print("dossier: %s" % dest)
@@ -259,6 +260,22 @@ def check_dossier(d, strict=False):
         reg = [p for p in (d / "90-regression").glob("*") if p.is_file()] if (d / "90-regression").exists() else []
         add("harden", bool(det) and bool(reg),
             "detections + regression present" if det and reg else "strict: detection/ or 90-regression/ empty")
+
+        weapon = read_text(d / "weaponization.md")
+        weapon_ok = ("## Burn list" in weapon and "## ATT&CK map" in weapon
+                     and not has_placeholder(weapon))
+        add("weapon", weapon_ok,
+            "burn list + ATT&CK map declared" if weapon_ok
+            else "strict: weaponization.md missing burn list / ATT&CK map or still scaffolded")
+
+        m = re.search(r"Success rate:\s*(\d+)\s*/\s*(\d+)", lab)
+        runs = int(m.group(2)) if m else 0
+        add("reliability", runs >= 20,
+            "reliability N=%d" % runs if runs >= 20 else "strict: reliability N<20 (found %d)" % runs)
+
+        cve_text = read_text(d / "cve-request.json")
+        cvss_ok = re.search(r"CVSS:4\.0/AV:[NALP]/", cve_text) is not None
+        add("cvss", cvss_ok, "CVSS 4.0 vector present" if cvss_ok else "strict: no CVSS 4.0 vector in cve-request.json")
 
     return results
 
@@ -484,6 +501,123 @@ def cmd_render(args):
     print("rendered: %s" % out)
 
 
+# --------------------------------------------------------------------------- doctor
+
+
+def cmd_doctor(args):
+    import platform
+
+    checks = []
+
+    def add(name, ok, detail):
+        checks.append({"check": name, "ok": bool(ok), "detail": detail})
+
+    add("python>=3.9", sys.version_info >= (3, 9), platform.python_version())
+    add("templates", TEMPLATES.is_dir() and all((TEMPLATES / n).exists() for n in TEMPLATE_FILES),
+        str(TEMPLATES))
+    refs = sorted((ROOT / "references").glob("*.md"))
+    add("references>=11", len(refs) >= 11, "%d playbook(s)" % len(refs))
+    cache_ok = False
+    try:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        probe = CACHE / ".doctor"
+        probe.write_text(now_iso(), encoding="utf-8")
+        probe.unlink()
+        cache_ok = True
+    except OSError:
+        pass
+    add("cache writable", cache_ok, str(CACHE))
+    add("kernel", sys.platform != "", sys.platform)
+
+    failed = 0
+    for c in checks:
+        status = "PASS" if c["ok"] else "FAIL"
+        if not c["ok"]:
+            failed += 1
+        print("  %-14s %s  %s" % (c["check"], status, c["detail"]))
+    print("\nskills dir: %s" % ROOT)
+    print("providers:  any OpenAI-compatible endpoint (Ollama, LM Studio, vLLM, llama.cpp, or a")
+    print("            hosted uncensored/abliterated model). See docs/bootstrap.md.")
+    print("next:       python3 %s init dossiers/demo --name demo" % Path(__file__).name)
+    return 1 if failed else 0
+
+
+# --------------------------------------------------------------------------- audit
+
+
+def cmd_audit(args):
+    """Strict offensive-quality audit of a dossier. Weighted, fail-closed."""
+    d = Path(args.dir)
+    if not (d / "dossier.json").exists():
+        die("not a dossier: %s" % d)
+    manifest = load_json(d / "dossier.json") or {}
+    hypotheses = load_json(d / "hypotheses.json") or {}
+    scope = read_text(d / "00-scope.md")
+    root = read_text(d / "root-cause.md")
+    lab = read_text(d / "lab-validation.md")
+    weapon = read_text(d / "weaponization.md")
+    novelty = read_text(d / "novelty-dossier.md")
+
+    criteria = []
+
+    def add(name, weight, ok, detail):
+        criteria.append({"check": name, "weight": weight, "ok": bool(ok), "detail": detail})
+
+    add("authorization", 10,
+        re.search(r"Authorization reference[^:\n]*:\s*\S", scope) is not None,
+        "scope reference present" if scope else "scope missing")
+    add("root cause", 10, "## Statement" in root and not has_placeholder(root),
+        "falsifiable statement" if root else "root-cause.md missing")
+
+    primitives = sorted({h.get("primitive") for h in hypotheses.get("hypotheses", [])
+                         if isinstance(h, dict) and h.get("primitive")})
+    add("primitive named", 10, bool(primitives), ", ".join(primitives) or "none")
+
+    rung = (manifest.get("exploit") or {}).get("rung")
+    if rung is None:
+        m = re.search(r"Rung:\s*(\d+)", lab, re.I)
+        rung = int(m.group(1)) if m else 0
+    try:
+        rung = int(rung)
+    except (TypeError, ValueError):
+        rung = 0
+    add("exploit rung>=2", 15, rung >= 2, "rung %d (crash=0, primitive=2, execution=3)" % rung)
+
+    m = re.search(r"Success rate:\s*(\d+)\s*/\s*(\d+)", lab)
+    runs = int(m.group(2)) if m else 0
+    add("reliability N>=20", 15, runs >= 20, "N=%d" % runs)
+
+    add("burn list", 10, "## Burn list" in weapon, "weaponization.md")
+    add("ATT&CK map", 10, "## ATT&CK map" in weapon, "weaponization.md")
+
+    det = [p for p in (d / "detection").glob("*") if p.is_file()] if (d / "detection").exists() else []
+    add("detections", 10, bool(det), "%d file(s)" % len(det))
+
+    rows, sources = parse_novelty_log(novelty)
+    add("novelty sweep", 10, rows >= NOVELTY_ROWS_MIN and len(sources) >= NOVELTY_SOURCES_MIN,
+        "%d rows / %d sources" % (rows, len(sources)))
+
+    score = sum(c["weight"] for c in criteria if c["ok"])
+    total = sum(c["weight"] for c in criteria)
+    result = {
+        "dossier": str(d.resolve()),
+        "score": score,
+        "total": total,
+        "min_score": args.min_score,
+        "pass": score >= args.min_score,
+        "criteria": criteria,
+    }
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print("audit %s" % d.resolve())
+        for c in criteria:
+            print("  %-18s %2d/%2d  %s  %s" % (c["check"], c["weight"] if c["ok"] else 0,
+                                               c["weight"], "PASS" if c["ok"] else "FAIL", c["detail"]))
+        print("\nscore %d/%d (minimum %d)" % (score, total, args.min_score))
+    return 0 if result["pass"] else 1
+
+
 # --------------------------------------------------------------------------- score
 
 
@@ -563,6 +697,15 @@ def build_parser():
     s = sub.add_parser("score", help="exploitability / completeness summary")
     s.add_argument("dir")
     s.set_defaults(func=cmd_score)
+
+    dct = sub.add_parser("doctor", help="verify the skill install and runtime")
+    dct.set_defaults(func=cmd_doctor)
+
+    a = sub.add_parser("audit", help="strict offensive-quality audit of a dossier")
+    a.add_argument("dir")
+    a.add_argument("--min-score", type=int, default=90)
+    a.add_argument("--json", action="store_true")
+    a.set_defaults(func=cmd_audit)
     return p
 
 

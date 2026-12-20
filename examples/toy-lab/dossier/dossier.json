@@ -35,5 +35,10 @@
     "result": "novel-candidate",
     "confidence": "high",
     "synthetic": true
+  },
+  "exploit": {
+    "rung": 3,
+    "reliability": "20/20",
+    "primitive": "stack oob_write"
   }
 }

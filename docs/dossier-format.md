@@ -45,16 +45,23 @@ Stage status values: `pending | in-progress | complete | blocked | skipped` (wit
 
 | Gate | Mechanically checked | Fails when |
 |---|---|---|
-| `scope` | `00-scope.md` non-template; `target-map.json` parses with ≥1 component | scaffold text remains |
+| `manifest` | `dossier.json` parses | missing/invalid manifest |
+| `scope` | `00-scope.md` non-template; authorization reference has a value | scaffold text remains |
+| `map` | `target-map.json` parses with ≥1 component | no components |
 | `intel` | `cve-map.json` parses; matches or explicit `no_match` present | empty map |
 | `provenance` | `poc-provenance.json` parses; every artifact has 64-hex sha256 + source | missing hash/source |
 | `rootcause` | `root-cause.md` has a non-template Statement | scaffold text remains |
 | `validation` | `lab-validation.md` records environment, reproducer, reliability | missing sections |
 | `novelty` | `novelty-dossier.md` has ≥6 logged queries across ≥3 sources and a verdict | short log |
 | `disclosure` | `cve-request.json` parses; has cveMetadata + affected versions | invalid JSON / missing fields |
+| `harden` (strict) | `detection/` and `90-regression/` non-empty | either empty |
+| `weapon` (strict) | `weaponization.md` has a burn list and an ATT&CK map, no placeholders | missing either |
+| `reliability` (strict) | `Success rate: X/N` with N ≥ 20 | N < 20 or absent |
+| `cvss` (strict) | `CVSS:4.0/AV:...` vector present in `cve-request.json` | absent |
 
-`--strict` additionally requires `detection/` and `90-regression/` to be non-empty, and
-rejects any artifact whose `lint.verdict` is `malicious` without a note.
+The non-strict run checks the first nine; `--strict` adds the last four (**13 gates**).
+`metamorph audit <dir>` is the independent offensive-quality score (rung, reliability, burn
+list, ATT&CK, detections, novelty sweep) and defaults to a 90/100 ship threshold.
 
 ## Rules
 

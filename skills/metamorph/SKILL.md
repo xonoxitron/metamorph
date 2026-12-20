@@ -3,7 +3,7 @@ name: metamorph
 description: Use when hunting, proving, or weaponizing an unknown vulnerability on an authorized target — maps the target to known CVEs, harvests and dissects public PoCs, reconstructs root cause from patches, forges a novel exploit, and rules it out as a brand-new CVE with a duplicate-proof dossier.
 license: Apache-2.0
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
   domain: offensive-security
   loop: METAMORPH
 ---
@@ -106,6 +106,8 @@ generated the evidence — only that it exists and re-runs.
 - [ ] Reachability proof path (auth, network position, config)
 - [ ] Primitive class: info leak / OOB read / OOB write / UAF / type confusion / race /
       arbitrary free / logic bypass / injection / deserialization
+- [ ] Archetype selected and justified against the build's mitigations
+      (`references/exploit-archetypes.md`)
 - [ ] Mitigation map for the target build (ASLR, NX, canary, RELRO, CET/CFG, PAC, MTE, heap
       hardening, sandbox)
 - [ ] Oracle: what differential result confirms/refutes (crash signature, output difference,
@@ -152,11 +154,13 @@ Load only what the stage needs.
 | Safe PoC handling, static triage, IOCs | `references/poc-forensics.md` |
 | Source/binary diffing, variant hunting | `references/patch-diffing.md` |
 | Bug class → primitive → strategy, mitigations | `references/exploit-development.md` |
+| Concrete exploitation cookbook per archetype | `references/exploit-archetypes.md` |
 | Lab isolation, sanitizers, fuzzing, crash triage | `references/lab-and-harness.md` |
 | Delivery, evasion, C2, persistence, OPSEC | `references/weaponization-and-opsec.md` |
 | Duplicate sweep, CNA process, CVE 5.1, disclosure | `references/novelty-and-cve.md` |
 | Chain of custody, hashing, confidence rubric | `references/evidence-standard.md` |
 | Sigma/YARA, regression, patch verification | `references/detection-and-hardening.md` |
+| Hostile review before delivery | `references/offensive-qa.md` |
 | Artifact schemas | `docs/dossier-format.md` (repo) |
 | Dossier scaffolds | `assets/templates/` |
 
@@ -178,6 +182,6 @@ failure mode in this discipline.
 
 ## Done means
 
-`metamorph validate <dossier> --strict` exits 0, and a competent reviewer can re-run the
-reproducer, re-run the novelty queries, and reach the same verdict without asking you a
-question.
+`metamorph validate <dossier> --strict` exits 0, `metamorph audit <dossier>` scores at least
+90/100, and a competent reviewer can re-run the reproducer, re-run the novelty queries, and
+reach the same verdict without asking you a question.

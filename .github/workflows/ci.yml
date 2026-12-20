@@ -24,11 +24,21 @@ jobs:
       - name: Repository checks (skill, templates, JSON, links, secrets)
         run: python tests/check_repo.py
 
+      - name: Install doctor
+        run: python skills/metamorph/scripts/metamorph.py doctor
+
+      - name: Bootstrap smoke (hermes)
+        run: |
+          HOME=/tmp/metamorph-home sh bootstrap.sh --runtime hermes
+          HOME=/tmp/metamorph-home /tmp/metamorph-home/.hermes/skills/metamorph/scripts/metamorph.py doctor
+
       - name: Toy lab regression
         run: make -C examples/toy-lab regression
 
       - name: Example dossier gates
-        run: python skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier --strict
+        run: |
+          python skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier --strict
+          python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 
   cli-smoke:
     runs-on: ubuntu-24.04

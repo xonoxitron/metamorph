@@ -3,6 +3,33 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [0.2.0] — 2026-12-20
+
+### Added
+
+- `references/exploit-archetypes.md`: ground-up exploitation cookbook — glibc tcache and
+  safe-linking, FSOP/house of apple, kernel object selection and `modprobe_path`, cross-cache,
+  browser addrof/fakeobj → wasm RWX, Windows token stealing/BYOVD, embedded fixed-address
+  chains, userfaultfd/FUSE races, deserialization, web-to-RCE paths.
+- `references/offensive-qa.md`: hostile reviewer with 40+ reject conditions.
+- CLI `doctor` (install/runtime verification) and `audit` (weighted offensive-quality score,
+  default minimum 90/100).
+- Strict gates extended: weapon-track depth, reliability N ≥ 20, parseable CVSS 4.0 vector
+  (13 gates total).
+- `bootstrap.sh`: installs into Claude Code, Codex, or Hermes, backs up an existing copy, and
+  runs `doctor`.
+- `docs/bootstrap.md`: provider matrix (Ollama, LM Studio, llama.cpp, vLLM, TGI, hosted),
+  abliterated model guidance, wiring, troubleshooting.
+- `docs/bootstrap-prompt.md`: copy-paste setup, kickoff, review, and provider-check prompts.
+- `assets/banner.svg` and a rebuilt README: artwork, badges, TOC, provider quick start,
+  exploitation-depth section, quality bar, keywords.
+- CI: bootstrap smoke test, dossier audit, shell/SVG validation, version consistency.
+
+### Changed
+
+- CLI version and skill metadata to 0.2.0.
+- README quick start now leads with the abliterated-provider path and the bootstrap prompt.
+
 ## [0.1.0] — 2026-12-20
 
 ### Added

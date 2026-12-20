@@ -42,12 +42,14 @@
 
 ## Reliability
 
+- Rung: `0 crash | 1 controlled crash | 2 primitive | 3 execution | 4 payload | 5 reliable`
+
 | Run | Result | Failure mode | Notes |
 |---|---|---|---|
 | 1 |  |  |  |
 | … |  |  |  |
 
-- Success rate: `X/N`
+- Success rate: `X/N` (N ≥ 20)
 - Failure modes:
 - Environment assumptions:
 

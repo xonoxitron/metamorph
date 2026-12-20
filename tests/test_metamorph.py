@@ -58,8 +58,16 @@ def fill_dossier(d):
         encoding="utf-8")
     (d / "cve-request.json").write_text(json.dumps({
         "cveMetadata": {"cveId": "CVE-2026-99999", "state": "PUBLISHED"},
-        "containers": {"cna": {"affected": [{"vendor": "Acme", "product": "Gateway"}]}}
+        "containers": {"cna": {
+            "affected": [{"vendor": "Acme", "product": "Gateway"}],
+            "metrics": [{"cvssV4_0": {
+                "vectorString": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"}}]
+        }}
     }), encoding="utf-8")
+    (d / "weaponization.md").write_text(
+        "# Weaponization\n\n## ATT&CK map\n\n| Tactic | Technique |\n|---|---|\n| Execution | T1059 |\n\n"
+        "## Burn list\n\n| Artifact | Removed by |\n|---|---|\n| frame | process exit |\n",
+        encoding="utf-8")
     (d / "detection" / "sigma.yml").write_text("title: test\n", encoding="utf-8")
     (d / "90-regression" / "test.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     return d
@@ -83,7 +91,6 @@ class InitValidateTests(unittest.TestCase):
             results = mm.check_dossier(d, strict=True)
             failed = [r for r in results if not r["ok"]]
             self.assertEqual(failed, [], "unexpected failures: %s" % failed)
-
     def test_short_novelty_log_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = fill_dossier(Path(tmp) / "acme")
@@ -165,6 +172,42 @@ class NoveltyParseTests(unittest.TestCase):
         self.assertEqual(rows, 3)
         self.assertIn("nvd", sources)
         self.assertIn("osv", sources)
+
+
+class AuditTests(unittest.TestCase):
+    def _dossier(self, tmp):
+        d = fill_dossier(Path(tmp) / "acme")
+        (d / "dossier.json").write_text(
+            json.dumps({"name": "acme", "exploit": {"rung": 3}}), encoding="utf-8")
+        return d
+
+    def test_complete_dossier_passes_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc = mm.main(["audit", str(self._dossier(tmp)), "--json"])
+            self.assertEqual(rc, 0)
+
+    def test_missing_weaponization_fails_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self._dossier(tmp)
+            (d / "weaponization.md").unlink()
+            rc = mm.main(["audit", str(d)])
+            self.assertEqual(rc, 1)
+
+    def test_crash_only_fails_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self._dossier(tmp)
+            (d / "dossier.json").write_text(
+                json.dumps({"name": "acme", "exploit": {"rung": 0}}), encoding="utf-8")
+            rc = mm.main(["audit", str(d), "--min-score", "90"])
+            self.assertEqual(rc, 1)
+
+
+class DoctorTests(unittest.TestCase):
+    def test_doctor_passes_on_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(mm, "CACHE", Path(tmp) / "cache"):
+                rc = mm.main(["doctor"])
+            self.assertEqual(rc, 0)
 
 
 class RenderTests(unittest.TestCase):
