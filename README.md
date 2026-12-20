@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-0.4.0-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.5.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -284,6 +284,10 @@ is the product:
 - **[`references/agi-operator.md`](skills/metamorph/references/agi-operator.md)**:
   falsification-first reasoning, offensive chain of thought, state-APT campaign mindset,
   multi-agent roles, self-critique, attention allocation, and factory metrics.
+- **[`references/full-stack-chains.md`](skills/metamorph/references/full-stack-chains.md)**:
+  the L0-L9 layer model from silicon and firmware to browser and frontend, boundary-crossing
+  primitives, chain composition rules, example chains (BMC to host, browser to kernel, CI to
+  cloud), and the "nothing outside the box" inventory.
 - **[`references/offensive-qa.md`](skills/metamorph/references/offensive-qa.md)**: the hostile
   reviewer: 40+ pass/fail questions calibrated to `metamorph audit`, with explicit
   reject conditions (crash sold as RCE, ASLR off for reliability, NVD-only novelty sweep).
@@ -307,6 +311,7 @@ is the product:
 
 | Class | Surface focus | Archetype |
 |---|---|---|
+| Hardware / firmware / hypervisor | SMM, BMC, SPI, TPM, DMA, VM exits, confidential compute | firmware or DMA primitive → host memory → kernel |
 | Web / API / SaaS | authz boundaries, SSRF, deserialization, template injection, BFF trust | request-level differential → gadget chain |
 | Kernel / driver / hypervisor | ioctls, netlink, usercopy, refcounts, VM exits | UAF/OOB → object reclaim → `modprobe_path` / ROP |
 | Browser / JS engine | JIT type feedback, ArrayBuffer, IPC, sandbox | confusion → addrof/fakeobj → RWX → broker escape |
@@ -383,7 +388,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 .
 ├── skills/metamorph/
 │   ├── SKILL.md                  # loop, hard rules, stage checklists, model fit
-│   ├── references/               # 21 deep playbooks (the product)
+│   ├── references/               # 22 deep playbooks (the product)
 │   ├── assets/templates/         # 14 dossier templates
 │   └── scripts/metamorph.py      # stdlib CLI: doctor/init/validate/audit/fetch/lint/query/render/score/kev
 ├── examples/toy-lab/             # synthetic target + fully worked dossier
@@ -421,6 +426,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 | `pre-auth-rce.md` | desync, parser differentials, identity bypass, deserialization, root chains |
 | `kev-driven-hunting.md` | KEV prioritization, adjacency graph, variant pipeline |
 | `agi-operator.md` | reasoning protocol, campaign mindset, self-critique, factory metrics |
+| `full-stack-chains.md` | L0 silicon to L9 supply chain, chain composition, boundary crossing |
 | `novelty-and-cve.md` | duplicate sweep, CNA landscape, CVE 5.1, disclosure timeline |
 | `evidence-standard.md` | chain of custody, hashing, reproducibility, confidence rubric |
 | `detection-and-hardening.md` | Sigma/YARA, regression tests, patch verification, retro |

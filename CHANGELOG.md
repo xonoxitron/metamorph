@@ -3,6 +3,19 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [0.5.0] - 2026-12-20
+
+### Added
+
+- `references/full-stack-chains.md`: the L0-L9 layer model from silicon and firmware through
+  hypervisor, kernel, runtime, browser, web, identity, and supply chain; boundary-crossing
+  primitives; chain composition rules; example chains (BMC to host, browser to kernel, CI to
+  cloud); and the "nothing outside the box" inventory.
+- SKILL Stage M now requires a full-stack layer map with present, absent, or unknown marked
+  for every layer.
+- README target classes add hardware, firmware, and hypervisor; routing extended to 22
+  playbooks.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added
