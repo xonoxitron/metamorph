@@ -1,4 +1,4 @@
-# Weaponization — delivery, evasion, persistence, burn list
+# Weaponization: delivery, evasion, persistence, burn list
 
 > Authorized engagements only. Fill every table; an empty burn list means the weapon is not
 > ready.

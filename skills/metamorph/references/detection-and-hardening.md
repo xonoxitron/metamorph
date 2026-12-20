@@ -1,4 +1,4 @@
-# Detection and hardening — what the operator leaves behind
+# Detection and hardening: what the operator leaves behind
 
 An exploit that is not detected and a fix that is not verified are both guesses. Stage H
 produces three things: a regression test that proves the fix, detections that catch the bug
@@ -106,7 +106,7 @@ Answer explicitly:
 | Is the regression test class-complete or instance-only? | verdict |
 | Residual risk | low / medium / high + reason |
 
-If the answer is "instance only," you have a **variant lead** — feed it back to Stage A.
+If the answer is "instance only," you have a **variant lead**, feed it back to Stage A.
 
 ---
 
@@ -118,7 +118,7 @@ Three questions, written down:
 2. **What would have found it faster?** The query or shortcut to try first next time.
 3. **What is the next hypothesis?** Variant, incomplete fix, sibling product, new surface.
 
-Promote reusable lessons into the reference file they belong to — the repo is the operator's
+Promote reusable lessons into the reference file they belong to; the repo is the operator's
 memory.
 
 ---

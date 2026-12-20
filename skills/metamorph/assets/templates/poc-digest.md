@@ -1,4 +1,4 @@
-# PoC digest — what public exploits prove, miss, and lie about
+# PoC digest: what public exploits prove, miss, and lie about
 
 > One row per artifact. Every row links to its quarantine record in `poc-provenance.json`.
 > The "leaves on the table" column is the lane for Stage M.
@@ -12,7 +12,7 @@
 
 ## Per-artifact analysis
 
-### <artifact name> — <source>
+### <artifact name>: <source>
 
 - **Quarantine:** `quarantine/<dir>/`
 - **SHA-256:** `<hash>`

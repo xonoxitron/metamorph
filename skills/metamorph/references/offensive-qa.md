@@ -1,4 +1,4 @@
-# Offensive QA — the adversarial review
+# Offensive QA: the adversarial review
 
 Stage H hardens the target. This file hardens **the dossier**. Run it as a hostile reviewer
 who is paid to find the claim you cannot defend. It is stricter than `validate` and aligns
@@ -62,7 +62,7 @@ re-run without you in the room.
 
 ## 5. Exploit reality (20)
 
-- [ ] A primitive is named, and the rung is stated (0–5).
+- [ ] A primitive is named, and the rung is stated (0-5).
 - [ ] Rung ≥ 2 for any "exploitable" claim; rung ≥ 3 for "control flow".
 - [ ] The primitive is **consumed** by the program; the corruption has a downstream effect.
 - [ ] Every mitigation in the actual build is listed and addressed or accepted.
@@ -112,7 +112,7 @@ re-run without you in the room.
 
 ## 9. Evidence discipline (global)
 
-- [ ] Every claim is E1–E3; E4 is labelled a hypothesis.
+- [ ] Every claim is E1-E3; E4 is labelled a hypothesis.
 - [ ] Raw tool output is pasted verbatim; no reconstructed backtraces.
 - [ ] Negative results are recorded with the same rigor as positives.
 - [ ] Synthetic/third-party material is labelled in the artifact itself.

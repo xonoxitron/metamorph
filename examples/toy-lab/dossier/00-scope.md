@@ -1,4 +1,4 @@
-# 00 — Scope and rules of engagement
+# 00: Scope and rules of engagement
 
 > **SYNTHETIC LAB.** This dossier is a worked example. The target was written for this
 > repository, not taken from a live engagement. No client, no production system, no CVE.

@@ -1,4 +1,4 @@
-# Patch diffing — from fix to root cause to variant
+# Patch diffing: from fix to root cause to variant
 
 The patch is the confession. Vendors fix the reported instance and rarely the class; the
 delta between what they fixed and what they should have fixed is where zero-days come from.
@@ -54,7 +54,7 @@ git range-diff v4.2.0..v4.2.1 v4.2.1..v4.2.2
 ```
 
 The commit message is evidence. Read it; record the hash. If the vendor backported across
-branches, diff the branches against each other — the backport is often incomplete.
+branches, diff the branches against each other; the backport is often incomplete.
 
 ### Tags vs. distro packages
 
@@ -105,7 +105,7 @@ Strip symbols happen; build-ids and version strings usually survive.
 
 - Extract with `binwalk -e`, `unsquashfs`, `jefferson` (JFFS2), `ubireader`.
 - Identify the architecture and endianness before anything else.
-- Look for the same parser compiled into multiple images (bootloader + app + recovery) —
+- Look for the same parser compiled into multiple images (bootloader + app + recovery):
   vendors patch one and forget the others.
 
 ---
@@ -127,7 +127,7 @@ Examples:
   writes the *decoded* length at `decode.c:88`, producing a 4:3 heap overflow when the
   input is padded."
 
-If you cannot write the sentence, you do not have the root cause — you have a crash.
+If you cannot write the sentence, you do not have the root cause; you have a crash.
 
 ---
 

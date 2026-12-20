@@ -1,5 +1,5 @@
 /*
- * morphd — synthetic target for the METAMORPH example dossier.
+ * morphd: synthetic target for the METAMORPH example dossier.
  *
  * NOT a real product. This is a deliberately vulnerable frame parser used to
  * demonstrate the loop end-to-end: root cause, primitive, exploit, novelty sweep.

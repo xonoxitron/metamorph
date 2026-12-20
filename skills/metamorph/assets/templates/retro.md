@@ -1,4 +1,4 @@
-# Retro — what the loop missed
+# Retro: what the loop missed
 
 ## Timeline
 
@@ -38,4 +38,4 @@
 
 ## Lessons promoted to references
 
-- `references/<file>.md` — `<change made>`
+- `references/<file>.md`, `<change made>`

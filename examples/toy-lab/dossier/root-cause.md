@@ -45,11 +45,11 @@ uses `out->len` directly as a write length.
 
 ## Incomplete-fix analysis
 
-- Sibling call sites: none — `frame_parse` is the only caller of this `memcpy`.
+- Sibling call sites: none, `frame_parse` is the only caller of this `memcpy`.
 - Other entry points into the same parser: none; `main` calls it once on stdin.
 - Other widths / directions: the length is 16-bit; no signed/truncation path.
 - Forks and downstream copies: none (synthetic).
-- Verdict: `class-complete` for this parser — the fix checks the destination bound at the
+- Verdict: `class-complete` for this parser, the fix checks the destination bound at the
   sink, which is the correct place.
 
 ## Variant candidates
@@ -57,10 +57,10 @@ uses `out->len` directly as a write length.
 | Location | Same invariant? | Reason to believe | Status |
 |---|---|---|---|
 | `morphd.c:40` (fixed build) | checked | `out->len > MAX_FRAME` rejects | closed |
-| none other | — | single parser | n/a |
+| none other | n/a | single parser | n/a |
 
 ## Confidence
 
-`high` — reproduced under ASan from a clean build, root cause visible at the sink, and the
+`high`, reproduced under ASan from a clean build, root cause visible at the sink, and the
 fix verified by regression (`90-regression/run.sh`). What would change it: a build where
 `MAX_FRAME` differs from `sizeof(frame.data)`.

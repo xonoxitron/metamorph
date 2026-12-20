@@ -1,7 +1,7 @@
-# Lab and harness — where hypotheses die honestly
+# Lab and harness: where hypotheses die honestly
 
 The lab exists for one reason: to make a claim falsifiable. If the lab can leak state between
-runs, the reliability number is fiction; if the lab does not mirror the target build, the
+runs, the reliability number is fiction. If the lab does not mirror the target build, the
 exploit is fiction.
 
 ---
@@ -77,9 +77,9 @@ afl-clang-fast -fsanitize=address -g -O1 harness.c parser.c -o fuzz_parser_afl
 afl-fuzz -i corpus -o findings -m none -- ./fuzz_parser_afl @@
 ```
 
-- Use a **persistent mode** harness (`__AFL_LOOP`) for parsers to get 10–100× throughput.
+- Use a **persistent mode** harness (`__AFL_LOOP`) for parsers to get 10-100× throughput.
 - Seed with real protocol captures and the vendor's own test vectors.
-- Dictionary: field names, magic values, length tokens, delimiters — hand-written dictionaries
+- Dictionary: field names, magic values, length tokens, delimiters, hand-written dictionaries
   find parser bugs that generic mutation misses.
 - CmpLog (`-c`) for magic-value comparisons; laf-intel for split comparisons.
 
@@ -93,13 +93,13 @@ afl-tmin -i crash -o crash.min -- ./fuzz_parser_afl @@
 ```
 
 Cluster crashes by **root cause**, not by input hash: same sanitizer report location + same
-fault type = one bug. A crash corpus of 300 inputs is usually 3–8 root causes.
+fault type = one bug. A crash corpus of 300 inputs is usually 3-8 root causes.
 
 ### Kernel / syscall surfaces
 
 - `syzkaller` with a description for the device or syscall family; run in QEMU with KASAN.
 - Replay: `syz-repro`/`syz-execprog` for a standalone C reproducer.
-- Scope the fuzzer to the target's reachable ioctls — fuzzing the whole kernel finds bugs you
+- Scope the fuzzer to the target's reachable ioctls, fuzzing the whole kernel finds bugs you
   cannot reach.
 
 ---
@@ -147,7 +147,7 @@ A harness that cannot reproduce the bug from a **file on disk** is not a harness
 2. Run the exploit N times (N ≥ 20) with production mitigations.
 3. Record: success, failure mode, time-to-success, crash signature on failure.
 4. Report `successes/N`, failure modes, and the environmental assumptions.
-5. Repeat after any change (payload, offsets, libc, build) — reliability is a property of a
+5. Repeat after any change (payload, offsets, libc, build), reliability is a property of a
    specific artifact pair, not of the exploit idea.
 
 Store raw run logs in `lab-validation.md` as a table, not a summary sentence.
@@ -156,7 +156,7 @@ Store raw run logs in `lab-validation.md` as a table, not a summary sentence.
 
 ## 7. Lab hygiene
 
-- One dossier, one lab definition file (`lab/docker-compose.yml` or `run.sh`) — reproducible.
+- One dossier, one lab definition file (`lab/docker-compose.yml` or `run.sh`), reproducible.
 - Every image by digest, not tag.
 - No host credentials, no shared clipboard, no shared folders.
 - Snapshot naming: `<dossier>-<stage>-<date>` so you can prove which run produced which

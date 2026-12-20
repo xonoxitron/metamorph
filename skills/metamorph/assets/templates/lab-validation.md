@@ -1,4 +1,4 @@
-# Lab validation — the run, not the story
+# Lab validation: the run, not the story
 
 ## Environment
 
@@ -8,7 +8,7 @@
 - Build flags:
 - Mitigations (from checksec / config): ASLR, PIE, canary, NX, RELRO, CET/CFG, PAC/MTE,
   heap hardening, sandbox
-- Network isolation: `<method>` — egress capture: `<pcap path>`
+- Network isolation: `<method>`, egress capture: `<pcap path>`
 - Clean snapshot id:
 
 ## Reproducer
@@ -66,4 +66,4 @@
 
 ## Confidence
 
-`high | medium | low` — `<reason>`.
+`high | medium | low`, `<reason>`.

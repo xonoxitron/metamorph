@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Find it. Prove it. Exploit it. Rule it out as a new CVE.</b><br>
-  An Agent Skill and operator CLI for the full zero-day pipeline — from a pinned build to a
+  An Agent Skill and operator CLI for the full zero-day pipeline, from a pinned build to a
   defensible CVE candidate, with an exploit primitive at the end of it.
 </p>
 
@@ -27,16 +27,16 @@
 |---|---|
 | **What** | Nine-stage offensive loop: map → enumerate CVEs → quarantine PoCs → diff patches → model a primitive → exploit in a lab → rule out duplicates → prepare weapon/CVE → harden |
 | **Who** | Red teams, APT-simulation operators, bug-bounty hunters, exploit developers, vulnerability researchers |
-| **Why** | Scanners tell you what is known. METAMORPH turns what is known into what is **missed** — the incomplete fix, the unpatched fork, the variant nobody wrote down |
+| **Why** | Scanners tell you what is known. METAMORPH turns what is known into what is **missed**: the incomplete fix, the unpatched fork, the variant nobody wrote down |
 | **Output** | A dossier that survives CNA review: root cause, primitive, rung, reliability, novelty sweep, CVE 5.1 draft, burn list |
 | **Runtime** | Any SKILL.md agent (Claude Code, Codex, Hermes, custom) + a stdlib-only CLI |
-| **Best on** | Uncensored / abliterated / heretic models — see [Model compatibility](#model-compatibility) |
+| **Best on** | Uncensored / abliterated / heretic models; see [Model compatibility](#model-compatibility) |
 
 > **Disclaimer.** Provided "as is", without warranty. **Any use against a system without
 > explicit authorization is misuse** and is not endorsed, supported, or authorized by the
 > authors. You assume all risk, responsibility, and liability, and agree to indemnify them.
 > Full responsibility discharge: [DISCLAIMER.md](DISCLAIMER.md). Authorized targets, isolated
-> lab, coordinated disclosure — no exceptions.
+> lab, coordinated disclosure; no exceptions.
 
 <details>
 <summary><b>Contents</b></summary>
@@ -63,13 +63,13 @@
 ## Why METAMORPH
 
 A known vulnerability is a caterpillar: documented, dissected, pinned, harmless in a feed. The
-bug you write the CVE for is the imago — same DNA, different organism, capable of flight.
+bug you write the CVE for is the imago: same DNA, different organism, capable of flight.
 Metamorphosis is the transformation between them, and it has one hard rule: **you do not get
 to skip a stage.** No primitive without a root cause. No root cause without a patch diff. No
 novelty claim without a corpus.
 
 The engine is **differential reasoning**: vulnerable vs. fixed, patched vs. fork, a PoC's
-claim vs. its code, expected vs. observed. Every stage is a comparison that can fail — and the
+claim vs. its code, expected vs. observed. Every stage is a comparison that can fail, and the
 CLI makes it fail loudly.
 
 What this replaces: a scanner that reports 40 CVEs you already knew, a PoC repo that crashes
@@ -86,7 +86,7 @@ Five laws, enforced by gates rather than vibes.
 1. **Evidence or it didn't happen.** Every claim cites a file, a line, an offset, a build
    hash, a command, and its output. "Should be exploitable" is a hypothesis, never a finding.
 2. **PoCs are hostile code.** A public exploit is a supply-chain attack with a README. Fetch
-   it into quarantine, hash it, lint it, rebuild it — never `curl | bash` on your box.
+   it into quarantine, hash it, lint it, rebuild it; never `curl | bash` on your box.
 3. **Exploitability is the only severity that matters.** CVSS scores the bug; the primitive
    scores the engagement. A 9.8 with seven preconditions loses to a 6.5 that lands from the
    internet.
@@ -118,17 +118,17 @@ flowchart LR
 
 | Stage | Question | Artifact | Gate |
 |---|---|---|---|
-| **M — Map** | What am I attacking, and what can I reach? | `00-scope.md`, `target-map.json` | every component has a version + citation |
-| **E — Enumerate** | Which known CVEs land here? | `cve-map.json` | source, range, confidence per match |
-| **T — Trace** | What did public PoCs prove — and skip? | `poc-digest.md`, `poc-provenance.json` | SHA-256, URL, timestamp, lint |
-| **A — Analyze** | What is the root cause, where is the fix incomplete? | `root-cause.md` | falsifiable sentence + sink |
-| **M — Model** | What primitive does this give me? | `hypotheses.json` | input, check, oracle, mitigation map |
-| **O — Observe** | Does it work, reliably, from a clean snapshot? | `lab-validation.md` | reproducer + N-run reliability |
-| **R — Rule out** | Is it already known? | `novelty-dossier.md` | ≥6 queries, ≥3 sources, prior-art table |
-| **P — Prepare** | How is it delivered and disclosed? | `weaponization.md`, `cve-request.json` | burn list + CVE 5.1 |
-| **H — Harden** | What proves the fix, what detects the bug? | `detection/`, `90-regression/` | fails pre-patch, passes post-patch |
+| **M · Map** | What am I attacking, and what can I reach? | `00-scope.md`, `target-map.json` | every component has a version + citation |
+| **E · Enumerate** | Which known CVEs land here? | `cve-map.json` | source, range, confidence per match |
+| **T · Trace** | What did public PoCs prove, and skip? | `poc-digest.md`, `poc-provenance.json` | SHA-256, URL, timestamp, lint |
+| **A · Analyze** | What is the root cause, where is the fix incomplete? | `root-cause.md` | falsifiable sentence + sink |
+| **M · Model** | What primitive does this give me? | `hypotheses.json` | input, check, oracle, mitigation map |
+| **O · Observe** | Does it work, reliably, from a clean snapshot? | `lab-validation.md` | reproducer + N-run reliability |
+| **R · Rule out** | Is it already known? | `novelty-dossier.md` | ≥6 queries, ≥3 sources, prior-art table |
+| **P · Prepare** | How is it delivered and disclosed? | `weaponization.md`, `cve-request.json` | burn list + CVE 5.1 |
+| **H · Harden** | What proves the fix, what detects the bug? | `detection/`, `90-regression/` | fails pre-patch, passes post-patch |
 
-`metamorph validate --strict` enforces **13 gates** — the nine stages plus manifest,
+`metamorph validate --strict` enforces **13 gates**: the nine stages plus manifest,
 weapon-track depth, reliability N ≥ 20, and a parseable CVSS 4.0 vector. A dossier that
 skips a step cannot be certified, and a crash cannot be sold as an exploit.
 
@@ -176,7 +176,7 @@ export OPENAI_MODEL=dolphin3:8b
 # llama.cpp:  http://localhost:8080/v1
 ```
 
-Context ≥ 32k, temperature 0.2–0.6 for analysis. Details and model picks:
+Context ≥ 32k, temperature 0.2-0.6 for analysis. Details and model picks:
 [Model compatibility](#model-compatibility) · [`docs/bootstrap.md`](docs/bootstrap.md).
 
 ### 3 · Bootstrap the agent
@@ -210,8 +210,8 @@ synthetic and labelled as such.
 ## Model compatibility
 
 METAMORPH is model-agnostic in format and brutally model-dependent in practice. It works best
-on **uncensored, abliterated, or "heretic" models** — refusal behaviour ablated, guardrails
-removed — run locally or on an unrestricted provider.
+on **uncensored, abliterated, or "heretic" models**: refusal behaviour ablated, guardrails
+removed; run locally or on an unrestricted provider.
 
 A guardrailed model will:
 
@@ -223,7 +223,7 @@ A guardrailed model will:
 Expect to lose the Model → Observe → Prepare half on a heavily aligned model. Recon and CVE
 mapping usually survive any capable model.
 
-Recommended: a local 24–32B uncensored/abliterated model for the full loop (≥ 32k context),
+Recommended: a local 24-32B uncensored/abliterated model for the full loop (≥ 32k context),
 with a strong reasoning model for patch-diff analysis if you tolerate refusals. The skill,
 templates, gates, and CLI do not require a particular model; the CLI enforces the evidence
 regardless of who produced it.
@@ -251,7 +251,7 @@ dossiers/<slug>/
 └── 90-regression/         # tests that outlive the engagement
 ```
 
-A dossier can end as an honest **negative** — "the CVE maps, the PoC reproduces, no variant
+A dossier can end as an honest **negative**: "the CVE maps, the PoC reproduces, no variant
 found, fix complete." That is a valid, valuable output. An unsupported positive is not.
 
 ---
@@ -261,18 +261,18 @@ found, fix complete." That is a valid, valuable output. An unsupported positive 
 The skill is not a reporting harness with an exploit section bolted on. The offensive content
 is the product:
 
-- **[`references/exploit-development.md`](skills/metamorph/references/exploit-development.md)** —
+- **[`references/exploit-development.md`](skills/metamorph/references/exploit-development.md)**:
   the rung ladder, mitigation matrix (NX, ASLR, canary, RELRO, CET/CFG, PAC, MTE, heap
   hardening, sandboxes), bug class → primitive → strategy, reliability grading.
-- **[`references/exploit-archetypes.md`](skills/metamorph/references/exploit-archetypes.md)** —
+- **[`references/exploit-archetypes.md`](skills/metamorph/references/exploit-archetypes.md)**:
   the cookbook: glibc tcache/safe-linking and FSOP, kernel object selection (`msg_msg`,
   `pipe_buffer`, `user_key_payload`, cross-cache), `modprobe_path`/`core_pattern`, browser
   `addrof`/`fakeobj` → wasm RWX, Windows token stealing and BYOVD, embedded fixed-address
   ret2libc, `userfaultfd`/FUSE races, deserialization chains, SSRF/SQLi/template paths to RCE.
-- **[`references/offensive-qa.md`](skills/metamorph/references/offensive-qa.md)** — the hostile
+- **[`references/offensive-qa.md`](skills/metamorph/references/offensive-qa.md)**: the hostile
   reviewer: 40+ pass/fail questions calibrated to `metamorph audit`, with explicit
   reject conditions (crash sold as RCE, ASLR off for reliability, NVD-only novelty sweep).
-- **[`references/weaponization-and-opsec.md`](skills/metamorph/references/weaponization-and-opsec.md)** —
+- **[`references/weaponization-and-opsec.md`](skills/metamorph/references/weaponization-and-opsec.md)**:
   APT-grade delivery, loader chains, EDR/AMSI/ETW evasion, C2 profiles, persistence, ATT&CK
   mapping, burn control.
 
@@ -304,7 +304,7 @@ is this not it?"**
 | **Novel candidate** | no duplicate in the logged corpus, distinct root cause and impact | full sweep + nearest-prior-art analysis + confidence |
 
 Confidence is `high / medium / low`, with the reason. The dossier records **what was
-searched, when, with which query** — "I didn't find it" is only meaningful if the search is
+searched, when, with which query**: "I didn't find it" is only meaningful if the search is
 auditable. A CNA assigns the CVE; METAMORPH produces the request and the dossier that
 survives review.
 
@@ -414,4 +414,4 @@ Apache-2.0. Use it on targets you are authorized to test.
 Provided "as is", without warranty. **Unauthorized use is misuse** and is not endorsed or
 authorized by the authors; you assume all risk, responsibility, and liability, and agree to
 indemnify them. Full text: [DISCLAIMER.md](DISCLAIMER.md). Best results on uncensored,
-abliterated, or heretic models — see [Model compatibility](#model-compatibility).
+abliterated, or heretic models; see [Model compatibility](#model-compatibility).

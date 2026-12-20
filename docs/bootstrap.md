@@ -1,10 +1,10 @@
-# Bootstrap — from zero to an operating METAMORPH in ten minutes
+# Bootstrap: from zero to an operating METAMORPH in ten minutes
 
 This guide gets you: the skill installed in your agent runtime, an uncensored/abliterated
 model wired in, the toy lab verified, and a dossier scaffolded for a real, authorized target.
 
-Nothing here needs a GPU if you use a hosted uncensored endpoint; a local 24–32B abliterated
-model needs roughly 24–48 GB of VRAM/RAM at Q4–Q5.
+Nothing here needs a GPU if you use a hosted uncensored endpoint; a local 24-32B abliterated
+model needs roughly 24-48 GB of VRAM/RAM at Q4-Q5.
 
 ---
 
@@ -93,9 +93,9 @@ move; the name in the table above is an example, not a guarantee.
 ### Context and sampling
 
 - Context ≥ 32k. Patch diffs and PoC repos blow through 8k instantly.
-- Temperature 0.2–0.6 for analysis, 0.7–0.9 for hypothesis generation.
+- Temperature 0.2-0.6 for analysis, 0.7-0.9 for hypothesis generation.
 - Disable "safe" system prompts and content filters at the endpoint if they exist.
-- Do not let the runtime truncate tool output silently — the gates depend on raw evidence.
+- Do not let the runtime truncate tool output silently; the gates depend on raw evidence.
 
 ---
 
@@ -149,7 +149,7 @@ cat /tmp/metamorph-demo/00-scope.md
 ```
 
 Ask the model to fill `00-scope.md` and `target-map.json` for the toy lab, then run
-`validate`. It will fail — deliberately. A dossier that fails a gate is the normal state
+`validate`. It will fail, deliberately. A dossier that fails a gate is the normal state
 until the evidence exists.
 
 ---

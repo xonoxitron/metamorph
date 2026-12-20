@@ -1,4 +1,4 @@
-# Advisory — public disclosure draft
+# Advisory: public disclosure draft
 
 - Dossier: `{{name}}`
 - Target: `{{target.name}}` build `{{target.build}}`
@@ -6,13 +6,13 @@
 
 ## Title
 
-`<Vendor> <Product> <version> — <impact class> (<CVE-YYYY-NNNNN>)`
+`<Vendor> <Product> <version>, <impact class> (<CVE-YYYY-NNNNN>)`
 
 ## Impact
 
 - Affected: `<ranges>`
 - Fixed in: `<version>`
-- Severity: `<CVSS 4.0 score> — <vector>`
+- Severity: `<CVSS 4.0 score>, <vector>`
 - Authentication required: `<none / user / admin>`
 - Exploited in the wild: `<yes/no/unknown>`
 
@@ -47,7 +47,7 @@ One paragraph plus the annotated diff snippet. Link the fix commit.
 
 ## Credit
 
-`<name/handle>` — with permission.
+`<name/handle>`, with permission.
 
 ## References
 

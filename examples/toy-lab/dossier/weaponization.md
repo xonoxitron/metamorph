@@ -1,4 +1,4 @@
-# Weaponization — declared track (not built)
+# Weaponization: declared track (not built)
 
 > **SYNTHETIC and intentionally unbuilt.** The public repository ships no payload. This file
 > shows what the weapon track would record on a real authorized engagement.
@@ -60,12 +60,12 @@ Untested controls are listed explicitly as untested.
 |---|---|---|
 | Initial Access | T1200 (Hardware/Supply, analogue) | local frame feed |
 | Execution | T1059 (analogue) | process invocation |
-| Persistence | — | none |
+| Persistence | n/a | none |
 | Privilege Escalation | T1068 | overflow in the parsing process |
 | Defense Evasion | T1027 (analogue) | no disk artifacts |
-| Credential Access | — | none |
-| Lateral Movement | — | none |
-| C2 | — | none |
+| Credential Access | n/a | none |
+| Lateral Movement | n/a | none |
+| C2 | n/a | none |
 
 ## Burn list
 

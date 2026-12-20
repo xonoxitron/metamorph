@@ -1,4 +1,4 @@
-# Novelty dossier — duplicate sweep and verdict
+# Novelty dossier: duplicate sweep and verdict
 
 ## Verdict
 
@@ -6,7 +6,7 @@
 - Confidence: `high | medium | low`
 - Reason: `<one paragraph>`
 
-## Search log (mandatory — every query, every source)
+## Search log (mandatory: every query, every source)
 
 | # | Source | Query | Timestamp (UTC) | Hits | Notes |
 |---|---|---|---|---|---|

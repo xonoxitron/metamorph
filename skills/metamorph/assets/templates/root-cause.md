@@ -1,4 +1,4 @@
-# Root cause — the falsifiable sentence
+# Root cause: the falsifiable sentence
 
 ## Statement
 
@@ -10,7 +10,7 @@
 
 - Vulnerable build: `<hash>`, source: `<tag/commit/url>`
 - Fixed build: `<hash>`, source: `<tag/commit/url>`
-- Fix commit: `<hash>` — `<message>`
+- Fix commit: `<hash>`, `<message>`
 - Diff reference: `<file(s), hunk range(s)>`
 
 ## Annotated diff
@@ -21,7 +21,7 @@
 +  memcpy(frame->data, in + 2, frame->len);
 ```
 
-Why it matters: `<one paragraph — the invariant, the check that was missing, why the check is
+Why it matters: `<one paragraph: the invariant, the check that was missing, why the check is
 sufficient or not>`
 
 ## Sink trace
@@ -29,7 +29,7 @@ sufficient or not>`
 | Step | Location | Transformation | Attacker control |
 |---|---|---|---|
 | 1 | `parser.c:104` | length = `in[0]<<8 \| in[1]` | full |
-| 2 | `parser.c:108` | bounds check on `n - 2` only | — |
+| 2 | `parser.c:108` | bounds check on `n - 2` only | n/a |
 | 3 | `parser.c:112` | `memcpy(dst, src, len)` into 256-byte buffer | full |
 
 ## Incomplete-fix analysis
@@ -48,4 +48,4 @@ sufficient or not>`
 
 ## Confidence
 
-`high | medium | low` — `<reason>`. What would change it: `<test>`.
+`high | medium | low`, `<reason>`. What would change it: `<test>`.

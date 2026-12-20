@@ -66,7 +66,7 @@ The post-win crash is expected: the chain ends after `win()` returns, and no pay
 
 | Run | Result | Failure mode | Notes |
 |---|---|---|---|
-| 1–20 | 20 success | none | `stdbuf -o0`, identical payload, clean process per run |
+| 1-20 | 20 success | none | `stdbuf -o0`, identical payload, clean process per run |
 
 - Success rate: 20/20
 - Failure modes: none observed
@@ -86,10 +86,10 @@ The post-win crash is expected: the chain ends after `win()` returns, and no pay
 
 - Exploitation of a canary/PIE build (would need a leak; the bug class supports it via
   partial overwrite, but it was not built here)
-- Post-exploitation, delivery, or weaponization — see `weaponization.md` for the declared
+- Post-exploitation, delivery, or weaponization, see `weaponization.md` for the declared
   (unbuilt) track
 - Any claim about a real product; this is synthetic
 
 ## Confidence
 
-`high` — ASan report and control-flow hijack reproduced from a clean build, 20/20 runs.
+`high`, ASan report and control-flow hijack reproduced from a clean build, 20/20 runs.

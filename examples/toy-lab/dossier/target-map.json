@@ -23,7 +23,7 @@
   ],
   "invariants": [
     {"surface": "fd0", "assumption": "declared_len <= 256 (sizeof frame.data)",
-     "evidence": "morphd.c:30-40 — checked only against n-2, not against MAX_FRAME"}
+     "evidence": "morphd.c:30-40, checked only against n-2, not against MAX_FRAME"}
   ],
   "mitigations": {
     "aslr": true,

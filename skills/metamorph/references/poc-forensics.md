@@ -1,7 +1,7 @@
-# PoC forensics — treating public exploits as hostile code
+# PoC forensics: treating public exploits as hostile code
 
 A public PoC is a supply-chain attack with a README. It exists to make you run something.
-The operator's rule: **download, hash, read, rebuild — never execute the original.**
+The operator's rule: **download, hash, read, rebuild, never execute the original.**
 
 ---
 
@@ -25,7 +25,7 @@ Every entry is immutable. Corrections go in `notes.md`, never by overwriting the
 
 ---
 
-## 2. Static triage — what to look for
+## 2. Static triage: what to look for
 
 Run these before opening the file in an editor:
 
@@ -98,7 +98,7 @@ Never extract into a directory that contains your tools.
 1. **Read it fully.** Every line. If you cannot explain a line, it does not run.
 2. **Strip the wrapper.** Keep only the trigger logic: the bytes, the request, the harness.
    Delete installers, telemetry, and "convenience" scripts.
-3. **Reimplement in your own harness** where practical — a 20-line Python socket script you
+3. **Reimplement in your own harness** where practical, a 20-line Python socket script you
    wrote beats a 400-line repo you did not.
 4. **Run in the lab**, network-isolated, snapshot before, snapshot after.
 5. **Diff the artifact against the rebuild** in `poc-digest.md`: what did the original do
@@ -118,7 +118,7 @@ Never extract into a directory that contains your tools.
 | "works on latest" | works on the version in the README from two years ago |
 
 Your value is the gap. Write it down explicitly in `poc-digest.md` under **"what it leaves
-on the table"** — that sentence drives Stage M.
+on the table"**, that sentence drives Stage M.
 
 ---
 
@@ -149,7 +149,7 @@ the lab and reveals the engagement.
 ## 8. Licensing and attribution
 
 - Record the artifact's license (or "unknown"). Public PoCs are often unlicensed, which
-  means all rights reserved by default — reimplement rather than copy where it matters.
+  means all rights reserved by default, reimplement rather than copy where it matters.
 - Never present a fetched PoC as your own work. The dossier separates **prior art** from
   **operator contribution** explicitly.
 

@@ -1,7 +1,7 @@
-# Weaponization and OPSEC — the APT track
+# Weaponization and OPSEC: the APT track
 
 Stage P has a disclosure track (CVE) and a **weapon track**. This file is the weapon track:
-how a proven primitive becomes a capability — and how it stops being one the moment it is
+how a proven primitive becomes a capability, and how it stops being one the moment it is
 delivered carelessly.
 
 **Scope:** authorized engagements only. The public repository ships doctrine, not payloads.
@@ -16,7 +16,7 @@ deliver.
 primitive → exploit → payload → loader → delivery → access → persistence → C2 → actions
 ```
 
-Each rung adds detection surface. Add rungs only when the engagement requires them — every
+Each rung adds detection surface. Add rungs only when the engagement requires them, every
 extra stage is another thing that can be fingerprinted.
 
 ---
@@ -55,7 +55,7 @@ and record it in `weaponization.md`.
 
 ## 4. Loader chains (post-exploitation)
 
-Common, well-understood patterns — pick by target OS and EDR maturity:
+Common, well-understood patterns, pick by target OS and EDR maturity:
 
 - **Staged:** small first-stage fetches an encrypted second stage; keeps initial bytes small.
 - **Reflective loading:** map a payload into memory without touching disk (PE/ELF).
@@ -71,7 +71,7 @@ processes, `memfd` execution, unusual `LD_PRELOAD`). Record which one you chose 
 
 ---
 
-## 5. Defense evasion — what you are actually up against
+## 5. Defense evasion: what you are actually up against
 
 ### Windows
 - **AMSI**: scan buffer patches, `AmsiScanBuffer` patching, CLM bypass.
@@ -110,12 +110,12 @@ and record the verdict. Everything else is hope.
 |---|---|
 | Transport | HTTPS to a domain that fits the target's traffic profile; fall back to DNS/DoH only if needed |
 | Profile | mimic real app traffic (paths, headers, user-agent, JA3); no default framework profiles |
-| Beacon | jitter 20–40%, sleep ≥ 60 s for long-haul, short sleep only for interactive ops |
+| Beacon | jitter 20-40%, sleep ≥ 60 s for long-haul, short sleep only for interactive ops |
 | Channels | one primary, one fallback; do not open new egress families mid-op |
 | Tasking | signed/encrypted tasking; replay protection |
 | Kill switch | a task that removes artifacts, clears logs, and exits |
 
-Frameworks (Sliver, Cobalt Strike, Mythic, Havoc) are fine — **defaults are not**. A
+Frameworks (Sliver, Cobalt Strike, Mythic, Havoc) are fine, **defaults are not**. A
 default profile is a signature with a version number.
 
 ---
@@ -145,7 +145,7 @@ is an anomaly; a new cron entry on a box full of them is not.
 - Lateral: SMB/WinRM/RDP/SSH, pass-the-hash/ticket, `PsExec`-class service creation, Ansible/
   CI runners as pivot points.
 
-Record the credential path in the dossier only as context for impact — never store real
+Record the credential path in the dossier only as context for impact, never store real
 secrets.
 
 ---
@@ -181,7 +181,7 @@ Every weapon ships with an explicit list of what identifies it:
 - network destinations, beacon intervals, DNS patterns
 - host artifacts (logs, prefetch, shell history, atime changes)
 
-Then: **burn control** — which artifacts are removed automatically, which require a cleanup
+Then: **burn control**, which artifacts are removed automatically, which require a cleanup
 task, and what remains if the operator is killed mid-op. If you cannot fill this table, the
 weapon is not ready.
 

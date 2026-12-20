@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""metamorph — operator CLI for the zero-day metamorphosis loop.
+"""metamorph: operator CLI for the zero-day metamorphosis loop.
 
 Stdlib only. Python 3.9+.
 

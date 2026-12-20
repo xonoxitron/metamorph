@@ -1,4 +1,4 @@
-# Target profiling — from banner to attack surface
+# Target profiling: from banner to attack surface
 
 Stage M exists because "known CVE" is only computable if the build and components are
 pinned. A banner is a claim; a build hash is a fact.
@@ -32,9 +32,9 @@ Goal: every library with a version, including the ones nobody declares.
   `Gemfile.lock`, `packages.lock.json`), vendored directories, `THIRD_PARTY` files.
 - **Bundled:** `strings` for known library banners (`OpenSSL 1.1.1`, `zlib 1.2.11`,
   `libxml2`, `SQLite`, `mbedTLS`, `curl`), or `syft`/`trivy` on images and filesystems.
-- **Embedded:** statically linked into the binary — check `nm`/`strings`, and version
+- **Embedded:** statically linked into the binary, check `nm`/`strings`, and version
   banners emitted on error paths.
-- **Runtime:** interpreter and VM versions (Node, Python, JVM, .NET, PHP), kernel, libc.
+- **Runtime:** interpreter and VM versions (Node, Python, JVM.NET, PHP), kernel, libc.
 
 Record resolution failures explicitly:
 
@@ -42,7 +42,7 @@ Record resolution failures explicitly:
 {"name": "libfoo", "version": "unknown", "evidence": "strings: 'libfoo/2.9'", "purl": null}
 ```
 
-An unresolvable component is a **coverage gap** — it may still have CVEs; you just cannot
+An unresolvable component is a **coverage gap**, it may still have CVEs; you just cannot
 match them mechanically. Manual advisory reading is required.
 
 ---
@@ -111,7 +111,7 @@ surface on almost any target.
 
 ---
 
-## 5. Invariants — write them before reading code
+## 5. Invariants: write them before reading code
 
 For each attacker-controlled input, list what the code *assumes*:
 
@@ -124,7 +124,7 @@ For each attacker-controlled input, list what the code *assumes*:
 - path is inside the sandbox root
 
 Each assumption is a hypothesis. Each violated assumption is a bug class. This list becomes
-the checklist for Stage A's variant sweep — the *same* invariant is usually assumed in
+the checklist for Stage A's variant sweep; the *same* invariant is usually assumed in
 several places, and fixed in only one.
 
 ---

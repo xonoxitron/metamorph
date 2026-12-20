@@ -1,4 +1,4 @@
-# Evidence standard — the chain of custody
+# Evidence standard: the chain of custody
 
 A dossier is only as strong as its weakest citation. This file defines what counts as
 evidence, how it is stored, and how a reviewer re-runs it.
@@ -9,10 +9,10 @@ evidence, how it is stored, and how a reviewer re-runs it.
 
 | Tier | Example | Weight |
 |---|---|---|
-| **E1 — executed** | command + captured output + environment hash + timestamp | strongest |
-| **E2 — artifact** | fetched file, build binary, patch, logs — hashed and stored | strong |
-| **E3 — cited** | vendor advisory, CVE record, commit URL, line of source | supporting |
-| **E4 — inferred** | reasoning from E1–E3 without direct run | hypothesis only |
+| **E1, executed** | command + captured output + environment hash + timestamp | strongest |
+| **E2, artifact** | fetched file, build binary, patch, logs, hashed and stored | strong |
+| **E3, cited** | vendor advisory, CVE record, commit URL, line of source | supporting |
+| **E4, inferred** | reasoning from E1-E3 without direct run | hypothesis only |
 
 Every claim in every artifact is tagged with its tier. "Exploitable" without E1 is E4.
 "Affected version" without E2/E3 is a guess.
@@ -43,13 +43,13 @@ For every experiment, record:
 
 1. **Environment:** OS, arch, kernel, libc, compiler + flags, package versions, container
    image digest, VM hash.
-2. **Input:** exact bytes, file, or request — stored, not described.
+2. **Input:** exact bytes, file, or request, stored, not described.
 3. **Command:** the literal command line.
 4. **Output:** raw stdout/stderr/backtrace, not a summary.
 5. **Date/time:** UTC, ISO-8601.
 6. **Result:** pass/fail plus the observable.
 
-If a reviewer cannot reproduce it from the dossier alone, it is not evidence — it is an
+If a reviewer cannot reproduce it from the dossier alone, it is not evidence, it is an
 anecdote with formatting.
 
 ---
@@ -63,7 +63,7 @@ anecdote with formatting.
 | **low** | single run, lab-specific, or inferred from a diff without a live repro | E1 partial or E4 |
 
 Confidence attaches to **claims**, not to the dossier as a whole. A dossier can be
-high-confidence on the crash and low-confidence on exploitability — say so.
+high-confidence on the crash and low-confidence on exploitability, say so.
 
 Never omit the level. Never round up.
 
@@ -76,7 +76,7 @@ Never omit the level. Never round up.
 3. Do not label a PoC's output as your run. Attribute prior art.
 4. Do not cite a CVE by number without checking the record resolves and matches.
 5. Do not claim a version is affected without a range check or a live test.
-6. If a source was blocked (403/429), record "blocked" — not "no results."
+6. If a source was blocked (403/429), record "blocked", not "no results."
 7. Synthetic material is labeled **SYNTHETIC** in the artifact title and first paragraph.
 
 ---

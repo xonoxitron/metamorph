@@ -1,4 +1,4 @@
-# PoC digest — public prior art
+# PoC digest: public prior art
 
 ## Summary
 
@@ -12,7 +12,7 @@
 
 ## Per-artifact analysis
 
-### (none) — synthetic target
+### (none): synthetic target
 
 - **Quarantine:** n/a
 - **SHA-256:** n/a
@@ -20,7 +20,7 @@
 - **Actually does:** n/a
 - **Trigger constraints:** n/a
 - **What it proves:** n/a
-- **What it leaves on the table:** the entire primitive and exploit stage — which is what
+- **What it leaves on the table:** the entire primitive and exploit stage, which is what
   `hypotheses.json` and `lab-validation.md` cover.
 - **Suspicious behavior:** n/a
 - **Rebuild notes:** n/a

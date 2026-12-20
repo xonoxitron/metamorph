@@ -1,4 +1,4 @@
-# 00 — Scope and rules of engagement
+# 00: Scope and rules of engagement
 
 > Fill every field. An empty authorization field means the engagement does not exist.
 

@@ -1,4 +1,4 @@
-# Bootstrap prompts — copy, paste, operate
+# Bootstrap prompts: copy, paste, operate
 
 These prompts are written for an agent runtime that has (or is about to have) the METAMORPH
 skill. They are deliberately strict: the agent must verify the install before it touches a

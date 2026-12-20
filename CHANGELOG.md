@@ -5,14 +5,16 @@ SemVer.
 
 ## [Unreleased]
 
+- Removed all em dashes (and en dashes) from documentation, templates, examples, and code
+  comments; lists and headings now use commas, colons, semicolons, or the middle dot.
 - Added the primary logo (`assets/logo.png`, 512 px transparent) with a 1024 px master,
   and made it the README hero image.
 
-## [0.2.0] — 2026-12-20
+## [0.2.0] - 2026-12-20
 
 ### Added
 
-- `references/exploit-archetypes.md`: ground-up exploitation cookbook — glibc tcache and
+- `references/exploit-archetypes.md`: ground-up exploitation cookbook, glibc tcache and
   safe-linking, FSOP/house of apple, kernel object selection and `modprobe_path`, cross-cache,
   browser addrof/fakeobj → wasm RWX, Windows token stealing/BYOVD, embedded fixed-address
   chains, userfaultfd/FUSE races, deserialization, web-to-RCE paths.
@@ -35,7 +37,7 @@ SemVer.
 - CLI version and skill metadata to 0.2.0.
 - README quick start now leads with the abliterated-provider path and the bootstrap prompt.
 
-## [0.1.0] — 2026-12-20
+## [0.1.0] - 2026-12-20
 
 ### Added
 

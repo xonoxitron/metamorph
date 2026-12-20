@@ -1,4 +1,4 @@
-# Advisory — SYNTHETIC example
+# Advisory: SYNTHETIC example
 
 - Dossier: `toy-morphd`
 - Target: `morphd` build `v0.0.1`
@@ -9,13 +9,13 @@
 
 ## Title
 
-`morphd 0.0.1 — stack buffer overflow in frame parser (CWE-121)`
+`morphd 0.0.1, stack buffer overflow in frame parser (CWE-121)`
 
 ## Impact
 
 - Affected: morphd 0.0.1 (all builds without a destination bound)
 - Fixed in: morphd 0.0.2 / `morphd-fixed.c`
-- Severity: 8.6 — `CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N`
+- Severity: 8.6, `CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N`
 - Authentication required: none
 - Exploited in the wild: no (synthetic)
 

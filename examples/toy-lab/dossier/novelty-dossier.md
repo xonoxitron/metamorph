@@ -11,7 +11,7 @@
   proves the *method*: eight queries across six sources, class-level prior art documented,
   and the closest analogues explained.
 
-## Search log (mandatory — every query, every source)
+## Search log (mandatory: every query, every source)
 
 | # | Source | Query | Timestamp (UTC) | Hits | Notes |
 |---|---|---|---|---|---|

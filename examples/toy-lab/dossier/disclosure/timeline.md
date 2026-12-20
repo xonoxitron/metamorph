@@ -1,4 +1,4 @@
-# Disclosure timeline — SYNTHETIC
+# Disclosure timeline: SYNTHETIC
 
 | Date | Event | Reference |
 |---|---|---|

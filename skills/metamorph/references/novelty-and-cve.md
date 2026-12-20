@@ -1,9 +1,9 @@
-# Novelty and CVE — proving the bug is new, then getting it assigned
+# Novelty and CVE: proving the bug is new, then getting it assigned
 
 Two different problems that operators routinely confuse:
 
-1. **Novelty** — is this root cause already documented anywhere?
-2. **Assignment** — which CNA owns it, what does the request contain, and when does it publish?
+1. **Novelty**, is this root cause already documented anywhere?
+2. **Assignment**, which CNA owns it, what does the request contain, and when does it publish?
 
 You can win (1) and lose (2) with a sloppy dossier. You cannot win (2) without (1).
 
@@ -39,7 +39,7 @@ opinion.
 
 ### Nearest-prior-art table
 
-For the closest 1–3 candidates:
+For the closest 1-3 candidates:
 
 | Field | Value |
 |---|---|
@@ -50,7 +50,7 @@ For the closest 1–3 candidates:
 | Why not this | the specific difference (different sink, different invariant, different width, different entry point) |
 | Distance | `same component / same class / different sink` |
 
-If the only difference is the version or the parameter on the same sink — **it is a
+If the only difference is the version or the parameter on the same sink, **it is a
 variant**, not novel.
 
 ---
@@ -60,23 +60,23 @@ variant**, not novel.
 | Verdict | Criteria | Confidence |
 |---|---|---|
 | Duplicate | same root cause + same range | high if the CVE's own repro matches |
-| Variant | same class, distinct sink/entry point, unassigned | medium/high — depends on how distinct the sink is |
+| Variant | same class, distinct sink/entry point, unassigned | medium/high, depends on how distinct the sink is |
 | Novel candidate | no duplicate in the logged corpus, distinct root cause and impact | high only with a clean multi-source sweep |
 
-Confidence is recorded **with the reason**: "high — swept 8 sources, the only near match is
+Confidence is recorded **with the reason**: "high: swept 8 sources; the only near match is
 CVE-2023-1111 which fixes a different sink in the same parser." Not "high" alone.
 
 ---
 
 ## 3. Who assigns the CVE
 
-- **Vendor CNA** — if the product owner is a CNA (Microsoft, Google, Apple, Oracle, Apache,
-  GitHub, many others), they assign. Use their security portal or PSIRT email.
-- **MITRE as CNA of Last Resort (CNA-LR)** — for products with no CNA. Submit via the CVE
+- **Vendor CNA**, if the product owner is a CNA (Microsoft, Google, Apple, Oracle, Apache,
+  GitHub, and many others); they assign. Use their security portal or PSIRT email.
+- **MITRE as CNA of Last Resort (CNA-LR)**, for products with no CNA. Submit via the CVE
   request form at `cveform.mitre.org` (or your CNA contact channel).
-- **Coordinating CNA / CERT** — multi-vendor or infrastructure bugs may route through
+- **Coordinating CNA / CERT**, multi-vendor or infrastructure bugs may route through
   CERT/CC or a national CERT.
-- **Third-party CNA** — some ecosystems (e.g., GitHub for GHSA-backed OSS) assign and
+- **Third-party CNA**, some ecosystems (e.g., GitHub for GHSA-backed OSS) assign and
   publish.
 
 Check the current CNA list on cve.org before sending anything. Sending to the wrong CNA
@@ -145,14 +145,14 @@ Rules that get requests bounced:
 | Day | Action |
 |---|---|
 | 0 | Report to vendor/CNA with reproducer and impact |
-| 0–7 | Confirm receipt; request CVE ID reservation if CNA |
+| 0-7 | Confirm receipt; request CVE ID reservation if CNA |
 | ≤ 30 | Vendor acknowledges / triages; agree on disclosure date |
 | 90 (default) | Public disclosure if no fix, by industry norm |
 | 90+30 | Grace period when a fix is imminent and vendor is responsive |
 | fix release | Publish advisory + CVE, credit, references |
 
 Norms vary: Project Zero uses 90+30, CERT/CC 45 days, many vendor CNAs negotiate. Record
-the agreed dates in `disclosure/timeline.md`. **Publish on the agreed date** — operators who
+the agreed dates in `disclosure/timeline.md`. **Publish on the agreed date**, operators who
 slip lose credibility; operators who publish early lose relationships.
 
 ### Coordinated disclosure checklist
@@ -168,12 +168,12 @@ slip lose credibility; operators who publish early lose relationships.
 
 ---
 
-## 6. Duplicate rejection — what to do
+## 6. Duplicate rejection: what to do
 
 If the CNA says "duplicate," do not argue with vibes. Ask for the ID, compare root causes
 in writing, and either:
 
-- accept and record it as prior art (your dossier is still valuable — it may extend the
+- accept and record it as prior art (your dossier is still valuable, it may extend the
   affected range or add an exploitation primitive), or
 - present the sink-level difference with evidence and request reconsideration **once**.
 
@@ -183,7 +183,7 @@ Then update `novelty-dossier.md` with the outcome. The dossier is a living recor
 
 ## 7. Anti-patterns
 
-- Declaring novelty after searching NVD only (NVD lags 30–90 days behind).
+- Declaring novelty after searching NVD only (NVD lags 30-90 days behind).
 - Searching by product name but not by the vulnerable function name.
 - Treating a variant as novel because the CVE description is vague.
 - Submitting to a vendor who is not the CNA "because it is faster."
