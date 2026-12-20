@@ -168,7 +168,18 @@ the drift check, so a growing reference set must justify itself. The full policy
 
 ---
 
-## 8. What is deliberately not automated
+## 8. Multi-agent orchestration
+
+`orchestrate init <dossier>` creates `orchestration.json` with seven roles and explicit stage
+ownership. `claim` takes a time-boxed lease; `release` clears it; `handoff` records the
+from/to, stage, summary, and evidence path in `handoffs.jsonl`. `prompt` prints the role
+brief, and `run` claims, feeds the brief on stdin to an operator-supplied command, logs
+prompt/stdout/stderr/exit/time, releases the lease, and advances only when the stage gates
+pass. A failed command or a stage whose artifacts do not pass leaves the campaign blocked.
+The full protocol, including fan-out, verifier veto, and anti-patterns, is
+`references/multi-agent.md`.
+
+## 9. What is deliberately not automated
 
 - Choosing the target, the bug class, or the exploit strategy.
 - Writing the root cause, the hypothesis, or the chain.

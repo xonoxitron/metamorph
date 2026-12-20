@@ -3,6 +3,27 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.0.0] - 2026-12-20
+
+### Added
+
+- Multi-agent orchestration: `orchestrate init`, `status`, `claim`, `release`, `handoff`,
+  `next`, `prompt`, and `run`. Roles own stage clusters; leases prevent parallel writes; the
+  role brief carries stage, gates, budget, memory, and handoffs.
+- `orchestrate run` executes an operator-supplied agent command with the role brief on stdin,
+  captures prompt/stdout/stderr/exit/time in `agents/` and `agents.jsonl`, releases the
+  lease, and advances the stage only when its gates pass.
+- `references/multi-agent.md`: role contracts, lease protocol, handoff contract, execution
+  modes, verifier veto, security boundaries, failure modes, anti-patterns.
+- SKILL hard rule: one stage, one lease. Stage ownership is explicit in `orchestration.json`.
+- References are 25; tests are 38.
+
+### Changed
+
+- README CLI, reference table, repository map, and quality bar updated.
+- Version 1.0: the loop, runtime, chain, portfolio, verifier, evolution, and orchestration
+  are all in place.
+
 ## [0.9.0] - 2026-12-20
 
 ### Added

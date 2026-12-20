@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-0.9.0-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-1.0.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -243,6 +243,9 @@ dossiers/<slug>/
 ├── hypotheses.json        # primitive, oracle, strategy, status
 ├── lateral-log.md         # ideation ledger
 ├── chain.json             # typed chain: links, mitigations, reliability product
+├── orchestration.json     # roles, stage ownership, leases
+├── agents.jsonl           # agent runs: exit, time, log path
+├── handoffs.jsonl         # from/to, stage, summary, evidence
 ├── variant-candidates.json # variant engine output (optional)
 ├── memory.jsonl           # machine-readable lessons and dead ends
 ├── verifier-report.json   # adversarial verifier output
@@ -301,6 +304,9 @@ is the product:
 - **[`references/self-evolution.md`](skills/metamorph/references/self-evolution.md)**:
   the anti-drift gene: the distill loop, drift metrics, one-in-one-out rules, memory
   compaction, evolution ledger, and the anti-patterns that turn a harness into sludge.
+- **[`references/multi-agent.md`](skills/metamorph/references/multi-agent.md)**:
+  role contracts, stage leases, the five-field handoff, fan-out and fan-in, verifier veto,
+  security boundaries, and the anti-patterns that turn orchestration into a swarm.
 - **[`references/offensive-qa.md`](skills/metamorph/references/offensive-qa.md)**: the hostile
   reviewer: 40+ pass/fail questions calibrated to `metamorph audit`, with explicit
   reject conditions (crash sold as RCE, ASLR off for reliability, NVD-only novelty sweep).
@@ -371,6 +377,7 @@ survives review.
 | `variant <dir> --path <src>` | search source for root-cause variants; writes `variant-candidates.json` |
 | `distill <path> [--apply]` | compact memory, flag stale entries and reference drift |
 | `evolve <path>` | one self-evolution cycle: distill, verify, eval |
+| `orchestrate <action>` | roles, leases, handoffs, prompt, and gated agent runs |
 | `eval` | harness self-evaluation scorecard |
 | `audit <dir> [--min-score 90]` | weighted offensive-quality audit (rung, reliability, burn list, ATT&CK, novelty) |
 | `fetch <url> --out <dir>` | quarantined download + SHA-256 + provenance + lint |
@@ -386,7 +393,7 @@ No dependencies. Python 3.9+. Network responses cached under `~/.cache/metamorph
 
 ## Quality bar
 
-- **35 unit tests**, network mocked, every gate tested to fail closed.
+- **38 unit tests**, network mocked, every gate tested to fail closed.
 - **15 strict gates** on the example dossier, plus `audit` at **100/100**.
 - **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
   table integrity, relative links, secret scan, version consistency.
@@ -412,9 +419,9 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 .
 ├── skills/metamorph/
 │   ├── SKILL.md                  # loop, hard rules, stage checklists, model fit
-│   ├── references/               # 24 deep playbooks (the product)
+│   ├── references/               # 25 deep playbooks (the product)
 │   ├── assets/templates/         # 16 dossier templates
-│   └── scripts/metamorph.py      # stdlib CLI: doctor/init/validate/status/next/run/variant/distill/evolve/eval/audit/fetch/lint/query/render/score/kev
+│   └── scripts/metamorph.py      # stdlib CLI: doctor/init/validate/status/next/run/orchestrate/variant/distill/evolve/eval/audit/fetch/lint/query/render/score/kev
 ├── examples/toy-lab/             # synthetic target + fully worked dossier
 ├── docs/
 │   ├── bootstrap.md              # providers, models, install, troubleshooting
@@ -426,7 +433,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 │   ├── logo.png                  # primary logo (512 px, transparent)
 │   ├── logo-1024.png             # high-res master for releases/social
 │   └── banner.svg                # wordmark banner
-├── tests/                        # 35 unit tests + repo/secret/link checks
+├── tests/                        # 38 unit tests + repo/secret/link checks
 └── .github/workflows/ci.yml      # tests, checks, regression, gates, audit
 ```
 
@@ -454,6 +461,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 | `full-stack-chains.md` | L0 silicon to L9 supply chain, chain composition, boundary crossing |
 | `lateral-thinking.md` | lens library, variant ladder, inversions, provocation, idea scoring |
 | `self-evolution.md` | distill loop, anti-drift metrics, memory compaction, evolution ledger |
+| `multi-agent.md` | roles, leases, handoff contract, fan-out, verifier veto, anti-patterns |
 | `novelty-and-cve.md` | duplicate sweep, CNA landscape, CVE 5.1, disclosure timeline |
 | `evidence-standard.md` | chain of custody, hashing, reproducibility, confidence rubric |
 | `detection-and-hardening.md` | Sigma/YARA, regression tests, patch verification, retro |

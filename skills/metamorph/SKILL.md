@@ -3,7 +3,7 @@ name: metamorph
 description: Use when hunting, proving, or weaponizing an unknown vulnerability on an authorized target; maps the target to known CVEs, harvests and dissects public PoCs, reconstructs root cause from patches, forges a novel exploit, and rules it out as a brand-new CVE with a duplicate-proof dossier.
 license: Apache-2.0
 metadata:
-  version: "0.9.0"
+  version: "1.0.0"
   domain: offensive-security
   loop: METAMORPH
 ---
@@ -43,6 +43,8 @@ record an honest negative or go back.
 9. **Evolution is a gate, not a mood.** After every campaign, distill memory, retire or merge
    one thing, rerun `distill --check`, `validate --strict`, `verify`, and `eval`. A harness
    that only grows drifts; a harness that only prunes ossifies.
+10. **One stage, one lease.** In multi-agent work, claim before you write and hand off with an
+   evidence path. Parallel optimism is not parallelism.
 
 ## The loop
 
@@ -195,6 +197,7 @@ Load only what the stage needs.
 | Full-stack chains from silicon to frontend | `references/full-stack-chains.md` |
 | Lateral idea generation, variant ladder, reframes | `references/lateral-thinking.md` |
 | Self-evolution, anti-drift metrics, distill loop | `references/self-evolution.md` |
+| Multi-agent roles, leases, handoffs, fan-out | `references/multi-agent.md` |
 | Artifact schemas | `docs/dossier-format.md` (repo) |
 | Dossier scaffolds | `assets/templates/` |
 

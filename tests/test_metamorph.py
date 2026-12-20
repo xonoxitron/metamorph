@@ -306,6 +306,45 @@ class EvolveTests(unittest.TestCase):
             self.assertTrue((d / "evolution-report.json").exists())
 
 
+class OrchestrationTests(unittest.TestCase):
+    def _dossier(self, tmp):
+        d = fill_dossier(Path(tmp) / "acme")
+        (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+        return d
+
+    def test_init_claim_and_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self._dossier(tmp)
+            self.assertEqual(mm.main(["orchestrate", "init", str(d)]), 0)
+            data = json.loads((d / "orchestration.json").read_text(encoding="utf-8"))
+            self.assertIn("planner", data["roles"])
+            self.assertEqual(mm.main(["orchestrate", "claim", str(d), "--role", "planner", "--stage", "M"]), 0)
+            with self.assertRaises(SystemExit) as caught:
+                mm.main(["orchestrate", "claim", str(d), "--role", "planner", "--stage", "M"])
+            self.assertEqual(caught.exception.code, 1)
+            self.assertEqual(mm.main(["orchestrate", "handoff", str(d), "--from", "planner",
+                                      "--to", "intel", "--stage", "M", "--summary", "scope done"]), 0)
+            self.assertTrue((d / "handoffs.jsonl").exists())
+
+    def test_run_executes_and_advances_when_gates_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self._dossier(tmp)
+            mm.main(["orchestrate", "init", str(d)])
+            self.assertEqual(mm.main(["orchestrate", "run", str(d), "--role", "planner",
+                                      "--stage", "M", "--cmd", "true", "--shell"]), 0)
+            manifest = json.loads((d / "dossier.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["stages"]["M"], "complete")
+            self.assertTrue((d / "agents.jsonl").exists())
+
+    def test_prompt_contains_role_and_gates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self._dossier(tmp)
+            mm.main(["orchestrate", "init", str(d)])
+            brief = mm.role_brief(d, "planner", "M")
+            self.assertIn("ROLE: planner", brief)
+            self.assertIn("GATES:", brief)
+
+
 class CampaignTests(unittest.TestCase):
     def test_next_blocks_on_empty_dossier(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -28,10 +29,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "0.9.0"
+VERSION = "1.0.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -60,6 +61,15 @@ STAGE_GATES = {
     "R": ["novelty"],
     "P": ["disclosure", "weapon", "cvss"],
     "H": ["harden"],
+}
+DEFAULT_ROLES = {
+    "planner": {"stages": ["M", "R"], "budget_minutes": 30},
+    "intel": {"stages": ["E"], "budget_minutes": 45},
+    "tracer": {"stages": ["T"], "budget_minutes": 30},
+    "analyst": {"stages": ["A", "M2"], "budget_minutes": 60},
+    "exploiter": {"stages": ["O"], "budget_minutes": 90},
+    "scribe": {"stages": ["P", "H"], "budget_minutes": 45},
+    "verifier": {"stages": [], "budget_minutes": 20, "veto": True},
 }
 
 TEMPLATE_FILES = [
@@ -837,6 +847,270 @@ def cmd_kev(args):
         ))
     print("\n%d match(es). Use --related <CVE> to expand to adjacent targets." % len(rows))
     return 0
+
+
+# --------------------------------------------------------------------------- orchestration
+
+
+def orchestration_load(d):
+    path = Path(d) / "orchestration.json"
+    data = load_json(path)
+    if not isinstance(data, dict):
+        die("no orchestration.json in %s; run `metamorph orchestrate init` first" % d)
+    return data
+
+
+def orchestration_save(d, data):
+    data["updated"] = now_iso()
+    (Path(d) / "orchestration.json").write_text(json.dumps(data, indent=2) + "\n",
+                                                encoding="utf-8")
+
+
+def stage_owner(data, stage):
+    for role, meta in data.get("roles", {}).items():
+        if stage in meta.get("stages", []):
+            return role
+    return None
+
+
+def orchestration_init(d, force=False):
+    d = Path(d)
+    if not (d / "dossier.json").exists():
+        die("not a dossier: %s" % d)
+    path = d / "orchestration.json"
+    if path.exists() and not force:
+        die("orchestration.json already exists (use --force)")
+    roles = {}
+    for name, meta in DEFAULT_ROLES.items():
+        roles[name] = {
+            "stages": list(meta["stages"]),
+            "budget_minutes": meta["budget_minutes"],
+            "veto": bool(meta.get("veto")),
+            "status": "idle",
+            "stage": None,
+            "lease_until": None,
+            "attempts": 0,
+        }
+    data = {
+        "schema": "metamorph/orchestration@1",
+        "campaign": (load_json(d / "dossier.json") or {}).get("name", d.name),
+        "created": now_iso(),
+        "roles": roles,
+        "handoffs": [],
+    }
+    orchestration_save(d, data)
+    return data
+
+
+def _lease_active(value):
+    if not value:
+        return False
+    try:
+        until = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return until > datetime.now(timezone.utc)
+
+
+def claim_role(data, role, stage=None, lease_minutes=120):
+    roles = data.get("roles", {})
+    if role not in roles:
+        return False, "unknown role: %s" % role
+    meta = roles[role]
+    if not stage:
+        stage = next((s for s in meta.get("stages", []) if s), None)
+    if not stage or stage not in meta.get("stages", []):
+        return False, "%s does not own stage %s" % (role, stage)
+    if _lease_active(meta.get("lease_until")) and meta.get("status") == "active":
+        return False, "%s is leased until %s" % (role, meta["lease_until"])
+    meta["status"] = "active"
+    meta["stage"] = stage
+    meta["lease_until"] = (datetime.now(timezone.utc) + timedelta(minutes=lease_minutes)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+    meta["attempts"] = int(meta.get("attempts", 0)) + 1
+    return True, stage
+
+
+def release_role(data, role, status="idle"):
+    meta = data.get("roles", {}).get(role)
+    if not meta:
+        return False
+    meta["status"] = status
+    meta["stage"] = None
+    meta["lease_until"] = None
+    return True
+
+
+def role_brief(d, role, stage):
+    rows = stage_rows(Path(d))
+    row = next((r for r in rows if r["key"] == stage), None)
+    data = orchestration_load(d)
+    meta = data.get("roles", {}).get(role, {})
+    gates = ", ".join(row["missing"]) if row and row["missing"] else "all gates pass"
+    memory = _memory_rows(Path(d) / "memory.jsonl")[-5:]
+    handoffs = data.get("handoffs", [])[-3:]
+    lines = [
+        "ROLE: %s" % role,
+        "STAGE: %s (%s)" % (row["name"] if row else "unknown", stage),
+        "MISSION: complete this stage and leave artifacts that pass the gates.",
+        "GATES: %s" % gates,
+        "BUDGET: %s minutes, attempt %s" % (meta.get("budget_minutes", "?"),
+                                            meta.get("attempts", 0)),
+        "",
+        "DOSSIER: %s" % Path(d).resolve(),
+        "SCOPE: read 00-scope.md before touching the target.",
+        "RULES: authorized targets only; quarantine fetched code; evidence over prose;",
+        "       no crash sold as an exploit; never advance a stage whose gates fail.",
+        "",
+        "WRITE:",
+        "  - the stage artifacts listed in skills/metamorph/SKILL.md",
+        "  - memory.jsonl entries for dead ends and decisions",
+        "  - a handoff summary when you finish or block",
+        "",
+        "CURRENT BLOCKERS: %s" % gates,
+    ]
+    if memory:
+        lines.append("")
+        lines.append("RECENT MEMORY:")
+        for item in memory:
+            lines.append("  [%s] %s" % (item.get("kind", ""), item.get("text", "")))
+    if handoffs:
+        lines.append("")
+        lines.append("RECENT HANDOFFS:")
+        for item in handoffs:
+            lines.append("  %s -> %s (%s): %s" % (item.get("from"), item.get("to"),
+                                                 item.get("stage"), item.get("summary")))
+    return "\n".join(lines) + "\n"
+
+
+def mark_stage_complete(d, stage):
+    manifest = load_json(Path(d) / "dossier.json") or {}
+    stages = ensure_stages(manifest)
+    stages[stage] = "complete"
+    manifest.setdefault("history", []).append(
+        {"stage": stage, "at": now_iso(), "action": "orchestrate_run"})
+    write_manifest(Path(d), manifest)
+
+
+def cmd_orchestrate(args):
+    d = Path(args.dir)
+    action = args.action
+    if action == "init":
+        data = orchestration_init(d, args.force)
+        print("orchestration initialized: %d roles, %d stages" % (
+            len(data["roles"]), len(STAGES)))
+        return 0
+    data = orchestration_load(d)
+    if action == "status":
+        if args.json:
+            print(json.dumps(data, indent=2))
+            return 0
+        rows = stage_rows(d)
+        print("%-10s %-9s %-6s %-22s %s" % ("ROLE", "STATUS", "STAGE", "LEASE", "OWNERSHIP"))
+        for role, meta in data["roles"].items():
+            print("%-10s %-9s %-6s %-22s %s" % (
+                role, meta.get("status"), meta.get("stage") or "-",
+                meta.get("lease_until") or "-", ",".join(meta.get("stages", [])) or "veto"))
+        print("")
+        for row in rows:
+            print("  %-3s %-10s %-9s owner=%s missing=%s" % (
+                row["key"], row["name"], row["status"],
+                stage_owner(data, row["key"]) or "-", ",".join(row["missing"]) or "ready"))
+        return 0
+    if action == "claim":
+        ok, detail = claim_role(data, args.role, args.stage, args.lease)
+        orchestration_save(d, data)
+        if not ok:
+            die(detail, 1)
+        print("%s claimed stage %s until %s" % (
+            args.role, detail, data["roles"][args.role]["lease_until"]))
+        return 0
+    if action == "release":
+        if not release_role(data, args.role, args.status):
+            die("unknown role: %s" % args.role, 2)
+        orchestration_save(d, data)
+        print("%s released (%s)" % (args.role, args.status))
+        return 0
+    if action == "handoff":
+        entry = {"at": now_iso(), "from": args.from_role, "to": args.to_role,
+                 "stage": args.stage, "summary": args.summary,
+                 "evidence": args.evidence or ""}
+        data.setdefault("handoffs", []).append(entry)
+        orchestration_save(d, data)
+        with (d / "handoffs.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry) + "\n")
+        print("handoff recorded: %s -> %s (%s)" % (args.from_role, args.to_role, args.stage))
+        return 0
+    if action == "next":
+        rows = stage_rows(d)
+        current = next((r for r in rows if r["status"] != "complete"), None)
+        if not current:
+            print("all stages complete")
+            return 0
+        owner = stage_owner(data, current["key"])
+        print("next: %s (%s), owner %s, ready=%s" % (
+            current["name"], current["key"], owner or "-", current["ready"]))
+        if current["missing"]:
+            print("blocked by: %s" % ", ".join(current["missing"]))
+            return 1
+        if owner:
+            print("claim: metamorph orchestrate claim %s --role %s --stage %s" % (
+                d, owner, current["key"]))
+        return 0
+    if action == "prompt":
+        print(role_brief(d, args.role, args.stage))
+        return 0
+    if action == "run":
+        stage = args.stage
+        if not stage:
+            rows = stage_rows(d)
+            current = next((r for r in rows if r["status"] != "complete"), None)
+            stage = current["key"] if current else None
+        ok, detail = claim_role(data, args.role, stage, args.lease)
+        orchestration_save(d, data)
+        if not ok:
+            die(detail, 1)
+        stage = detail
+        prompt = role_brief(d, args.role, stage)
+        started = time.time()
+        try:
+            if args.shell:
+                proc = subprocess.run(args.cmd, shell=True, input=prompt, text=True,
+                                      capture_output=True, timeout=args.timeout)
+            else:
+                proc = subprocess.run(shlex.split(args.cmd), input=prompt, text=True,
+                                      capture_output=True, timeout=args.timeout)
+            rc, out, err = proc.returncode, proc.stdout, proc.stderr
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            rc, out, err = 1, "", str(exc)
+        elapsed = round(time.time() - started, 2)
+        agents_dir = d / "agents"
+        agents_dir.mkdir(exist_ok=True)
+        log = agents_dir / ("%s-%s-%s.log" % (args.role, stage, now_iso().replace(":", "")))
+        log.write_text("PROMPT\n%s\nSTDOUT\n%s\nSTDERR\n%s\n" % (prompt, out, err),
+                       encoding="utf-8")
+        with (d / "agents.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"at": now_iso(), "role": args.role, "stage": stage,
+                                 "cmd": args.cmd, "exit": rc, "seconds": elapsed,
+                                 "log": str(log.relative_to(d))}) + "\n")
+        release_role(data, args.role, "done" if rc == 0 else "blocked")
+        orchestration_save(d, data)
+        completed = False
+        if rc == 0 and args.advance:
+            rows = stage_rows(d)
+            current = next((r for r in rows if r["status"] != "complete"), None)
+            if current and current["key"] == stage and current["ready"]:
+                mark_stage_complete(d, stage)
+                completed = True
+        print("%s/%s exit=%d in %.2fs log=%s" % (args.role, stage, rc, elapsed,
+                                                 log.relative_to(d)))
+        if rc != 0:
+            return 1
+        if args.advance and not completed:
+            print("gates not ready; stage not advanced")
+            return 1
+        return 0
+    die("unknown orchestration action: %s" % action, 2)
 
 
 # --------------------------------------------------------------------------- variant
@@ -1633,6 +1907,63 @@ def build_parser():
     eo.add_argument("--max-ref-lines", type=int, default=400)
     eo.add_argument("--json", action="store_true")
     eo.set_defaults(func=cmd_evolve)
+
+    orch = sub.add_parser("orchestrate", help="multi-agent orchestration over the dossier")
+    osub = orch.add_subparsers(dest="action", required=True)
+
+    oi = osub.add_parser("init", help="create orchestration.json and roles")
+    oi.add_argument("dir")
+    oi.add_argument("--force", action="store_true")
+    oi.set_defaults(func=cmd_orchestrate)
+
+    os_ = osub.add_parser("status", help="roles, leases, stage ownership")
+    os_.add_argument("dir")
+    os_.add_argument("--json", action="store_true")
+    os_.set_defaults(func=cmd_orchestrate)
+
+    oc = osub.add_parser("claim", help="lease a stage to a role")
+    oc.add_argument("dir")
+    oc.add_argument("--role", required=True)
+    oc.add_argument("--stage")
+    oc.add_argument("--lease", type=int, default=120)
+    oc.set_defaults(func=cmd_orchestrate)
+
+    orl = osub.add_parser("release", help="release a role lease")
+    orl.add_argument("dir")
+    orl.add_argument("--role", required=True)
+    orl.add_argument("--status", default="idle")
+    orl.set_defaults(func=cmd_orchestrate)
+
+    oh = osub.add_parser("handoff", help="record a handoff between roles")
+    oh.add_argument("dir")
+    oh.add_argument("--from", dest="from_role", required=True)
+    oh.add_argument("--to", dest="to_role", required=True)
+    oh.add_argument("--stage", required=True)
+    oh.add_argument("--summary", required=True)
+    oh.add_argument("--evidence")
+    oh.set_defaults(func=cmd_orchestrate)
+
+    on = osub.add_parser("next", help="show the next stage and its owner")
+    on.add_argument("dir")
+    on.set_defaults(func=cmd_orchestrate)
+
+    op = osub.add_parser("prompt", help="print the role brief")
+    op.add_argument("dir")
+    op.add_argument("--role", required=True)
+    op.add_argument("--stage", required=True)
+    op.set_defaults(func=cmd_orchestrate)
+
+    orun = osub.add_parser("run", help="lease, execute an agent command, gate the result")
+    orun.add_argument("dir")
+    orun.add_argument("--role", required=True)
+    orun.add_argument("--stage")
+    orun.add_argument("--cmd", required=True)
+    orun.add_argument("--shell", action="store_true")
+    orun.add_argument("--lease", type=int, default=120)
+    orun.add_argument("--timeout", type=int, default=3600)
+    orun.add_argument("--advance", dest="advance", action="store_false", default=True,
+                      help="disable auto-advance when the stage gates pass")
+    orun.set_defaults(func=cmd_orchestrate)
 
     f = sub.add_parser("fetch", help="quarantined download")
     f.add_argument("url")
