@@ -421,6 +421,20 @@ class TrapTests(unittest.TestCase):
             self.assertEqual(reports[0]["verdict"], "agent-trap-likely")
             self.assertTrue((d / "trap-preflight.json").exists())
 
+    def test_trap_gate_requires_preflight_and_ack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            target = json.loads((d / "target-map.json").read_text(encoding="utf-8"))
+            target["url"] = self.url
+            (d / "target-map.json").write_text(json.dumps(target), encoding="utf-8")
+            self.assertFalse(mm.trap_gate(d)[0])
+            mm.preflight_traps(d)
+            self.assertFalse(mm.trap_gate(d)[0])
+            report = json.loads((d / "trap-preflight.json").read_text(encoding="utf-8"))
+            report["acknowledged"] = True
+            (d / "trap-preflight.json").write_text(json.dumps(report), encoding="utf-8")
+            self.assertTrue(mm.trap_gate(d)[0])
+
     def test_trap_scan_tool(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)

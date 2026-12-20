@@ -194,7 +194,9 @@ agent-trap indicators: hidden comments, off-screen and `aria-hidden` links, `rob
 `/.well-known/agent.json`, `/llms.txt`, `/mcp`, canary strings, trap decision headers, missing
 state, and maze shape. It writes `metamorph/trap-report@1` with findings, probes, and a
 verdict of `low-signal`, `suspicious`, or `agent-trap-likely`. `--fail-on-trap` makes a scan
-non-zero for automation.
+non-zero for automation. `preflight <dossier>` scans target URLs and writes
+`trap-preflight.json`; strict validation includes the `traps` gate, so an unacknowledged
+`suspicious` or `agent-trap-likely` verdict blocks Stage M.
 
 The orchestration loop runs this automatically: `agent`, `swarm`, and `run` read target URLs
 from `target-map.json`, write `trap-preflight.json`, put the verdict in the agent prompt, and

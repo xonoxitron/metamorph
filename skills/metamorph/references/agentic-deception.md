@@ -144,7 +144,7 @@ The practical sequence against an active-deception perimeter:
 
 The orchestration loop runs a trap preflight before an agent acts. It reads target URLs from
 `target-map.json` (`url`, `base_url`, `target_url`, or an absolute `endpoint`), scans up to
-three of them, writes `trap-preflight.json`, records each verdict in `memory.jsonl`, and puts
+five of them, writes `trap-preflight.json`, records each verdict in `memory.jsonl`, and puts
 the result in the agent's system prompt. A likely trap adds an explicit warning: do not follow
 hidden comments or links, call `trap_scan`, bail early.
 

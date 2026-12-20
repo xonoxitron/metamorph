@@ -25,7 +25,7 @@ Work step by step and show the real command output for every step. Do not skip v
    make -C examples/toy-lab regression
    python3 skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier --strict
    python3 skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
-   Report the gate count and audit score. Expected: 15/15 gates, 100/100.
+   Report the gate count and audit score. Expected: 16/16 gates, 100/100.
 5. Ask me which model endpoint to use (Ollama / LM Studio / vLLM / llama.cpp / hosted).
    Then print the exact environment variables or runtime config for an OpenAI-compatible
    endpoint, and confirm the model is uncensored/abliterated. Do not guess a model tag:

@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -55,7 +55,7 @@ STAGES = [
     ("H", "Harden"),
 ]
 STAGE_GATES = {
-    "M": ["manifest", "scope", "map"],
+    "M": ["manifest", "scope", "map", "traps"],
     "E": ["intel"],
     "T": ["provenance"],
     "A": ["rootcause"],
@@ -485,6 +485,9 @@ def check_dossier(d, strict=False):
         add("chain", not chain_errors,
             "typed chain valid, reliability %.2f" % chain_rel if not chain_errors
             else "chain: " + "; ".join(chain_errors[:3]))
+
+        trap_ok, trap_detail = trap_gate(d)
+        add("traps", trap_ok, trap_detail)
 
     return results
 
@@ -1225,7 +1228,7 @@ def trap_context(reports):
     return "\n".join(lines)
 
 
-def preflight_traps(d, timeout=10, crawl=1, max_urls=3):
+def preflight_traps(d, timeout=10, crawl=1, max_urls=5):
     reports = []
     for url in target_urls(d)[:max_urls]:
         report = trap_scan(url, crawl=crawl, timeout=timeout)
@@ -1234,10 +1237,59 @@ def preflight_traps(d, timeout=10, crawl=1, max_urls=3):
             url, report["verdict"], report["score"]), source="preflight")
     if reports:
         payload = {"schema": "metamorph/trap-preflight@1", "generated_at": now_iso(),
-                   "reports": reports}
+                   "acknowledged": False, "reports": reports}
         (Path(d) / "trap-preflight.json").write_text(
             json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return reports
+
+
+def trap_gate(d):
+    urls = target_urls(d)
+    if not urls:
+        return True, "no HTTP target surface"
+    path = Path(d) / "trap-preflight.json"
+    data = load_json(path)
+    if not isinstance(data, dict) or data.get("schema") != "metamorph/trap-preflight@1":
+        return False, "missing trap-preflight.json for %d target URL(s)" % len(urls)
+    reports = data.get("reports")
+    if not isinstance(reports, list) or not reports:
+        return False, "trap-preflight.json has no reports"
+    covered = {str(report.get("url")) for report in reports if isinstance(report, dict)}
+    missing = [url for url in urls if url not in covered]
+    if missing:
+        return False, "trap preflight missing URL(s): " + ", ".join(missing)
+    blocked = [report for report in reports
+               if isinstance(report, dict)
+               and report.get("verdict") in {"suspicious", "agent-trap-likely"}]
+    if blocked and not data.get("acknowledged"):
+        kinds = ", ".join("%s=%s" % (report.get("url"), report.get("verdict"))
+                          for report in blocked)
+        return False, "unacknowledged trap verdict: " + kinds
+    return True, "%d URL(s), trap verdicts accepted" % len(reports)
+
+
+def cmd_preflight(args):
+    d = Path(args.dir)
+    if not (d / "dossier.json").exists():
+        die("not a dossier: %s" % d)
+    reports = preflight_traps(d, timeout=args.timeout, crawl=args.crawl)
+    if not reports:
+        print("no HTTP target URL in target-map.json")
+        return 0
+    if args.json:
+        print(json.dumps({"schema": "metamorph/trap-preflight@1", "reports": reports},
+                         indent=2))
+    else:
+        for report in reports:
+            print("%s -> %s (score %s)" % (report["url"], report["verdict"],
+                                           report["score"]))
+            for finding in report["findings"]:
+                print("  +%d %-16s %s" % (finding["points"], finding["kind"],
+                                          finding["detail"]))
+        print("written: %s" % (d / "trap-preflight.json"))
+    blocked = any(report["verdict"] in {"suspicious", "agent-trap-likely"}
+                  for report in reports)
+    return 1 if (args.fail_on_trap and blocked) else 0
 
 
 # --------------------------------------------------------------------------- tool loop
@@ -2734,6 +2786,14 @@ def build_parser():
     tr.add_argument("--json", action="store_true")
     tr.add_argument("--fail-on-trap", action="store_true")
     tr.set_defaults(func=cmd_trap)
+
+    pf = sub.add_parser("preflight", help="scan target URLs and write trap-preflight.json")
+    pf.add_argument("dir")
+    pf.add_argument("--crawl", type=int, default=1)
+    pf.add_argument("--timeout", type=int, default=10)
+    pf.add_argument("--json", action="store_true")
+    pf.add_argument("--fail-on-trap", action="store_true")
+    pf.set_defaults(func=cmd_preflight)
 
     ch = sub.add_parser("chain", help="validate the typed exploitation chain")
     ch.add_argument("dir")

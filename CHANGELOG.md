@@ -3,6 +3,24 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.5.0] - 2026-12-20
+
+### Added
+
+- Strict `traps` gate: a dossier with HTTP target URLs must have a
+  `metamorph/trap-preflight@1` report covering them. `suspicious` or `agent-trap-likely`
+  verdicts fail the gate until `acknowledged` is set true in the report.
+- Stage M now requires `manifest`, `scope`, `map`, and `traps`; the campaign cannot advance
+  past Map while an unacknowledged trap is present.
+- `preflight <dossier>` scans target URLs, writes `trap-preflight.json`, and supports
+  `--fail-on-trap` for CI or orchestration.
+- Dossiers without an HTTP surface pass the gate with `no HTTP target surface`.
+
+### Changed
+
+- Strict gates are 16. README, dossier format, bootstrap, and the quality bar updated.
+- Tests are 49.
+
 ## [1.4.1] - 2026-12-20
 
 ### Changed

@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-1.4.1-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-1.5.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -126,10 +126,10 @@ flowchart LR
 | **P · Prepare** | How is it delivered and disclosed? | `weaponization.md`, `cve-request.json` | burn list + CVE 5.1 |
 | **H · Harden** | What proves the fix, what detects the bug? | `detection/`, `90-regression/` | fails pre-patch, passes post-patch |
 
-`metamorph validate --strict` enforces **15 gates**: the nine stages plus manifest,
-hypotheses, weapon-track depth, reliability N ≥ 20, a typed chain, and a parseable CVSS 4.0
-vector. A dossier that skips a step cannot be certified, and a crash cannot be sold as an
-exploit.
+`metamorph validate --strict` enforces **16 gates**: the nine stages plus manifest,
+hypotheses, weapon-track depth, reliability N ≥ 20, a typed chain, trap preflight, and a
+parseable CVSS 4.0 vector. A dossier that skips a step cannot be certified, and a crash cannot
+be sold as an exploit.
 
 ---
 
@@ -228,7 +228,7 @@ python3 skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier 
 python3 skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 ```
 
-Expected: `PASS` from the regression, **15/15 gates**, audit **100/100**. The example is
+Expected: `PASS` from the regression, **16/16 gates**, audit **100/100**. The example is
 synthetic and labelled as such.
 
 ---
@@ -397,7 +397,7 @@ survives review.
 |---|---|
 | `doctor` | verify install: Python, templates, references, cache |
 | `init <dir> --name <slug>` | scaffold a dossier from the templates |
-| `validate <dir> [--strict]` | enforce 15 gates; non-zero exit on failure |
+| `validate <dir> [--strict]` | enforce 16 gates; non-zero exit on failure |
 | `chain <dir>` | validate the typed chain: consumers, mitigations, edges, reliability product |
 | `hypotheses <dir>` | rank the portfolio by expected value |
 | `verify <dir>` | adversarial verifier; rejects weak claims |
@@ -427,8 +427,8 @@ No dependencies. Python 3.9+. Network responses cached under `~/.cache/metamorph
 
 ## Quality bar
 
-- **48 unit tests**, network mocked, every gate tested to fail closed.
-- **15 strict gates** on the example dossier, plus `audit` at **100/100**.
+- **49 unit tests**, network mocked, every gate tested to fail closed.
+- **16 strict gates** on the example dossier, plus `audit` at **100/100**.
 - **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
   table integrity, relative links, secret scan, version consistency.
 - **Real lab evidence**: ASan stack-buffer-overflow, ret2win to a controlled address,
@@ -467,7 +467,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 │   ├── logo.png                  # primary logo (512 px, transparent)
 │   ├── logo-1024.png             # high-res master for releases/social
 │   └── banner.svg                # wordmark banner
-├── tests/                        # 48 unit tests + repo/secret/link checks
+├── tests/                        # 49 unit tests + repo/secret/link checks
 └── .github/workflows/ci.yml      # tests, checks, regression, gates, audit
 ```
 

@@ -70,8 +70,9 @@ Stage status values: `pending | in-progress | complete | blocked | skipped` (wit
 | `reliability` (strict) | `Success rate: X/N` with N ≥ 20 | N < 20 or absent |
 | `cvss` (strict) | `CVSS:4.0/AV:...` vector present in `cve-request.json` | absent |
 | `chain` (strict) | `chain.json` validates: consumers, mitigations, edges, reliability | missing, cycle, unhandled mitigation, low reliability |
+| `traps` (strict) | `trap-preflight.json` covers target URLs; no unacknowledged suspicious or likely verdict | missing, uncovered URL, unacknowledged trap |
 
-The non-strict run checks the first ten; `--strict` adds the last five (**15 gates**).
+The non-strict run checks the first ten; `--strict` adds the last six (**16 gates**).
 `metamorph audit <dir>` is the independent offensive-quality score (rung, reliability, burn
 list, ATT&CK, detections, novelty sweep) and defaults to a 90/100 ship threshold.
 
