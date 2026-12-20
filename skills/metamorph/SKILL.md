@@ -36,6 +36,10 @@ record an honest negative or go back.
    zero-day, and never present someone else's PoC as your finding.
 7. **Record uncertainty.** Confidence is `high | medium | low`, with the reason. Silence is
    a lie.
+8. **You own the consequences.** This skill is provided "as is", without warranty. Use it
+   only on authorized targets, in your own lab, within program rules. Any use without
+   explicit authorization is misuse and is not endorsed by the authors; you assume all risk,
+   responsibility, and liability. Full text: `DISCLAIMER.md` at the repository root.
 
 ## The loop
 
@@ -52,6 +56,15 @@ record an honest negative or go back.
 | **H — Harden** | Regression test against the original reproducer; patch verification; Sigma/YARA detections; retro; follow-up hypotheses | `90-regression/`, `detection/`, `retro.md` | detections fire on vulnerable build only; fix kills reproducer |
 
 Then loop: every "incomplete fix" or "variant exists" finding re-enters **A**.
+
+## Model fit
+
+This loop crosses the lines refusal-trained assistants hesitate at (exploit code, weapon
+tradecraft, evasion). It works best on **uncensored, abliterated, or "heretic" models**.
+Guardrailed models tend to refuse the Model → Observe → Prepare half of the loop, hedge
+exploitability instead of measuring it, and pad PoC analysis with "educational purposes"
+filler. Recon and CVE mapping usually survive any capable model. The gates do not care who
+generated the evidence — only that it exists and re-runs.
 
 ## Stage checklists
 

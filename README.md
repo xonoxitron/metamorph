@@ -41,6 +41,14 @@ Metamorph is an **instrument**, not an authorization. Everything here assumes:
 - compliance with the program's or client's rules at every stage — a brilliant exploit that
   breaks the bounty scope is a failed engagement.
 
+> **Disclaimer.** METAMORPH is provided "as is", without warranty of any kind. You assume all
+> risk and sole responsibility for authorized use, lab isolation, PoC handling, and every
+> effect on every system you touch. **Any use against a system without explicit authorization
+> is misuse** and is not endorsed, supported, or authorized by the authors. The authors accept
+> no liability for misuse, damage, data loss, or legal consequences, and you agree to
+> indemnify them. The full responsibility discharge is in [DISCLAIMER.md](DISCLAIMER.md) —
+> read it before you point this at anything.
+
 The public repository ships **no weaponized binary and no live-target tooling**. It ships
 the reasoning, the tradecraft, and the evidence chain.
 
@@ -193,6 +201,30 @@ No dependencies. Python 3.9+. Network calls cached under `~/.cache/metamorph/`.
 
 ---
 
+## Model compatibility
+
+METAMORPH is model-agnostic in format and brutally model-dependent in practice. It works best
+on **uncensored, abliterated, or "heretic" models** — variants with refusal behaviour
+ablated or alignment guardrails removed — run locally or on an unrestricted inference
+provider.
+
+Why: the loop deliberately crosses the lines that refusal-trained assistants hesitate at.
+A guardrailed model will:
+
+- describe the primitive but refuse to write the exploit;
+- hedge exploitability with "may potentially" instead of measuring reliability;
+- refuse the `P` weapon track (loaders, evasion, C2, persistence) outright;
+- sanitize PoC analysis into "this is for educational purposes only" filler.
+
+Expect to lose the second half of the loop (Model → Observe → Prepare) on a heavily aligned
+model, especially for kernel, browser, and Windows tradecraft. Recon and CVE mapping usually
+survive.
+
+Recommended posture: a local 30B+ uncensored or abliterated model for the full loop, with a
+strong reasoning model for patch-diff analysis if you can tolerate the refusals. The skill,
+templates, gates, and CLI do not require any particular model; the CLI enforces the evidence
+regardless of who generated it.
+
 ## The novelty standard
 
 The question is never "does this feel new?" It is **"what is the closest prior art, and
@@ -313,3 +345,10 @@ that fail closed. See [`CONTRIBUTING.md`](CONTRIBUTING.md). Security reports:
 
 Apache-2.0. Use it on targets you are authorized to test. The authors accept no liability
 for operators who forget that sentence.
+
+## Disclaimer
+
+Provided "as is", without warranty. **Unauthorized use is misuse** and is not endorsed or
+authorized by the authors; you assume all risk, responsibility, and liability, and agree to
+indemnify them. Full text: [DISCLAIMER.md](DISCLAIMER.md). Best results on uncensored,
+abliterated, or heretic models — see [Model compatibility](#model-compatibility).
