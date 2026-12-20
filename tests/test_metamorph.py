@@ -44,8 +44,25 @@ def fill_dossier(d):
         "# Root cause\n\n## Statement\n\nacme-gw 4.2.1 trusts frame.len without a bounds check.\n",
         encoding="utf-8")
     (d / "hypotheses.json").write_text(json.dumps({"hypotheses": [
-        {"id": "H-001", "statement": "oversized frame overflows the destination", "primitive": "oob_write"}
+        {"id": "H-001", "statement": "oversized frame overflows the destination",
+         "primitive": "oob_write", "probability": 0.9, "impact": 4,
+         "reliability": 1.0, "cost_hours": 1, "status": "confirmed",
+         "evidence": ["dossier/evidence/asan.txt"]}
     ]}), encoding="utf-8")
+    (d / "chain.json").write_text(json.dumps({
+        "schema": "metamorph/chain@1",
+        "links": [
+            {"id": "L1", "layer": "L5", "boundary": "parser", "primitive": "oob_write",
+             "consumer": "return address",
+             "mitigations": [{"name": "canary", "status": "not-present-in-build"}],
+             "detection": "crash", "reliability": 1.0},
+            {"id": "L2", "layer": "L5", "boundary": "return", "primitive": "control_flow",
+             "consumer": "win()",
+             "mitigations": [{"name": "ASLR", "status": "bypassed"}],
+             "detection": "banner", "reliability": 1.0}
+        ],
+        "edges": [["L1", "L2"]]
+    }), encoding="utf-8")
     (d / "lab-validation.md").write_text(
         "# Lab validation\n\n## Environment\n\nDebian 12, ASan build.\n\n"
         "## Reproducer\n\n`./morphd < trigger.bin`\n\n"
@@ -176,6 +193,117 @@ class NoveltyParseTests(unittest.TestCase):
         self.assertEqual(rows, 3)
         self.assertIn("nvd", sources)
         self.assertIn("osv", sources)
+
+
+class ChainTests(unittest.TestCase):
+    def test_valid_chain(self):
+        data = {"schema": "metamorph/chain@1", "links": [
+            {"id": "L1", "layer": "L5", "boundary": "b", "primitive": "p",
+             "consumer": "c", "detection": "d", "reliability": 0.9,
+             "mitigations": [{"name": "ASLR", "status": "bypassed"}]}
+        ], "edges": []}
+        errors, rel = mm.validate_chain(data)
+        self.assertEqual(errors, [])
+        self.assertAlmostEqual(rel, 0.9)
+
+    def test_unhandled_mitigation_and_cycle(self):
+        data = {"schema": "metamorph/chain@1", "links": [
+            {"id": "L1", "layer": "L5", "boundary": "b", "primitive": "p",
+             "consumer": "c", "detection": "d", "reliability": 0.8,
+             "mitigations": [{"name": "kCFI", "status": "unknown"}]},
+            {"id": "L2", "layer": "L5", "boundary": "b", "primitive": "p",
+             "consumer": "c", "detection": "d", "reliability": 0.8,
+             "mitigations": [{"name": "ASLR", "status": "bypassed"}]}
+        ], "edges": [["L1", "L2"], ["L2", "L1"]]}
+        errors, _ = mm.validate_chain(data)
+        self.assertTrue(any("unhandled" in e for e in errors))
+        self.assertTrue(any("cycle" in e for e in errors))
+
+    def test_low_reliability_rejected(self):
+        data = {"schema": "metamorph/chain@1", "links": [
+            {"id": "L1", "layer": "L5", "boundary": "b", "primitive": "p",
+             "consumer": "c", "detection": "d", "reliability": 0.2,
+             "mitigations": [{"name": "ASLR", "status": "bypassed"}]}
+        ], "edges": []}
+        errors, _ = mm.validate_chain(data)
+        self.assertTrue(any("below minimum" in e for e in errors))
+
+
+class PortfolioTests(unittest.TestCase):
+    def test_ev_ranking(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+            (d / "hypotheses.json").write_text(json.dumps({"hypotheses": [
+                {"id": "H-low", "statement": "cheap", "probability": 0.2, "impact": 2,
+                 "reliability": 0.5, "cost_hours": 8},
+                {"id": "H-high", "statement": "valuable", "probability": 0.9, "impact": 5,
+                 "reliability": 0.9, "cost_hours": 1},
+            ]}), encoding="utf-8")
+            rows = mm.load_hypotheses(d)
+            self.assertEqual(max(rows, key=mm.hypothesis_ev)["id"], "H-high")
+
+
+class VerifyTests(unittest.TestCase):
+    def test_complete_dossier_passes_verifier(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+            self.assertEqual(mm.main(["verify", str(d)]), 0)
+
+    def test_missing_chain_rejects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+            (d / "chain.json").unlink()
+            self.assertEqual(mm.main(["verify", str(d)]), 1)
+
+
+class MemoryTests(unittest.TestCase):
+    def test_add_and_query(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+            self.assertEqual(mm.main(["memory", str(d), "--add", "dead-end", "udp path uses a different parser"]), 0)
+            self.assertEqual(mm.main(["memory", str(d), "--query", "udp"]), 0)
+            rows = [json.loads(line) for line in (d / "memory.jsonl").read_text().splitlines()]
+            self.assertEqual(rows[0]["kind"], "dead-end")
+
+
+class DistillTests(unittest.TestCase):
+    def test_dossier_dedupes_and_archives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+            rows = [
+                {"at": "2026-12-01T00:00:00Z", "kind": "dead-end", "text": "udp parser", "source": "test"},
+                {"at": "2026-12-02T00:00:00Z", "kind": "dead-end", "text": "udp parser", "source": "test"},
+            ]
+            (d / "memory.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+            report = mm.distill_dossier(d, apply=True)
+            self.assertEqual(report["memory_kept"], 1)
+            self.assertEqual(report["memory_removed"], 1)
+            self.assertTrue((d / "memory.archive.jsonl").exists())
+            self.assertFalse(report["drift"])
+
+    def test_repo_references_within_budget(self):
+        report = mm.distill_repo(mm.REPO_ROOT)
+        self.assertGreaterEqual(report["references"], 24)
+        self.assertEqual(report["overlong"], [])
+
+
+class EvolveTests(unittest.TestCase):
+    def test_dossier_cycle_passes_after_apply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fill_dossier(Path(tmp) / "acme")
+            (d / "dossier.json").write_text(json.dumps({"name": "acme"}), encoding="utf-8")
+            rows = [
+                {"at": "2026-12-01T00:00:00Z", "kind": "dead-end", "text": "udp parser", "source": "test"},
+                {"at": "2026-12-02T00:00:00Z", "kind": "dead-end", "text": "udp parser", "source": "test"},
+            ]
+            (d / "memory.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+            self.assertEqual(mm.main(["evolve", str(d), "--apply"]), 0)
+            self.assertTrue((d / "evolution-report.json").exists())
 
 
 class CampaignTests(unittest.TestCase):

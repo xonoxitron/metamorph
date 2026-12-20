@@ -31,7 +31,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.7.0"
+VERSION = "0.9.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -56,7 +56,7 @@ STAGE_GATES = {
     "T": ["provenance"],
     "A": ["rootcause"],
     "M2": ["hypotheses"],
-    "O": ["validation", "reliability"],
+    "O": ["validation", "reliability", "chain"],
     "R": ["novelty"],
     "P": ["disclosure", "weapon", "cvss"],
     "H": ["harden"],
@@ -71,6 +71,7 @@ TEMPLATE_FILES = [
     "root-cause.md",
     "hypotheses.json",
     "lateral-log.md",
+    "chain.json",
     "lab-validation.md",
     "novelty-dossier.md",
     "weaponization.md",
@@ -117,6 +118,14 @@ def now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def append_memory(d, kind, text, source=""):
+    entry = {"at": now_iso(), "kind": kind, "text": text, "source": source}
+    path = Path(d) / "memory.jsonl"
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry) + "\n")
+    return entry
+
+
 def sha256_bytes(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -139,6 +148,96 @@ def has_placeholder(text):
     return bool(PLACEHOLDER_RE.search(text or ""))
 
 
+def validate_chain(chain, min_reliability=0.5):
+    """Validate a typed exploitation chain. Returns (errors, reliability product)."""
+    errors = []
+    if not isinstance(chain, dict):
+        return ["chain.json is not an object"], 0.0
+    if chain.get("schema") != "metamorph/chain@1":
+        errors.append("schema must be metamorph/chain@1")
+    links = chain.get("links")
+    if not isinstance(links, list) or not links:
+        return ["chain has no links"], 0.0
+    ids = set()
+    product = 1.0
+    seen = {}
+    for index, link in enumerate(links, 1):
+        if not isinstance(link, dict):
+            errors.append("link %d is not an object" % index)
+            continue
+        lid = str(link.get("id", "")).strip()
+        if not lid:
+            errors.append("link %d has no id" % index)
+            continue
+        if lid in ids:
+            errors.append("duplicate link id: %s" % lid)
+        ids.add(lid)
+        seen[lid] = link
+        for field in ("layer", "boundary", "primitive", "consumer", "detection"):
+            if not str(link.get(field, "")).strip():
+                errors.append("%s missing %s" % (lid, field))
+        try:
+            rel = float(link.get("reliability", 0))
+        except (TypeError, ValueError):
+            rel = 0.0
+            errors.append("%s reliability is not numeric" % lid)
+        if not 0.0 <= rel <= 1.0:
+            errors.append("%s reliability outside 0..1" % lid)
+        product *= rel
+        mitigations = link.get("mitigations")
+        if not isinstance(mitigations, list):
+            errors.append("%s has no mitigations list" % lid)
+        else:
+            for mitigation in mitigations:
+                if not isinstance(mitigation, dict):
+                    errors.append("%s mitigation is not an object" % lid)
+                    continue
+                name = str(mitigation.get("name", "")).strip()
+                status = str(mitigation.get("status", "")).lower()
+                if not name:
+                    errors.append("%s mitigation missing name" % lid)
+                if status not in {"bypassed", "accepted", "not-present", "not-present-in-build"}:
+                    errors.append("%s mitigation %s unhandled (status %s)" %
+                                  (lid, name or "?", status or "missing"))
+    edges = chain.get("edges", [])
+    if not isinstance(edges, list):
+        errors.append("edges is not a list")
+        edges = []
+    graph = {lid: [] for lid in ids}
+    for edge in edges:
+        if (not isinstance(edge, list) or len(edge) != 2
+                or edge[0] not in ids or edge[1] not in ids):
+            errors.append("invalid edge: %r" % (edge,))
+            continue
+        graph[edge[0]].append(edge[1])
+    visiting, visited = set(), set()
+
+    def visit(node):
+        if node in visiting:
+            errors.append("cycle in chain at %s" % node)
+            return
+        if node in visited:
+            return
+        visiting.add(node)
+        for nxt in graph.get(node, []):
+            visit(nxt)
+        visiting.remove(node)
+        visited.add(node)
+
+    for node in graph:
+        visit(node)
+    if product < min_reliability:
+        errors.append("chain reliability %.2f below minimum %.2f" % (product, min_reliability))
+    return errors, product
+
+
+def validate_chain_file(path, min_reliability=0.5):
+    chain = load_json(path)
+    if chain is None:
+        return ["chain.json missing or invalid"], 0.0
+    return validate_chain(chain, min_reliability)
+
+
 def die(msg, code=1):
     print("error: %s" % msg, file=sys.stderr)
     raise SystemExit(code)
@@ -154,6 +253,7 @@ def cmd_init(args):
     dest.mkdir(parents=True, exist_ok=True)
     for sub in ("quarantine", "disclosure", "detection", "90-regression", "lab", "evidence"):
         (dest / sub).mkdir(exist_ok=True)
+    (dest / "memory.jsonl").touch()
     copied = []
     for name in TEMPLATE_FILES:
         src = TEMPLATES / name
@@ -323,6 +423,11 @@ def check_dossier(d, strict=False):
         cve_text = read_text(d / "cve-request.json")
         cvss_ok = re.search(r"CVSS:4\.0/AV:[NALP]/", cve_text) is not None
         add("cvss", cvss_ok, "CVSS 4.0 vector present" if cvss_ok else "strict: no CVSS 4.0 vector in cve-request.json")
+
+        chain_errors, chain_rel = validate_chain_file(d / "chain.json")
+        add("chain", not chain_errors,
+            "typed chain valid, reliability %.2f" % chain_rel if not chain_errors
+            else "chain: " + "; ".join(chain_errors[:3]))
 
     return results
 
@@ -828,6 +933,9 @@ def cmd_variant(args):
     result["generated_at"] = now_iso()
     out = d / "variant-candidates.json"
     out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    append_memory(d, "variant", "query %s -> %d matches across %d files" %
+                  (", ".join(patterns), len(result["matches"]), result["files_scanned"]),
+                  source="variant")
     if args.json:
         print(json.dumps(result, indent=2))
         return 0
@@ -837,6 +945,364 @@ def cmd_variant(args):
         print("  %-24s %d" % (pattern, count))
     print("written: %s" % out)
     return 0
+
+
+# --------------------------------------------------------------------------- chain
+
+
+def cmd_chain(args):
+    d = Path(args.dir)
+    if not (d / "dossier.json").exists():
+        die("not a dossier: %s" % d)
+    chain = load_json(d / "chain.json")
+    errors, product = validate_chain_file(d / "chain.json", args.min_reliability)
+    report = {
+        "schema": "metamorph/chain-report@1",
+        "generated_at": now_iso(),
+        "reliability": product,
+        "min_reliability": args.min_reliability,
+        "pass": not errors,
+        "errors": errors,
+        "links": (chain or {}).get("links", []) if isinstance(chain, dict) else [],
+    }
+    (d / "chain-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(report, indent=2))
+        return 0 if not errors else 1
+    print("chain reliability: %.2f (minimum %.2f)" % (product, args.min_reliability))
+    if errors:
+        print("REJECT")
+        for error in errors:
+            print("  - %s" % error)
+        return 1
+    print("PASS: %d link(s), all consumers, mitigations, and edges valid" % len(report["links"]))
+    return 0
+
+
+# --------------------------------------------------------------------------- portfolio
+
+
+def load_hypotheses(d):
+    d = Path(d)
+    jsonl = d / "hypotheses.jsonl"
+    if jsonl.exists():
+        rows = []
+        for line in jsonl.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(item, dict):
+                rows.append(item)
+        return rows
+    data = load_json(d / "hypotheses.json")
+    if isinstance(data, dict):
+        return [h for h in (data.get("hypotheses") or []) if isinstance(h, dict)]
+    return []
+
+
+def hypothesis_ev(hypothesis):
+    try:
+        p = float(hypothesis.get("probability", 0.5))
+        impact = float(hypothesis.get("impact", 3))
+        reliability = float(hypothesis.get("reliability", 0.5))
+        cost = float(hypothesis.get("cost_hours", 1.0))
+    except (TypeError, ValueError):
+        return 0.0
+    cost = max(cost, 0.1)
+    return p * impact * reliability / cost
+
+
+def cmd_hypotheses(args):
+    d = Path(args.dir)
+    rows = load_hypotheses(d)
+    if not rows:
+        die("no hypotheses found in %s" % d, 2)
+    for row in rows:
+        row["ev"] = round(hypothesis_ev(row), 3)
+    if args.status:
+        rows = [r for r in rows if str(r.get("status", "")).lower() == args.status.lower()]
+    rows.sort(key=lambda r: r["ev"], reverse=True)
+    rows = rows[:args.top]
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    print("%-8s %-10s %-6s %-6s %-4s %s" % ("ID", "STATUS", "P", "EV", "IMP", "STATEMENT"))
+    for row in rows:
+        print("%-8s %-10s %-6s %-6s %-4s %s" % (
+            str(row.get("id", ""))[:8],
+            str(row.get("status", "open"))[:10],
+            row.get("probability", ""),
+            row["ev"],
+            row.get("impact", ""),
+            str(row.get("statement", ""))[:70],
+        ))
+    return 0
+
+
+# --------------------------------------------------------------------------- verify
+
+
+def cmd_verify(args):
+    d = Path(args.dir)
+    if not (d / "dossier.json").exists():
+        die("not a dossier: %s" % d)
+    results = check_dossier(d, strict=True)
+    vetoes = [r for r in results if not r["ok"]]
+    checks = [{"check": r["gate"], "ok": r["ok"], "detail": r["detail"]} for r in results]
+
+    hypotheses = load_hypotheses(d)
+    confirmed = [h for h in hypotheses if str(h.get("status", "")).lower() == "confirmed"]
+    evidence_missing = [h.get("id", "?") for h in confirmed if not h.get("evidence")]
+    if evidence_missing:
+        vetoes.append({"gate": "hypothesis evidence", "detail":
+                       "confirmed without evidence: " + ", ".join(evidence_missing)})
+
+    novelty = read_text(d / "novelty-dossier.md")
+    prior_ok = "Nearest prior art" in novelty or "nearest prior art" in novelty.lower()
+    if not prior_ok:
+        vetoes.append({"gate": "prior art", "detail": "novelty dossier has no prior-art section"})
+
+    chain_errors, chain_rel = validate_chain_file(d / "chain.json", args.min_reliability)
+    if chain_errors and not any(v.get("gate") == "chain" for v in vetoes):
+        vetoes.append({"gate": "chain", "detail": "; ".join(chain_errors[:3])})
+
+    report = {
+        "schema": "metamorph/verifier-report@1",
+        "generated_at": now_iso(),
+        "verdict": "PASS" if not vetoes else "REJECT",
+        "chain_reliability": chain_rel,
+        "vetoes": [{"gate": v.get("gate"), "detail": v.get("detail")} for v in vetoes],
+        "checks": checks,
+    }
+    (d / "verifier-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print("verdict: %s" % report["verdict"])
+        print("chain reliability: %.2f" % chain_rel)
+        for veto in report["vetoes"]:
+            print("  VETO %-18s %s" % (veto["gate"], veto["detail"]))
+        if not vetoes:
+            print("all adversarial checks passed")
+    return 0 if not vetoes else 1
+
+
+# --------------------------------------------------------------------------- memory
+
+
+def cmd_memory(args):
+    d = Path(args.dir)
+    path = d / "memory.jsonl"
+    if args.add:
+        kind, text = args.add
+        append_memory(d, kind, text, source="operator")
+        print("remembered: %s: %s" % (kind, text))
+        return 0
+    rows = []
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(item, dict):
+                rows.append(item)
+    if args.query:
+        needle = args.query.lower()
+        rows = [r for r in rows if needle in json.dumps(r).lower()]
+    if args.kind:
+        rows = [r for r in rows if str(r.get("kind", "")).lower() == args.kind.lower()]
+    rows = rows[-args.limit:]
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    for row in rows:
+        print("%s  %-10s  %s" % (row.get("at", ""), row.get("kind", ""), row.get("text", "")))
+    print("\n%d entr(ies)" % len(rows))
+    return 0
+
+
+# --------------------------------------------------------------------------- distill
+
+
+def _memory_rows(path):
+    rows = []
+    if Path(path).exists():
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(item, dict):
+                rows.append(item)
+    return rows
+
+
+def _is_stale(entry, days=90):
+    try:
+        stamp = datetime.strptime(str(entry.get("at", "")), "%Y-%m-%dT%H:%M:%SZ")
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return (datetime.now(timezone.utc) - stamp).days > days
+
+
+def distill_dossier(d, apply=False, max_memory=200):
+    d = Path(d)
+    rows = _memory_rows(d / "memory.jsonl")
+    seen = {}
+    removed = []
+    for row in rows:
+        key = (str(row.get("kind", "")), str(row.get("text", "")))
+        if key in seen:
+            removed.append(seen[key])
+        seen[key] = row
+    kept = list(seen.values())
+    if len(kept) > max_memory:
+        removed.extend(kept[:-max_memory])
+        kept = kept[-max_memory:]
+    stale = [_ for _ in kept if _is_stale(_)]
+    hypotheses = load_hypotheses(d)
+    statements = {}
+    duplicates = []
+    for h in hypotheses:
+        key = " ".join(str(h.get("statement", "")).lower().split())
+        if key and key in statements:
+            duplicates.append(h.get("id", "?"))
+        statements[key] = h.get("id", "?")
+    chain_errors, chain_rel = validate_chain_file(d / "chain.json")
+    report = {
+        "schema": "metamorph/distill-report@1",
+        "mode": "dossier",
+        "generated_at": now_iso(),
+        "memory_total": len(rows),
+        "memory_kept": len(kept),
+        "memory_removed": len(removed),
+        "memory_stale": len(stale),
+        "hypotheses": len(hypotheses),
+        "hypothesis_duplicates": duplicates,
+        "chain_reliability": chain_rel,
+        "chain_errors": chain_errors,
+        "drift": bool(duplicates or stale or chain_errors or (removed and not apply)),
+    }
+    if apply:
+        archive = d / "memory.archive.jsonl"
+        if removed:
+            with archive.open("a", encoding="utf-8") as fh:
+                for row in removed:
+                    fh.write(json.dumps(row) + "\n")
+        (d / "memory.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in kept), encoding="utf-8")
+        report["applied"] = True
+    return report
+
+
+def distill_repo(repo, max_ref_lines=400):
+    repo = Path(repo)
+    refs = sorted((repo / "skills/metamorph/references").glob("*.md"))
+    overlong = []
+    headings = {}
+    total_lines = 0
+    for ref in refs:
+        text = read_text(ref)
+        lines = text.count("\n") + (1 if text else 0)
+        total_lines += lines
+        if lines > max_ref_lines:
+            overlong.append({"file": ref.name, "lines": lines})
+        for line in text.splitlines():
+            if line.startswith("#"):
+                key = " ".join(line.lstrip("#").strip().lower().split())
+                key = re.sub(r"^\d+[\.\)]\s*", "", key)
+                if key:
+                    headings.setdefault(key, []).append(ref.name)
+    duplicates = [{"heading": k, "files": sorted(set(v))} for k, v in headings.items()
+                  if len(set(v)) > 1 and len(k.split()) >= 2
+                  and k not in {"sources", "references", "preconditions", "when to use",
+                                "execution", "notes", "checklist", "overview", "anti-patterns",
+                                "quick checklist", "hard rules"}]
+    templates = list((repo / "skills/metamorph/assets/templates").glob("*"))
+    return {
+        "schema": "metamorph/distill-report@1",
+        "mode": "repo",
+        "generated_at": now_iso(),
+        "references": len(refs),
+        "reference_lines": total_lines,
+        "overlong": overlong,
+        "duplicate_headings": duplicates,
+        "templates": len(templates),
+        "drift": bool(overlong or any(len(d["files"]) >= 3 for d in duplicates)),
+    }
+
+
+def cmd_distill(args):
+    path = Path(args.path)
+    if (path / "dossier.json").exists():
+        report = distill_dossier(path, args.apply, args.max_memory)
+    elif (path / "skills/metamorph/references").is_dir():
+        report = distill_repo(path, args.max_ref_lines)
+    else:
+        die("not a dossier or repository: %s" % path, 2)
+    (path / "distill-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print("mode: %s" % report["mode"])
+        if report["mode"] == "dossier":
+            print("memory %d -> %d (removed %d, stale %d), hypothesis duplicates %d" % (
+                report["memory_total"], report["memory_kept"], report["memory_removed"],
+                report["memory_stale"], len(report["hypothesis_duplicates"])))
+        else:
+            print("references %d, lines %d, overlong %d, duplicate headings %d" % (
+                report["references"], report["reference_lines"], len(report["overlong"]),
+                len(report["duplicate_headings"])))
+        print("drift: %s" % ("yes" if report["drift"] else "no"))
+    return 1 if (args.check and report["drift"]) else 0
+
+
+def cmd_evolve(args):
+    path = Path(args.path)
+    if (path / "dossier.json").exists():
+        report = distill_dossier(path, args.apply, args.max_memory)
+        results = check_dossier(path, strict=True)
+        failed = [r["gate"] for r in results if not r["ok"]]
+        report["mode"] = "dossier"
+        report["gate_failures"] = failed
+        report["pass"] = not failed and not report["drift"]
+        if args.apply:
+            append_memory(path, "evolution", "cycle pass=%s drift=%s gates=%d" %
+                          (report["pass"], report["drift"], len(failed)), source="evolve")
+    elif (path / "skills/metamorph/references").is_dir():
+        report = distill_repo(path, args.max_ref_lines)
+        proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), "eval",
+                               "--json", "--min-score", str(args.min_score)],
+                              capture_output=True, text=True, timeout=300)
+        try:
+            ev = json.loads(proc.stdout)
+        except ValueError:
+            ev = {"score": 0, "pass": False, "checks": []}
+        report["mode"] = "repo"
+        report["eval_score"] = ev.get("score", 0)
+        report["eval_pass"] = bool(ev.get("pass"))
+        report["pass"] = report["eval_pass"] and not report["drift"]
+        report["checks"] = ev.get("checks", [])
+    else:
+        die("not a dossier or repository: %s" % path, 2)
+    (path / "evolution-report.json").write_text(json.dumps(report, indent=2) + "\n",
+                                                encoding="utf-8")
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print("evolution: %s" % ("PASS" if report["pass"] else "DRIFT"))
+        print("mode: %s, drift: %s" % (report["mode"], report["drift"]))
+        if report["mode"] == "repo":
+            print("eval score: %s" % report.get("eval_score"))
+        else:
+            print("gate failures: %s" % ", ".join(report.get("gate_failures", [])) or "none")
+    return 0 if report["pass"] else 1
 
 
 # --------------------------------------------------------------------------- doctor
@@ -1121,6 +1587,52 @@ def build_parser():
     ev.add_argument("--json", action="store_true")
     ev.add_argument("--out")
     ev.set_defaults(func=cmd_eval)
+
+    ch = sub.add_parser("chain", help="validate the typed exploitation chain")
+    ch.add_argument("dir")
+    ch.add_argument("--min-reliability", type=float, default=0.5)
+    ch.add_argument("--json", action="store_true")
+    ch.set_defaults(func=cmd_chain)
+
+    hp = sub.add_parser("hypotheses", help="rank the hypothesis portfolio by expected value")
+    hp.add_argument("dir")
+    hp.add_argument("--status")
+    hp.add_argument("--top", type=int, default=20)
+    hp.add_argument("--json", action="store_true")
+    hp.set_defaults(func=cmd_hypotheses)
+
+    vf = sub.add_parser("verify", help="adversarial verifier; rejects weak claims")
+    vf.add_argument("dir")
+    vf.add_argument("--min-reliability", type=float, default=0.5)
+    vf.add_argument("--json", action="store_true")
+    vf.set_defaults(func=cmd_verify)
+
+    mm = sub.add_parser("memory", help="machine-readable dead-end and lesson log")
+    mm.add_argument("dir")
+    mm.add_argument("--add", nargs=2, metavar=("KIND", "TEXT"))
+    mm.add_argument("--query")
+    mm.add_argument("--kind")
+    mm.add_argument("--limit", type=int, default=20)
+    mm.add_argument("--json", action="store_true")
+    mm.set_defaults(func=cmd_memory)
+
+    ds = sub.add_parser("distill", help="declutter memory and measure reference drift")
+    ds.add_argument("path")
+    ds.add_argument("--apply", action="store_true")
+    ds.add_argument("--check", action="store_true")
+    ds.add_argument("--max-memory", type=int, default=200)
+    ds.add_argument("--max-ref-lines", type=int, default=400)
+    ds.add_argument("--json", action="store_true")
+    ds.set_defaults(func=cmd_distill)
+
+    eo = sub.add_parser("evolve", help="one self-evolution cycle: distill, verify, eval")
+    eo.add_argument("path")
+    eo.add_argument("--apply", action="store_true")
+    eo.add_argument("--min-score", type=int, default=90)
+    eo.add_argument("--max-memory", type=int, default=200)
+    eo.add_argument("--max-ref-lines", type=int, default=400)
+    eo.add_argument("--json", action="store_true")
+    eo.set_defaults(func=cmd_evolve)
 
     f = sub.add_parser("fetch", help="quarantined download")
     f.add_argument("url")

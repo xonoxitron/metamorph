@@ -6,11 +6,21 @@
       "statement": "A frame with declared_len > 256 reaches memcpy with no destination bound, writing attacker bytes past struct frame.data on the stack.",
       "surface": "stdin frame parser",
       "input": "u16 0x01e0 followed by 480 bytes of 0x41",
-      "reachability": {"auth": "none", "network": "local process stdin", "preconditions": []},
+      "reachability": {
+        "auth": "none",
+        "network": "local process stdin",
+        "preconditions": []
+      },
       "primitive": "oob_write",
       "mitigations": {
-        "aslr": true, "canary": false, "nx": true, "pie": false,
-        "heap_hardening": null, "cet_cfg": true, "pac_mte": null, "sandbox": false
+        "aslr": true,
+        "canary": false,
+        "nx": true,
+        "pie": false,
+        "heap_hardening": null,
+        "cet_cfg": true,
+        "pac_mte": null,
+        "sandbox": false
       },
       "oracle": {
         "kind": "crash_signature",
@@ -19,19 +29,37 @@
       },
       "strategy": "linear stack overwrite",
       "status": "confirmed",
-      "evidence": ["dossier/evidence/asan.txt"],
-      "notes": "Confirmed on the ASan build; offset 306 in main's frame, access at frame + 48."
+      "evidence": [
+        "dossier/evidence/asan.txt"
+      ],
+      "notes": "Confirmed on the ASan build; offset 306 in main's frame, access at frame + 48.",
+      "probability": 0.95,
+      "impact": 5,
+      "reliability": 1.0,
+      "cost_hours": 2
     },
     {
       "id": "H-002",
       "statement": "Because the weak build has no stack canary and no PIE, the overflow reaches the saved return address and yields control flow to an attacker-chosen address.",
       "surface": "stdin frame parser",
       "input": "u16 length followed by 278 pad bytes + ret gadget + win() address",
-      "reachability": {"auth": "none", "network": "local process stdin", "preconditions": ["weak build: -fno-stack-protector -no-pie -O0"]},
+      "reachability": {
+        "auth": "none",
+        "network": "local process stdin",
+        "preconditions": [
+          "weak build: -fno-stack-protector -no-pie -O0"
+        ]
+      },
       "primitive": "oob_write",
       "mitigations": {
-        "aslr": true, "canary": false, "nx": true, "pie": false,
-        "heap_hardening": null, "cet_cfg": true, "pac_mte": null, "sandbox": false
+        "aslr": true,
+        "canary": false,
+        "nx": true,
+        "pie": false,
+        "heap_hardening": null,
+        "cet_cfg": true,
+        "pac_mte": null,
+        "sandbox": false
       },
       "oracle": {
         "kind": "output_diff",
@@ -40,19 +68,36 @@
       },
       "strategy": "ret2win with one alignment ret",
       "status": "confirmed",
-      "evidence": ["dossier/evidence/pwn.txt", "exploit.py"],
-      "notes": "Offset derived with a De Bruijn pattern and confirmed in gdb; RET at 0x40101a, win at 0x4011b6."
+      "evidence": [
+        "dossier/evidence/pwn.txt",
+        "exploit.py"
+      ],
+      "notes": "Offset derived with a De Bruijn pattern and confirmed in gdb; RET at 0x40101a, win at 0x4011b6.",
+      "probability": 0.9,
+      "impact": 5,
+      "reliability": 1.0,
+      "cost_hours": 4
     },
     {
       "id": "H-003",
       "statement": "The primitive is deterministic across clean runs on this build (no heap or race dependency).",
       "surface": "stdin frame parser",
       "input": "exploit.bin",
-      "reachability": {"auth": "none", "network": "local process stdin", "preconditions": []},
+      "reachability": {
+        "auth": "none",
+        "network": "local process stdin",
+        "preconditions": []
+      },
       "primitive": "oob_write",
       "mitigations": {
-        "aslr": true, "canary": false, "nx": true, "pie": false,
-        "heap_hardening": null, "cet_cfg": true, "pac_mte": null, "sandbox": false
+        "aslr": true,
+        "canary": false,
+        "nx": true,
+        "pie": false,
+        "heap_hardening": null,
+        "cet_cfg": true,
+        "pac_mte": null,
+        "sandbox": false
       },
       "oracle": {
         "kind": "bypass",
@@ -61,8 +106,14 @@
       },
       "strategy": "reliability measurement",
       "status": "confirmed",
-      "evidence": ["dossier/lab-validation.md"],
-      "notes": "Measured with stdbuf -o0 to defeat stdout buffering on crash."
+      "evidence": [
+        "dossier/lab-validation.md"
+      ],
+      "notes": "Measured with stdbuf -o0 to defeat stdout buffering on crash.",
+      "probability": 0.9,
+      "impact": 3,
+      "reliability": 1.0,
+      "cost_hours": 1
     }
   ]
 }

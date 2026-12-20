@@ -110,8 +110,8 @@ def check_assets():
             err("required asset missing: %s" % rel)
 
     refs = sorted((ROOT / "skills" / "metamorph" / "references").glob("*.md"))
-    if len(refs) < 23:
-        err("expected 23 reference playbooks, found %d" % len(refs))
+    if len(refs) < 24:
+        err("expected 24 reference playbooks, found %d" % len(refs))
 
     try:
         subprocess.run(["sh", "-n", str(ROOT / "bootstrap.sh")], check=True,

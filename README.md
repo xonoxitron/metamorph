@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-0.7.0-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.9.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -126,9 +126,10 @@ flowchart LR
 | **P · Prepare** | How is it delivered and disclosed? | `weaponization.md`, `cve-request.json` | burn list + CVE 5.1 |
 | **H · Harden** | What proves the fix, what detects the bug? | `detection/`, `90-regression/` | fails pre-patch, passes post-patch |
 
-`metamorph validate --strict` enforces **14 gates**: the nine stages plus manifest,
-hypotheses, weapon-track depth, reliability N ≥ 20, and a parseable CVSS 4.0 vector. A
-dossier that skips a step cannot be certified, and a crash cannot be sold as an exploit.
+`metamorph validate --strict` enforces **15 gates**: the nine stages plus manifest,
+hypotheses, weapon-track depth, reliability N ≥ 20, a typed chain, and a parseable CVSS 4.0
+vector. A dossier that skips a step cannot be certified, and a crash cannot be sold as an
+exploit.
 
 ---
 
@@ -200,7 +201,7 @@ python3 skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier 
 python3 skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 ```
 
-Expected: `PASS` from the regression, **14/14 gates**, audit **100/100**. The example is
+Expected: `PASS` from the regression, **15/15 gates**, audit **100/100**. The example is
 synthetic and labelled as such.
 
 ---
@@ -241,7 +242,10 @@ dossiers/<slug>/
 ├── root-cause.md          # annotated diff, sink trace, incomplete-fix analysis
 ├── hypotheses.json        # primitive, oracle, strategy, status
 ├── lateral-log.md         # ideation ledger
+├── chain.json             # typed chain: links, mitigations, reliability product
 ├── variant-candidates.json # variant engine output (optional)
+├── memory.jsonl           # machine-readable lessons and dead ends
+├── verifier-report.json   # adversarial verifier output
 ├── lab-validation.md      # reproducer, raw sanitizer output, rung, reliability
 ├── novelty-dossier.md     # sweep log, nearest prior art, verdict + confidence
 ├── weaponization.md       # delivery, evasion, C2, persistence, ATT&CK, burn list
@@ -294,6 +298,9 @@ is the product:
   the ideation layer: trust inversion, constraint removal, analogical transfer, prevention
   inversion, provocation, random entry, the Trail of Bits variant ladder, and the Naptime
   agent loop distilled into an operator protocol.
+- **[`references/self-evolution.md`](skills/metamorph/references/self-evolution.md)**:
+  the anti-drift gene: the distill loop, drift metrics, one-in-one-out rules, memory
+  compaction, evolution ledger, and the anti-patterns that turn a harness into sludge.
 - **[`references/offensive-qa.md`](skills/metamorph/references/offensive-qa.md)**: the hostile
   reviewer: 40+ pass/fail questions calibrated to `metamorph audit`, with explicit
   reject conditions (crash sold as RCE, ASLR off for reliability, NVD-only novelty sweep).
@@ -353,11 +360,17 @@ survives review.
 |---|---|
 | `doctor` | verify install: Python, templates, references, cache |
 | `init <dir> --name <slug>` | scaffold a dossier from the templates |
-| `validate <dir> [--strict]` | enforce 14 gates; non-zero exit on failure |
+| `validate <dir> [--strict]` | enforce 15 gates; non-zero exit on failure |
+| `chain <dir>` | validate the typed chain: consumers, mitigations, edges, reliability product |
+| `hypotheses <dir>` | rank the portfolio by expected value |
+| `verify <dir>` | adversarial verifier; rejects weak claims |
+| `memory <dir>` | add, query, and list the machine-readable lesson log |
 | `status <dir>` | campaign stage table: status and blocking gates |
 | `next <dir>` | show the next stage and what is missing |
 | `run <dir> [--all]` | advance the state machine when stage gates pass |
 | `variant <dir> --path <src>` | search source for root-cause variants; writes `variant-candidates.json` |
+| `distill <path> [--apply]` | compact memory, flag stale entries and reference drift |
+| `evolve <path>` | one self-evolution cycle: distill, verify, eval |
 | `eval` | harness self-evaluation scorecard |
 | `audit <dir> [--min-score 90]` | weighted offensive-quality audit (rung, reliability, burn list, ATT&CK, novelty) |
 | `fetch <url> --out <dir>` | quarantined download + SHA-256 + provenance + lint |
@@ -373,8 +386,8 @@ No dependencies. Python 3.9+. Network responses cached under `~/.cache/metamorph
 
 ## Quality bar
 
-- **25 unit tests**, network mocked, every gate tested to fail closed.
-- **14 strict gates** on the example dossier, plus `audit` at **100/100**.
+- **35 unit tests**, network mocked, every gate tested to fail closed.
+- **15 strict gates** on the example dossier, plus `audit` at **100/100**.
 - **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
   table integrity, relative links, secret scan, version consistency.
 - **Real lab evidence**: ASan stack-buffer-overflow, ret2win to a controlled address,
@@ -399,9 +412,9 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 .
 ├── skills/metamorph/
 │   ├── SKILL.md                  # loop, hard rules, stage checklists, model fit
-│   ├── references/               # 23 deep playbooks (the product)
-│   ├── assets/templates/         # 15 dossier templates
-│   └── scripts/metamorph.py      # stdlib CLI: doctor/init/validate/status/next/run/variant/eval/audit/fetch/lint/query/render/score/kev
+│   ├── references/               # 24 deep playbooks (the product)
+│   ├── assets/templates/         # 16 dossier templates
+│   └── scripts/metamorph.py      # stdlib CLI: doctor/init/validate/status/next/run/variant/distill/evolve/eval/audit/fetch/lint/query/render/score/kev
 ├── examples/toy-lab/             # synthetic target + fully worked dossier
 ├── docs/
 │   ├── bootstrap.md              # providers, models, install, troubleshooting
@@ -413,7 +426,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 │   ├── logo.png                  # primary logo (512 px, transparent)
 │   ├── logo-1024.png             # high-res master for releases/social
 │   └── banner.svg                # wordmark banner
-├── tests/                        # 25 unit tests + repo/secret/link checks
+├── tests/                        # 35 unit tests + repo/secret/link checks
 └── .github/workflows/ci.yml      # tests, checks, regression, gates, audit
 ```
 
@@ -440,6 +453,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 | `agi-operator.md` | reasoning protocol, campaign mindset, self-critique, factory metrics |
 | `full-stack-chains.md` | L0 silicon to L9 supply chain, chain composition, boundary crossing |
 | `lateral-thinking.md` | lens library, variant ladder, inversions, provocation, idea scoring |
+| `self-evolution.md` | distill loop, anti-drift metrics, memory compaction, evolution ledger |
 | `novelty-and-cve.md` | duplicate sweep, CNA landscape, CVE 5.1, disclosure timeline |
 | `evidence-standard.md` | chain of custody, hashing, reproducibility, confidence rubric |
 | `detection-and-hardening.md` | Sigma/YARA, regression tests, patch verification, retro |

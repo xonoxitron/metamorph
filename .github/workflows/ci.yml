@@ -43,6 +43,9 @@ jobs:
       - name: Harness self-evaluation
         run: python skills/metamorph/scripts/metamorph.py eval --min-score 90
 
+      - name: Reference drift
+        run: python skills/metamorph/scripts/metamorph.py distill . --check
+
   cli-smoke:
     runs-on: ubuntu-24.04
     steps:

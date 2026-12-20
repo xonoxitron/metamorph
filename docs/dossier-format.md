@@ -16,6 +16,9 @@ dossiers/<slug>/
 ├── root-cause.md                # A
 ├── hypotheses.json              # M (model)
 ├── lateral-log.md               # M (ideation ledger, optional but recommended)
+├── chain.json                   # O (typed chain, required for strict)
+├── memory.jsonl                 # machine-readable lessons and dead ends
+├── verifier-report.json         # adversarial verifier output
 ├── lab-validation.md            # O
 ├── novelty-dossier.md           # R
 ├── weaponization.md             # P (weapon track)
@@ -60,8 +63,9 @@ Stage status values: `pending | in-progress | complete | blocked | skipped` (wit
 | `weapon` (strict) | `weaponization.md` has a burn list and an ATT&CK map, no placeholders | missing either |
 | `reliability` (strict) | `Success rate: X/N` with N ≥ 20 | N < 20 or absent |
 | `cvss` (strict) | `CVSS:4.0/AV:...` vector present in `cve-request.json` | absent |
+| `chain` (strict) | `chain.json` validates: consumers, mitigations, edges, reliability | missing, cycle, unhandled mitigation, low reliability |
 
-The non-strict run checks the first ten; `--strict` adds the last four (**14 gates**).
+The non-strict run checks the first ten; `--strict` adds the last five (**15 gates**).
 `metamorph audit <dir>` is the independent offensive-quality score (rung, reliability, burn
 list, ATT&CK, detections, novelty sweep) and defaults to a 90/100 ship threshold.
 

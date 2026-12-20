@@ -36,3 +36,8 @@ examples/toy-lab/*.core
 # Cache
 .metamorph-cache/
 .cache/
+distill-report.json
+evolution-report.json
+chain-report.json
+verifier-report.json
+variant-candidates.json

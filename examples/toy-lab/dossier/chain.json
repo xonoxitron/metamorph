@@ -1,0 +1,36 @@
+{
+  "schema": "metamorph/chain@1",
+  "target": "morphd (synthetic)",
+  "objective": "control flow to win() on the weak build",
+  "links": [
+    {
+      "id": "L1",
+      "layer": "L5",
+      "boundary": "stdin frame parser",
+      "primitive": "oob_write",
+      "consumer": "main saved return address",
+      "mitigations": [
+        {"name": "stack canary", "status": "not-present-in-build"},
+        {"name": "PIE", "status": "not-present-in-build"},
+        {"name": "NX", "status": "bypassed"}
+      ],
+      "detection": "ASan report or worker crash",
+      "reliability": 1.0,
+      "fallback": null
+    },
+    {
+      "id": "L2",
+      "layer": "L5",
+      "boundary": "saved return address to win()",
+      "primitive": "control_flow",
+      "consumer": "win() function",
+      "mitigations": [
+        {"name": "ASLR", "status": "bypassed"}
+      ],
+      "detection": "win() banner on stdout",
+      "reliability": 1.0,
+      "fallback": null
+    }
+  ],
+  "edges": [["L1", "L2"]]
+}

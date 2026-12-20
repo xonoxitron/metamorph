@@ -3,6 +3,51 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [0.9.0] - 2026-12-20
+
+### Added
+
+- Self-evolution gene: `references/self-evolution.md` defines the distill loop, drift metrics,
+  one-in-one-out rules, memory compaction, evolution ledger, and anti-patterns.
+- `distill <path>`: dossier mode compacts `memory.jsonl` (dedupe, archive, stale report);
+  repo mode measures reference size and duplicate headings. `--apply` writes the compacted
+  log and archives removed entries to `memory.archive.jsonl`; `--check` exits non-zero on
+  drift.
+- `evolve <path>`: one cycle. Dossier mode distills, runs strict gates, and records the
+  cycle. Repo mode distills and runs the weighted eval; the report is
+  `evolution-report.json`.
+- SKILL hard rule: evolution is a gate. Stage checks, docs, and CLI updated.
+- References are 24; tests are 35.
+
+### Changed
+
+- README CLI, reference table, repository map, and quality bar updated.
+- CI runs `distill . --check` so reference drift fails the build.
+
+## [0.8.0] - 2026-12-20
+
+### Added
+
+- Typed chain artifact `chain.json`: links with layer, boundary, primitive, consumer,
+  mitigations, detection, reliability, and fallback; edges with cycle detection; a computed
+  reliability product. `chain` validates it and writes `chain-report.json`; strict validation
+  now includes a chain gate (15 gates).
+- Hypothesis portfolio: `hypotheses` ranks by expected value using probability, impact,
+  reliability, and cost, reads `hypotheses.json` or `hypotheses.jsonl`, and supports status
+  filters.
+- Adversarial verifier: `verify` runs strict gates plus hypothesis-evidence and prior-art
+  checks, defaults to REJECT, and writes `verifier-report.json`.
+- Machine-readable memory: `memory` appends and queries `memory.jsonl`; variant searches
+  record their query and match count automatically.
+- `chain.json` template; hypotheses template now carries portfolio fields; init creates
+  `memory.jsonl`.
+- Stage O now requires a valid chain in addition to validation and reliability.
+
+### Changed
+
+- Strict gates are 15; non-strict remains 10. README, docs, and bootstrap prompts updated.
+- Tests are 32; CI still runs gates, audit, and self-eval.
+
 ## [0.7.0] - 2026-12-20
 
 ### Added

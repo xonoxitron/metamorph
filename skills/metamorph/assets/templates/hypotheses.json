@@ -28,6 +28,10 @@
         "refuted_if": "REPLACE"
       },
       "strategy": "stack_rop|heap_groom|spray|info_leak_chain|race_widen|authz_state|gadget_chain|REPLACE",
+      "probability": 0.5,
+      "impact": 3,
+      "reliability": 0.5,
+      "cost_hours": 4,
       "status": "open|confirmed|refuted|parked",
       "evidence": [],
       "notes": ""

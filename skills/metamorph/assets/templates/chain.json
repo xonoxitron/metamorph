@@ -1,0 +1,21 @@
+{
+  "schema": "metamorph/chain@1",
+  "target": "",
+  "objective": "",
+  "links": [
+    {
+      "id": "L1",
+      "layer": "L7",
+      "boundary": "",
+      "primitive": "",
+      "consumer": "",
+      "mitigations": [
+        {"name": "ASLR", "status": "unknown"}
+      ],
+      "detection": "",
+      "reliability": 1.0,
+      "fallback": null
+    }
+  ],
+  "edges": []
+}

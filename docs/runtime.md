@@ -1,8 +1,9 @@
 # Runtime: state machine, variants, and eval
 
-This document covers the executable layer added in v0.7: a campaign state machine, a
-variant search engine, and a harness self-evaluation. The references explain the method; this
-page explains what the CLI actually does with it.
+This document covers the executable layer added in v0.7 and v0.8: a campaign state machine, a
+variant search engine, a typed chain, a hypothesis portfolio, an adversarial verifier, and a
+harness self-evaluation. The references explain the method; this page explains what the CLI
+actually does with it.
 
 ---
 
@@ -115,7 +116,46 @@ python3 skills/metamorph/scripts/metamorph.py eval
 
 ---
 
-## 5. Failure modes
+## 5. Chain, portfolio, verifier, memory (v0.8)
+
+### Typed chain
+
+`chain.json` turns the chain of thought into a checkable graph. Each link records layer,
+boundary, primitive, consumer, mitigations and their status, detection, reliability, and an
+optional fallback. Edges must reference real links and cannot cycle. `metamorph chain` writes
+`chain-report.json` and exits non-zero on an unhandled mitigation, a missing consumer, a
+cycle, or a reliability product below the threshold. Strict validation includes this gate.
+
+### Hypothesis portfolio
+
+`hypotheses.json` (or an optional `hypotheses.jsonl`) carries probability, impact,
+reliability, and cost per hypothesis. `metamorph hypotheses` computes
+`EV = P * impact * reliability / cost` and ranks the portfolio. This is the sampling policy
+from Naptime: several independent trajectories, each with a verification oracle.
+
+### Adversarial verifier
+
+`metamorph verify` is stricter than `validate`: it runs the strict gates, then vetoes
+confirmed hypotheses without evidence and novelty dossiers without a prior-art section. It
+defaults to REJECT, writes `verifier-report.json`, and exits non-zero on any veto. The
+reviewer is now a gate, not a document.
+
+### Memory
+
+`memory.jsonl` is append-only and machine-readable. `metamorph memory --add kind text`
+records a dead end or lesson; `--query` and `--kind` read it back. Variant searches append
+their query and match count automatically, so the next lane does not repeat the same search.
+
+## 6. Self-evolution cycle
+
+`metamorph distill <dossier> --apply` deduplicates memory, archives removed entries, reports
+stale lessons, and flags duplicate hypotheses. `metamorph evolve <dossier> --apply` runs that
+distillation, the strict gates, and records the cycle. On the repository, `distill . --check`
+measures reference size and duplicate headings, and `evolve .` adds the weighted eval. CI runs
+the drift check, so a growing reference set must justify itself. The full policy is
+`references/self-evolution.md`.
+
+## 7. Failure modes
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -128,7 +168,7 @@ python3 skills/metamorph/scripts/metamorph.py eval
 
 ---
 
-## 6. What is deliberately not automated
+## 8. What is deliberately not automated
 
 - Choosing the target, the bug class, or the exploit strategy.
 - Writing the root cause, the hypothesis, or the chain.
