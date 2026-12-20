@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-0.2.1-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.3.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -267,12 +267,30 @@ is the product:
   `pipe_buffer`, `user_key_payload`, cross-cache), `modprobe_path`/`core_pattern`, browser
   `addrof`/`fakeobj` → wasm RWX, Windows token stealing and BYOVD, embedded fixed-address
   ret2libc, `userfaultfd`/FUSE races, deserialization chains, SSRF/SQLi/template paths to RCE.
+- **[`references/kernel-exploitation.md`](skills/metamorph/references/kernel-exploitation.md)**:
+  SLUB and page-allocator mechanics, object selection, SLUBStick, Dirty Pagetable, PageJack,
+  KASLR leaks (EntryBleed, prefetch), KPTI/SMEP/SMAP/kCFI/CET bypass paths, Android GKI and
+  Windows pool notes.
+- **[`references/edr-evasion.md`](skills/metamorph/references/edr-evasion.md)**:
+  sensor model, userland unhooking, direct and indirect syscalls, call-stack spoofing, sleep
+  obfuscation, module stomping, AMSI/ETW, Linux eBPF/auditd, macOS EndpointSecurity, and a
+  detonation matrix that turns bypass claims into measured results.
 - **[`references/offensive-qa.md`](skills/metamorph/references/offensive-qa.md)**: the hostile
   reviewer: 40+ pass/fail questions calibrated to `metamorph audit`, with explicit
   reject conditions (crash sold as RCE, ASLR off for reliability, NVD-only novelty sweep).
 - **[`references/weaponization-and-opsec.md`](skills/metamorph/references/weaponization-and-opsec.md)**:
   APT-grade delivery, loader chains, EDR/AMSI/ETW evasion, C2 profiles, persistence, ATT&CK
   mapping, burn control.
+- **[`references/apt-tradecraft.md`](skills/metamorph/references/apt-tradecraft.md)**:
+  end-to-end campaign playbook: target selection, initial access, loaders, persistence,
+  privilege escalation, credential access, discovery, lateral movement, exfil, C2,
+  anti-forensics, infrastructure, archetypes, and a tradecraft selection matrix.
+- **[`references/cloud-and-identity.md`](skills/metamorph/references/cloud-and-identity.md)**:
+  AWS/Azure/GCP metadata and IAM paths, Entra ID and OAuth tradecraft, Kubernetes RBAC and
+  node escape, SaaS token theft, cloud persistence, and the logging gaps to check first.
+- **[`references/supply-chain-and-ci.md`](skills/metamorph/references/supply-chain-and-ci.md)**:
+  dependency confusion and maintainer takeover, GitHub Actions and runner compromise, artifact
+  and signing trust, update channels, and staged-rollout tradecraft.
 
 ---
 
@@ -285,7 +303,8 @@ is the product:
 | Browser / JS engine | JIT type feedback, ArrayBuffer, IPC, sandbox | confusion → addrof/fakeobj → RWX → broker escape |
 | Embedded / firmware / OT | config/NVRAM parsers, protocol stacks, update paths | fixed-address ret2libc, `\x00`-free payloads |
 | Mobile | IPC, deep links, WebView bridges, entitlements | bridge → file write → native call |
-| Supply chain | dependency confusion, install hooks, unsigned updates | build-time execution |
+| Cloud / identity / Kubernetes | metadata, IAM paths, OAuth, RBAC, admission | token theft → role chain → data plane |
+| CI/CD and supply chain | dependency confusion, runner takeover, signing, update channels | build-time or release-time execution |
 | Protocol / parser | length fields, TLV, state machines, recursion | integer/truncation → heap or stack primitive |
 
 ---
@@ -354,7 +373,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 .
 ├── skills/metamorph/
 │   ├── SKILL.md                  # loop, hard rules, stage checklists, model fit
-│   ├── references/               # 13 deep playbooks (the product)
+│   ├── references/               # 18 deep playbooks (the product)
 │   ├── assets/templates/         # 14 dossier templates
 │   └── scripts/metamorph.py      # stdlib CLI: doctor/init/validate/audit/fetch/lint/query/render/score
 ├── examples/toy-lab/             # synthetic target + fully worked dossier
@@ -382,8 +401,13 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 | `patch-diffing.md` | git archaeology, binary diffing, symbol recovery, incomplete-fix hunting |
 | `exploit-development.md` | rung ladder, mitigation matrix, primitive engineering, reliability |
 | `exploit-archetypes.md` | glibc, kernel, browser, Windows, embedded, race, deserialization cookbook |
+| `kernel-exploitation.md` | SLUB and page allocator, cross-cache, leaks, mitigation bypass, Android and Windows notes |
+| `edr-evasion.md` | hooks, direct/indirect syscalls, call-stack spoofing, sleep obfuscation, sensor validation |
 | `lab-and-harness.md` | isolation, sanitizers, debuggers, fuzz harnesses, crash triage |
 | `weaponization-and-opsec.md` | delivery, evasion, C2, persistence, ATT&CK, burn control |
+| `apt-tradecraft.md` | full campaign playbook, TTP selection matrix, anti-forensics, infrastructure |
+| `cloud-and-identity.md` | AWS/Azure/GCP, Entra ID, OAuth, Kubernetes, SaaS token theft |
+| `supply-chain-and-ci.md` | dependency attacks, CI runners, signing, update channels |
 | `novelty-and-cve.md` | duplicate sweep, CNA landscape, CVE 5.1, disclosure timeline |
 | `evidence-standard.md` | chain of custody, hashing, reproducibility, confidence rubric |
 | `detection-and-hardening.md` | Sigma/YARA, regression tests, patch verification, retro |
@@ -398,8 +422,10 @@ proof-of-concept analysis · PoC forensics · patch diffing · binary diffing ·
 research · variant hunting · root-cause analysis · red team · APT tradecraft · adversary
 simulation · bug bounty · offensive security · penetration testing · reverse engineering ·
 fuzzing · harness engineering · kernel exploitation · browser exploitation · Windows
-exploitation · embedded firmware · AI agent skill · Agent Skills · LLM agent · uncensored
-models · abliterated models · heretic models · autonomous security research
+exploitation · embedded firmware · EDR evasion · antivirus evasion · cloud security ·
+identity attacks · Kubernetes · supply chain · CI/CD · AI agent skill ·
+Agent Skills · LLM agent · uncensored models · abliterated models · heretic models ·
+autonomous security research
 
 ---
 

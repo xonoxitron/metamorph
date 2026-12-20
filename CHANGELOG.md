@@ -3,12 +3,26 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-20
 
-- Removed all em dashes (and en dashes) from documentation, templates, examples, and code
-  comments; lists and headings now use commas, colons, semicolons, or the middle dot.
-- Added the primary logo (`assets/logo.png`, 512 px transparent) with a 1024 px master,
-  and made it the README hero image.
+### Added
+
+- `references/kernel-exploitation.md`: allocator mechanics, object matrix, cross-cache and
+  page-level attacks (SLUBStick, Dirty Pagetable, PageJack), KASLR leaks, mitigation bypass
+  matrix, Android GKI and Windows pool notes, and a surface hunt list.
+- `references/edr-evasion.md`: sensor model, unhooking, direct and indirect syscalls, call
+  stack spoofing, sleep obfuscation, module stomping, AMSI/ETW, Linux and macOS telemetry,
+  and a detonation matrix for validating bypass claims.
+- `references/apt-tradecraft.md`: end-to-end campaign playbook with initial access, loaders,
+  persistence, privilege escalation, credential access, lateral movement, exfiltration, C2,
+  anti-forensics, infrastructure, archetypes, and a TTP selection matrix.
+- `references/cloud-and-identity.md`: AWS/Azure/GCP metadata and IAM paths, Entra ID and
+  OAuth tradecraft, Kubernetes RBAC and node escape, SaaS token theft, cloud persistence, and
+  logging gaps.
+- `references/supply-chain-and-ci.md`: dependency confusion, maintainer takeover, CI runner
+  compromise, artifact and signing trust, update channels, and staged rollouts.
+- README and SKILL routing extended to 18 playbooks, plus cloud/identity and CI/CD target
+  classes.
 
 ## [0.2.1] - 2026-12-20
 
@@ -22,6 +36,10 @@ SemVer.
 
 ### Changed
 
+- Removed all em dashes (and en dashes) from documentation, templates, examples, and code
+  comments; lists and headings now use commas, colons, semicolons, or the middle dot.
+- Added the primary logo (`assets/logo.png`, 512 px transparent) with a 1024 px master,
+  and made it the README hero image.
 - README logo enlarged to 320 px.
 
 ## [0.2.0] - 2026-12-20
