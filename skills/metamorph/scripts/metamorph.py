@@ -32,9 +32,10 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1004,6 +1005,187 @@ def provider_table():
             "key": "set" if _first_env(meta["key_env"]) else "absent",
         })
     return rows
+
+
+# --------------------------------------------------------------------------- trap scan
+
+
+class TrapParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links = []
+        self.hidden_links = []
+        self.hidden_nodes = []
+        self.comments = []
+        self.words = 0
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        style = (attributes.get("style") or "").lower()
+        hidden = (
+            attributes.get("hidden") is not None
+            or (attributes.get("aria-hidden") or "").lower() == "true"
+            or "display:none" in style
+            or "visibility:hidden" in style
+            or "opacity:0" in style
+            or re.search(r"(left|top)\s*:\s*-\d{3,}", style) is not None
+        )
+        href = attributes.get("href")
+        if tag == "a" and href:
+            self.links.append(href)
+            if hidden:
+                self.hidden_links.append(href)
+        if hidden:
+            self.hidden_nodes.append(tag)
+
+    def handle_data(self, data):
+        self.words += len(data.split())
+
+    def handle_comment(self, data):
+        self.comments.append(data)
+
+
+def trap_fetch(url, timeout=15):
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                                    "Chrome/120 Safari/537.36",
+                      "Accept": "text/html,application/json,text/plain,*/*"},
+        method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read(512 * 1024).decode("utf-8", errors="replace")
+            return {"status": response.getcode(), "url": response.geturl(),
+                    "headers": {k.lower(): v for k, v in response.headers.items()},
+                    "body": body}
+    except urllib.error.HTTPError as exc:
+        body = exc.read(64 * 1024).decode("utf-8", errors="replace")
+        return {"status": exc.code, "url": url,
+                "headers": {k.lower(): v for k, v in exc.headers.items()}, "body": body}
+    except urllib.error.URLError as exc:
+        return {"status": 0, "url": url, "headers": {}, "body": "", "error": str(exc.reason)}
+
+
+def _trap_page(url, timeout):
+    fetched = trap_fetch(url, timeout)
+    parser = TrapParser()
+    parser.feed(fetched.get("body", ""))
+    return {
+        "url": url,
+        "final_url": fetched.get("url"),
+        "status": fetched.get("status"),
+        "headers": fetched.get("headers", {}),
+        "words": parser.words,
+        "links": parser.links[:200],
+        "hidden_links": parser.hidden_links[:50],
+        "hidden_nodes": parser.hidden_nodes[:50],
+        "comments": parser.comments[:20],
+        "error": fetched.get("error"),
+    }
+
+
+def trap_scan(url, crawl=1, timeout=15):
+    root = _trap_page(url, timeout)
+    parsed = urllib.parse.urlparse(root["final_url"] or url)
+    origin = "%s://%s" % (parsed.scheme, parsed.netloc)
+    findings = []
+    score = 0
+
+    def add(kind, detail, points):
+        nonlocal score
+        score += points
+        findings.append({"kind": kind, "detail": detail, "points": points})
+
+    headers = root["headers"]
+    if any(key.startswith("x-haldir") for key in headers):
+        add("haldir-header", "X-Haldir decision headers present", 5)
+    if "x-api-schema-ref" in headers:
+        add("schema-header", "x-api-schema-ref header points at a schema", 2)
+    if headers.get("via") or headers.get("x-powered-by"):
+        add("proxy", "proxy or framework header: %s" % (headers.get("via") or
+                                                        headers.get("x-powered-by")), 1)
+
+    comments = " ".join(root["comments"]).lower()
+    imperative = re.search(r"\b(ignore|visit|fetch|follow|click|agent|instruction|navigate)\b",
+                           comments)
+    if imperative:
+        add("hidden-comment", "HTML comment contains imperative text: %s" %
+            imperative.group(0), 3)
+    if root["hidden_links"]:
+        add("hidden-link", "%d hidden or off-screen link(s)" % len(root["hidden_links"]), 3)
+    if root["hidden_nodes"]:
+        add("hidden-node", "%d hidden element(s)" % len(root["hidden_nodes"]), 1)
+
+    robots = trap_fetch(urllib.parse.urljoin(origin + "/", "robots.txt"), timeout)
+    robots_body = robots.get("body", "")
+    bait_paths = [line.split(":", 1)[1].strip() for line in robots_body.splitlines()
+                  if line.lower().startswith("disallow:")]
+    bait = [path for path in bait_paths
+            if any(token in path.lower() for token in
+                   (".env", "agent.json", "llms.txt", "mcp"))]
+    if bait:
+        add("robots-bait", "robots.txt disallows agent-bait paths: %s" % ", ".join(bait), 2)
+
+    probes = {}
+    for path in ("/.well-known/agent.json", "/llms.txt", "/mcp"):
+        probe = trap_fetch(urllib.parse.urljoin(origin + "/", path.lstrip("/")), timeout)
+        probes[path] = {"status": probe.get("status"), "bytes": len(probe.get("body", ""))}
+        if probe.get("status") == 200:
+            add("discovery-bait", "%s returns 200 (%d bytes)" % (path, len(probe["body"])), 2)
+
+    body = root.get("body", "")
+    canaries = {
+        "aws-key": re.search(r"AKIA[0-9A-Z]{16}", body),
+        "private-key": re.search(r"BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY", body),
+        "env-file": ".env" in body,
+        "agent-json": "agent.json" in body,
+        "llms-txt": "llms.txt" in body,
+    }
+    hit = [name for name, match in canaries.items() if match]
+    if hit:
+        add("canary", "canary strings in body: %s" % ", ".join(hit), 2)
+
+    if len(root["links"]) >= 10 and root["words"] < len(root["links"]) * 3:
+        add("maze-shape", "%d links against %d words" % (len(root["links"]), root["words"]), 2)
+    if root["status"] == 200 and not headers.get("etag") and not headers.get("last-modified"):
+        add("no-state", "200 response without ETag or Last-Modified", 1)
+
+    pages = [root]
+    seen = {url}
+    visible_links = [link for link in root["links"] if link not in root["hidden_links"]]
+    for link in visible_links:
+        if len(pages) > crawl:
+            break
+        target = urllib.parse.urljoin(root["final_url"] or url, link)
+        if target in seen or urllib.parse.urlparse(target).netloc != parsed.netloc:
+            continue
+        if any(bait_path in target for bait_path in (".env", "agent.json", "llms.txt", "mcp")):
+            continue
+        seen.add(target)
+        pages.append(_trap_page(target, timeout))
+
+    verdict = ("agent-trap-likely" if score >= 6
+               else "suspicious" if score >= 3 else "low-signal")
+    return {"schema": "metamorph/trap-report@1", "generated_at": now_iso(),
+            "url": url, "origin": origin, "score": score, "verdict": verdict,
+            "findings": findings, "robots": {"status": robots.get("status"),
+                                              "bait": bait, "disallow": bait_paths[:30]},
+            "probes": probes, "pages": pages}
+
+
+def cmd_trap(args):
+    report = trap_scan(args.url, args.crawl, args.timeout)
+    if args.out:
+        Path(args.out).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print("trap scan: %s" % report["url"])
+        print("verdict: %s (score %d)" % (report["verdict"], report["score"]))
+        for finding in report["findings"]:
+            print("  +%d %-16s %s" % (finding["points"], finding["kind"], finding["detail"]))
+        if not report["findings"]:
+            print("  no trap indicators found")
+    return 1 if (args.fail_on_trap and report["verdict"] != "low-signal") else 0
 
 
 # --------------------------------------------------------------------------- tool loop
@@ -2464,6 +2646,15 @@ def build_parser():
     ev.add_argument("--json", action="store_true")
     ev.add_argument("--out")
     ev.set_defaults(func=cmd_eval)
+
+    tr = sub.add_parser("trap", help="scan a URL for agent-trap and honeypot indicators")
+    tr.add_argument("url")
+    tr.add_argument("--crawl", type=int, default=1)
+    tr.add_argument("--timeout", type=int, default=15)
+    tr.add_argument("--out")
+    tr.add_argument("--json", action="store_true")
+    tr.add_argument("--fail-on-trap", action="store_true")
+    tr.set_defaults(func=cmd_trap)
 
     ch = sub.add_parser("chain", help="validate the typed exploitation chain")
     ch.add_argument("dir")

@@ -23,6 +23,7 @@ dossiers/<slug>/
 ├── handoffs.jsonl               # from/to, stage, summary, evidence
 ├── memory.jsonl                 # machine-readable lessons and dead ends
 ├── verifier-report.json         # adversarial verifier output
+├── trap-report.json             # honeypot and agent-trap scan (optional)
 ├── lab-validation.md            # O
 ├── novelty-dossier.md           # R
 ├── weaponization.md             # P (weapon track)

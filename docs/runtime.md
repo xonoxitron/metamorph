@@ -187,7 +187,18 @@ step is recorded under `agents/`. `orchestrate swarm` runs those loops concurren
 roles with leases and `--rounds`, then applies a strict gate check. The full protocol,
 including fan-out, verifier veto, and anti-patterns, is `references/multi-agent.md`.
 
-## 9. What is deliberately not automated
+## 9. Trap scan and counter-deception
+
+`metamorph trap <url>` fetches a target with a browser-like client and scores the surface for
+agent-trap indicators: hidden comments, off-screen and `aria-hidden` links, `robots.txt` bait,
+`/.well-known/agent.json`, `/llms.txt`, `/mcp`, canary strings, Haldir-style headers, missing
+state, and maze shape. It writes `metamorph/trap-report@1` with findings, probes, and a
+verdict of `low-signal`, `suspicious`, or `agent-trap-likely`. `--fail-on-trap` makes a scan
+non-zero for automation. The evasion and counterattack doctrine is
+`references/agentic-deception.md`: render before parsing, quarantine instructions, budget the
+crawl, register canaries, and leave a detected trap early.
+
+## 10. What is deliberately not automated
 
 - Choosing the target, the bug class, or the exploit strategy.
 - Writing the root cause, the hypothesis, or the chain.

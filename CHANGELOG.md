@@ -3,6 +3,27 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.3.0] - 2026-12-20
+
+### Added
+
+- `references/agentic-deception.md`: anti-agent trap playbook covering hidden comments,
+  off-screen and `aria-hidden` links, `robots.txt` bait, `/.well-known/agent.json`,
+  `/llms.txt`, MCP bait, VLM optical illusions, SSH decoys, canaries, WAF bridges, tarpits,
+  and Haldir-style perimeters.
+- `trap <url>`: stdlib scanner for trap indicators. Parses comments, hidden links, robot
+  bait, discovery endpoints, canary strings, proxy headers, and maze shape; writes a
+  `metamorph/trap-report@1` report with a suspicion score and verdict.
+- Evasion and counterattack doctrine: visibility filtering, instruction quarantine, crawl
+  budgets, state checks, differential probes, canary registers, log poisoning with bounds,
+  and the rule that a detected trap left early is a failed trap.
+- SKILL hard rule: assume the target is watching.
+- Tests cover hidden-comment, hidden-link, Haldir-header, discovery-bait, and report output.
+
+### Changed
+
+- References are 26; tests are 46. README, routing, and quality bar updated.
+
 ## [1.2.0] - 2026-12-20
 
 ### Added
