@@ -205,7 +205,16 @@ mid-loop. `--no-trap-preflight` disables the automatic pass. The evasion and cou
 doctrine is `references/agentic-deception.md`: render before parsing, quarantine instructions,
 budget the crawl, register canaries, and leave a detected trap early.
 
-## 10. What is deliberately not automated
+## 10. Sentinel watch
+
+`metamorph sentinel-watch <config>` polls repos for new commits, filters security-relevant
+changes by keyword, fetches the changed files and diff excerpts, and writes
+`sentinel-watch-report.json`. `--init` records a baseline, `--check` returns non-zero on code
+hits, `--apply` advances the baseline, and `--loop N --interval` keeps the watch running. A
+GitHub Action or cron entry can run it weekly. The config and CI recipes are in
+`docs/sentinel-watch.md`.
+
+## 11. What is deliberately not automated
 
 - Choosing the target, the bug class, or the exploit strategy.
 - Writing the root cause, the hypothesis, or the chain.

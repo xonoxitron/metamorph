@@ -1,0 +1,123 @@
+# Sentinel watch
+
+Sentinel watch is the automated half of the anti-trap loop. It polls a repository's recent
+commits, filters for security-relevant changes, captures the diff excerpt, and updates a
+baseline so the next run only reports new drift.
+
+It is generic. Point it at any perimeter, proxy, WAF, honeypot, or agent gateway repository.
+
+---
+
+## 1. Config
+
+`sentinel-watch.json`:
+
+```json
+{
+  "schema": "metamorph/sentinel-watch@1",
+  "repos": [
+    {
+      "repo": "owner/perimeter",
+      "baseline": null,
+      "keywords": ["trap", "canary", "fingerprint", "maze", "waf", "vlm", "ssh",
+                   "discovery", "honeypot", "policy", "probe", "deception"]
+    }
+  ]
+}
+```
+
+`baseline` is the last reviewed commit SHA. `null` means initialize on the next run.
+`keywords` is optional; the default list is the same set.
+
+---
+
+## 2. Commands
+
+```bash
+# Initialize baselines without reporting history
+metamorph sentinel-watch sentinel-watch.json --init
+
+# Check for new security-relevant commits; exit 1 on hits
+metamorph sentinel-watch sentinel-watch.json --check --out sentinel-watch-report.json
+
+# Apply the newest baseline after review
+metamorph sentinel-watch sentinel-watch.json --apply
+
+# Poll every hour, five times
+metamorph sentinel-watch sentinel-watch.json --loop 5 --interval 3600
+
+# Add a repo on first use
+metamorph sentinel-watch sentinel-watch.json --repo owner/perimeter --init
+```
+
+`--check` is the CI mode: it returns 1 when new code hits exist. Docs-only hits are reported
+but do not fail unless `--include-docs` is set. `--apply` advances the baseline only after the
+report has been reviewed. `--json` emits the full report.
+
+---
+
+## 3. What it reports
+
+1. Commit SHA, date, subject, and URL.
+2. Matched keywords.
+3. Scope: `code` when a source file changed, `docs` otherwise.
+4. Changed files, capped at 40.
+5. Up to 20 diff lines containing a keyword.
+6. Baseline state: initialized, checked, or baseline missing from the page.
+
+The report schema is `metamorph/sentinel-watch-report@1`.
+
+---
+
+## 4. Automation
+
+Cron:
+
+```cron
+17 6 * * 1 cd /path/to/repo && python3 skills/metamorph/scripts/metamorph.py \
+  sentinel-watch sentinel-watch.json --check --out sentinel-watch-report.json
+```
+
+GitHub Action:
+
+```yaml
+name: sentinel-watch
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 skills/metamorph/scripts/metamorph.py sentinel-watch \
+               sentinel-watch.json --check --out sentinel-watch-report.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sentinel-watch-report
+          path: sentinel-watch-report.json
+```
+
+A failed check is the alert. Keep the baseline in version control and advance it in a
+separate reviewed commit, or run `--apply` from a scheduled branch.
+
+---
+
+## 5. Loop discipline
+
+1. Watch one page of commits. If the baseline is older than the page, the report says
+   `baseline_missing`; increase `--limit` or initialize a fresh baseline.
+2. Read the diff excerpt, not just the subject.
+3. Update `trap_scan` only for signatures that can be detected generically.
+4. Add a test fixture for every new finding.
+5. Rerun `trap`, `validate --strict`, `distill --check`, and `eval`.
+6. One update per drift cycle. One in, one out.
+
+The watch loop detects change. It does not rewrite the harness by itself.

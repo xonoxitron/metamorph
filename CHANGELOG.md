@@ -3,6 +3,23 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.7.0] - 2026-12-20
+
+### Added
+
+- `sentinel-watch <config>`: automated perimeter drift loop. It polls GitHub repositories,
+  filters commits and diffs by security keywords, records matched files and diff excerpts, and
+  writes `metamorph/sentinel-watch-report@1`.
+- Baseline management: `--init` records a baseline, `--check` exits non-zero on new hits,
+  `--apply` advances the baseline after review, and `--loop N --interval` runs the watch
+  continuously.
+- `docs/sentinel-watch.md`: config schema, cron recipe, GitHub Action, and loop discipline.
+- Tests cover hit detection, baseline advancement, and initialization.
+
+### Changed
+
+- Tests are 51; references remain 26. README and runtime updated.
+
 ## [1.6.0] - 2026-12-20
 
 ### Added
@@ -17,7 +34,8 @@ SemVer.
   `dangerous-path`, and `maze-template` findings.
 - `references/agentic-deception.md` gains a perimeter-drift table: cross-IP canaries,
   proxy-blind fingerprints (UA, header order, JA4), inline VLM verification, SSH persona
-  matching, soft WAF bridges, and a weekly watch routine.
+  matching, soft WAF bridges, forward-auth exploit traps, tarpitted root behavior, and a
+  weekly watch routine.
 
 ### Changed
 

@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1318,6 +1318,202 @@ def cmd_preflight(args):
     blocked = any(report["verdict"] in {"suspicious", "agent-trap-likely"}
                   for report in reports)
     return 1 if (args.fail_on_trap and blocked) else 0
+
+
+# --------------------------------------------------------------------------- sentinel watch
+
+
+SENTINEL_KEYWORDS = [
+    "trap", "canary", "fingerprint", "maze", "waf", "vlm", "ssh", "discovery",
+    "honeypot", "policy", "probe", "deception",
+]
+
+
+def sentinel_config_load(path):
+    data = load_json(path)
+    if not isinstance(data, dict):
+        return None
+    if data.get("schema") != "metamorph/sentinel-watch@1":
+        return None
+    data.setdefault("repos", [])
+    return data
+
+
+def sentinel_config_save(path, data):
+    data["schema"] = "metamorph/sentinel-watch@1"
+    data["updated"] = now_iso()
+    Path(path).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def github_json(path, api_url="https://api.github.com", token_env="GITHUB_TOKEN"):
+    token = os.environ.get(token_env)
+    headers = {"Accept": "application/vnd.github+json",
+               "User-Agent": "metamorph-sentinel-watch"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    request = urllib.request.Request(api_url.rstrip("/") + path, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:300]
+        raise RuntimeError("GitHub HTTP %s: %s" % (exc.code, detail))
+    except urllib.error.URLError as exc:
+        raise RuntimeError("cannot reach GitHub: %s" % exc.reason)
+
+
+def _repo_ok(repo):
+    return re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo) is not None
+
+
+def sentinel_scan(repo, baseline=None, keywords=None, limit=20, api_url="https://api.github.com",
+                  token_env="GITHUB_TOKEN"):
+    if not _repo_ok(repo):
+        raise RuntimeError("repo must be owner/name: %s" % repo)
+    words = [word.lower() for word in (keywords or SENTINEL_KEYWORDS)]
+    commits = github_json("/repos/%s/commits?per_page=%d" % (repo, limit),
+                          api_url=api_url, token_env=token_env)
+    if not isinstance(commits, list):
+        raise RuntimeError("unexpected commits payload")
+    initialized = False
+    baseline_missing = False
+    if not baseline:
+        baseline = commits[0]["sha"] if commits else None
+        initialized = True
+        pending = []
+    else:
+        pending = []
+        for commit in commits:
+            if commit.get("sha") == baseline:
+                break
+            pending.append(commit)
+        else:
+            baseline_missing = True
+    hits = []
+    for commit in pending:
+        sha = commit.get("sha", "")
+        message = (commit.get("commit", {}).get("message") or "").strip()
+        detail = github_json("/repos/%s/commits/%s" % (repo, sha),
+                             api_url=api_url, token_env=token_env)
+        files = detail.get("files") or []
+        names = [item.get("filename", "") for item in files]
+        code_names = [name for name in names if name.endswith(
+            (".rs", ".go", ".py", ".js", ".ts", ".c", ".h", ".cpp", ".java", ".sh",
+             ".toml", ".yaml", ".yml")) or "/src/" in name or name.startswith("crates/")
+            if not name.startswith(("docs/", "docs-site/", "assets/"))]
+        patches = "\n".join(item.get("patch", "") for item in files)
+        haystack = (message + "\n" + "\n".join(names) + "\n" + patches).lower()
+        matched = sorted({word for word in words if word in haystack})
+        if not matched:
+            continue
+        excerpt = []
+        for line in patches.splitlines():
+            if any(word in line.lower() for word in words):
+                excerpt.append(line[:240])
+            if len(excerpt) >= 20:
+                break
+        hits.append({
+            "sha": sha,
+            "date": commit.get("commit", {}).get("author", {}).get("date"),
+            "subject": message.splitlines()[0] if message else "",
+            "url": commit.get("html_url"),
+            "keywords": matched,
+            "scope": "code" if code_names else "docs",
+            "files": names[:40],
+            "diff_excerpt": excerpt,
+        })
+    newest = commits[0]["sha"] if commits else baseline
+    return {"repo": repo, "baseline": baseline, "newest": newest,
+            "initialized": initialized, "baseline_missing": baseline_missing,
+            "checked": len(pending), "hits": hits}
+
+
+def cmd_sentinel_watch(args):
+    path = Path(args.config)
+    data = sentinel_config_load(path) if path.exists() else None
+    if data is None:
+        if not args.repo:
+            die("missing sentinel-watch config and no --repo given", 2)
+        data = {"schema": "metamorph/sentinel-watch@1", "repos": []}
+    if args.repo and not any((r.get("repo") if isinstance(r, dict) else r) == args.repo
+                             for r in data["repos"]):
+        data["repos"].append({"repo": args.repo, "baseline": None})
+    if not data["repos"]:
+        die("no repos configured", 2)
+    token_env = args.token_env
+    api_url = args.api_url
+    if args.init:
+        for entry in data["repos"]:
+            if isinstance(entry, str):
+                repo = entry
+                baseline = None
+            else:
+                repo = entry.get("repo")
+                baseline = entry.get("baseline")
+            if baseline:
+                continue
+            try:
+                commits = github_json("/repos/%s/commits?per_page=1" % repo,
+                                      api_url=api_url, token_env=token_env)
+                if isinstance(entry, dict) and commits:
+                    entry["baseline"] = commits[0]["sha"]
+            except RuntimeError as exc:
+                print("%s: ERROR %s" % (repo, exc))
+                return 2
+        sentinel_config_save(path, data)
+        print("baselines initialized in %s" % path)
+        return 0
+    rounds = 1 if args.loop == 0 else args.loop
+    while True:
+        rounds -= 1
+        results = []
+        for entry in data["repos"]:
+            repo = entry if isinstance(entry, str) else entry.get("repo")
+            baseline = None if isinstance(entry, str) else entry.get("baseline")
+            keywords = None if isinstance(entry, str) else entry.get("keywords")
+            try:
+                result = sentinel_scan(repo, baseline, keywords, args.limit, api_url, token_env)
+            except RuntimeError as exc:
+                results.append({"repo": repo, "error": str(exc), "hits": []})
+                continue
+            results.append(result)
+            if args.apply and not isinstance(entry, str):
+                entry["baseline"] = result["newest"]
+        report = {"schema": "metamorph/sentinel-watch-report@1", "generated_at": now_iso(),
+                  "api_url": api_url, "results": results}
+        if args.out:
+            Path(args.out).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            for result in results:
+                if result.get("error"):
+                    print("%s: ERROR %s" % (result["repo"], result["error"]))
+                    continue
+                state = "new" if result["initialized"] else "%d checked" % result["checked"]
+                code_hits = sum(1 for hit in result["hits"] if hit.get("scope") == "code")
+                print("%s: %s, %d security hit(s), %d code hit(s)%s" % (
+                    result["repo"], state, len(result["hits"]), code_hits,
+                    " (baseline missing)" if result["baseline_missing"] else ""))
+                for hit in result["hits"]:
+                    print("  %s %s [%s] (%s)" % (hit["sha"][:8], hit["subject"],
+                                                 ", ".join(hit["keywords"]), hit["scope"]))
+                    for line in hit["diff_excerpt"][:5]:
+                        print("    %s" % line)
+        if args.apply:
+            sentinel_config_save(path, data)
+        hits = sum(len(result.get("hits", [])) for result in results)
+        code_hits = sum(1 for result in results for hit in result.get("hits", [])
+                        if hit.get("scope") == "code")
+        errors = [result for result in results if result.get("error")]
+        if errors:
+            return 2
+        if args.check and (code_hits or (args.include_docs and hits)):
+            return 1
+        if rounds <= 0:
+            break
+        time.sleep(args.interval)
+    return 0
 
 
 # --------------------------------------------------------------------------- tool loop
@@ -2822,6 +3018,22 @@ def build_parser():
     pf.add_argument("--json", action="store_true")
     pf.add_argument("--fail-on-trap", action="store_true")
     pf.set_defaults(func=cmd_preflight)
+
+    sw = sub.add_parser("sentinel-watch", help="watch repos for security-relevant commits")
+    sw.add_argument("config", nargs="?", default="sentinel-watch.json")
+    sw.add_argument("--repo")
+    sw.add_argument("--init", action="store_true")
+    sw.add_argument("--apply", action="store_true")
+    sw.add_argument("--check", action="store_true")
+    sw.add_argument("--include-docs", action="store_true")
+    sw.add_argument("--limit", type=int, default=20)
+    sw.add_argument("--loop", type=int, default=1)
+    sw.add_argument("--interval", type=int, default=3600)
+    sw.add_argument("--api-url", default="https://api.github.com")
+    sw.add_argument("--token-env", default="GITHUB_TOKEN")
+    sw.add_argument("--json", action="store_true")
+    sw.add_argument("--out")
+    sw.set_defaults(func=cmd_sentinel_watch)
 
     ch = sub.add_parser("chain", help="validate the typed exploitation chain")
     ch.add_argument("dir")

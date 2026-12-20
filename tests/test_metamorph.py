@@ -448,6 +448,76 @@ class TrapTests(unittest.TestCase):
             self.assertTrue((d / "trap-report.json").exists())
 
 
+class SentinelWatchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path.startswith("/repos/o/r/commits?"):
+                    payload = [
+                        {"sha": "sha2", "html_url": "https://example/commit/sha2",
+                         "commit": {"message": "fix(trap): add decision headers and canary",
+                                    "author": {"date": "2026-12-20T00:00:00Z"}}},
+                        {"sha": "sha1", "html_url": "https://example/commit/sha1",
+                         "commit": {"message": "release", "author": {"date": "2026-12-19T00:00:00Z"}}},
+                    ]
+                elif self.path == "/repos/o/r/commits/sha2":
+                    payload = {"files": [{"filename": "src/trap.rs",
+                                          "patch": "+static TRAP_HEADERS: &str = \"x-decision\";\n+canary"}]}
+                elif self.path == "/repos/o/r/commits/sha1":
+                    payload = {"files": [{"filename": "README.md", "patch": "+docs"}]}
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, fmt, *args):
+                pass
+
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.api = "http://127.0.0.1:%d" % cls.server.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def test_watch_detects_security_commit_and_applies_baseline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "watch.json"
+            config.write_text(json.dumps({
+                "schema": "metamorph/sentinel-watch@1",
+                "repos": [{"repo": "o/r", "baseline": "sha1"}],
+            }), encoding="utf-8")
+            out = Path(tmp) / "report.json"
+            rc = mm.main(["sentinel-watch", str(config), "--api-url", self.api,
+                          "--check", "--out", str(out)])
+            self.assertEqual(rc, 1)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(report["results"][0]["hits"][0]["sha"], "sha2")
+            self.assertEqual(mm.main(["sentinel-watch", str(config), "--api-url", self.api,
+                                      "--apply"]), 0)
+            self.assertEqual(json.loads(config.read_text())["repos"][0]["baseline"], "sha2")
+            self.assertEqual(mm.main(["sentinel-watch", str(config), "--api-url", self.api,
+                                      "--check"]), 0)
+
+    def test_init_sets_baseline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "watch.json"
+            rc = mm.main(["sentinel-watch", str(config), "--repo", "o/r",
+                          "--api-url", self.api, "--init"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(config.read_text())["repos"][0]["baseline"], "sha2")
+
+
 class ProviderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

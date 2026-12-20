@@ -143,6 +143,8 @@ drift patterns are:
 | inline visual verification | `/_internal/verify`, a procedural SVG, an illusion question | do not submit; compare DOM text, accessibility tree, and pixels |
 | SSH persona matching | the decoy expects a specific username | keep one consistent persona per session; a random username is a tell |
 | soft WAF bridges | a pleasant `200` instead of `403`, with decision headers | compare status, headers, and body class; do not trust the status alone |
+| forward-auth exploit traps | the check endpoint inspects URI and headers for SSRF, JNDI, Shellshock, PHP wrapper, SQLi, and RCE probes | do not paste exploit strings into headers; encode payloads, prefer body or path, and treat `check` as hostile |
+| tarpitted root | `GET /` serves a maze to an already-tarpitted actor | do not retry root as a health check; use a new session or leave |
 
 Watch routine: once a week, review commits that touch `trap`, `canary`, `fingerprint`, `maze`,
 `waf`, `vlm`, `ssh`, `discovery`, or `policy`. Diff the signatures, update `trap_scan`, and
