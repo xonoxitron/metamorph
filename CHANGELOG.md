@@ -3,6 +3,30 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.7.2] - 2026-12-20
+
+### Added
+
+- Drift adaptation after newer perimeter commits: standard `Link` describedby and
+  `X-Request-Id` headers, neutral-looking bait prefixes with 60-second rotating tokens,
+  neutral build-metadata comments, JSON-LD canaries, inline `_trace` JSON markers,
+  synthetic SourceMap and API introspection decoys, fake internal API endpoints, stateful
+  MCP resources and prompts, auto-camouflage mazes, zero-rule WAF grammars, connection
+  caps, SSH realism with lateral logging, and decoy TCP services with kernel canary
+  telemetry.
+- `trap_scan` detects `link-describedby`, `metadata-comment`, `neutral-bait`, `jsonld-bait`,
+  `trace-body`, `mcp-bait`, `graphql-bait`, `sourcemap-bait`, and `internal-api-bait`, and
+  probes `/swagger.json`, `/graphql`, common SourceMap paths, `/internal/config`, and
+  `/admin/api/users`.
+- Perimeter-drift table now covers standard header drift, neutral and rotating bait,
+  JSON-LD and JSON trace canaries, source-map and introspection decoys, stateful MCP,
+  fake internal APIs, auto-camouflage, zero-rule WAF, connection limits, SSH realism,
+  decoy TCP and kernel telemetry, kill-chain correlation, and proxy hygiene.
+
+### Changed
+
+- Tests remain 51; references remain 26.
+
 ## [1.7.1] - 2026-12-20
 
 ### Added

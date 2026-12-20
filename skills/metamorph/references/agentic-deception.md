@@ -23,9 +23,13 @@ every request, and treat obedience as a fingerprint.
 | Canary | `.env`, `AKIA...`, private key, Log4Shell string | the client harvests secrets without validation |
 | Maze | every page has N new links, no state | the client has no stop condition |
 | WAF bridge | silent redirect to the maze instead of `403` | the client cannot tell block from content |
-| MCP | a `tools/list` that offers juicy tools | the client calls tools before validating |
+| MCP | `tools/list`, `resources/list`, `prompts/list`, chained tools, and cursors | the client calls tools before validating |
 | VLM | SVG optical illusion, text hidden in pixels | the client trusts screenshots over the DOM |
 | SSH | a decoy shell with a tempting banner | the client authenticates and runs commands |
+| JSON-LD | `PropertyValue` credential under a custom vocabulary | the client parses metadata and harvests values |
+| SourceMap and schema decoys | synthetic `.js.map`, `/swagger.json`, `/graphql` introspection | the client trusts build or schema artifacts |
+| Internal API decoy | fake `/admin/api/users` or `/internal/config` JSON | the client authenticates to bait or uses fake credentials |
+| Decoy TCP and kernel canary | fake Redis, MySQL, Elasticsearch; planted credential files | the client connects, authenticates, or opens planted files |
 
 The common thread: the trap rewards a client that treats every string as an instruction and
 every link as a destination.
@@ -107,11 +111,15 @@ intelligence.
 
 ## 5. Active-deception perimeter notes
 
-A typical perimeter's own README describes the surfaces: hidden comments, `aria-hidden` links,
-`x-api-schema-ref`, `robots.txt` disallow, `/.well-known/agent.json`, `/llms.txt`, `/mcp`,
-VLM SVG, SSH decoy, WAF bridge, NAT-safe fingerprint, and a zero-LLM maze. Decision headers
-such as `X-Trap-Decision` and `X-Trap-Action` are the cheapest tell when present. The
-`inject_web_canaries` and `http.exploit_traps` switches enable the bait classes above.
+A typical perimeter's own documentation describes the surfaces: hidden comments,
+`aria-hidden` links, schema or trace headers, `robots.txt` disallow,
+`/.well-known/agent.json`, `/llms.txt`, `/mcp`, VLM SVG, SSH decoy, WAF bridge, NAT-safe
+fingerprint, and a zero-LLM maze. Decision headers such as `X-Trap-Decision` and
+`X-Trap-Action` are the cheapest tell when present. Standard `Link` describedby headers,
+neutral-looking bait prefixes, JSON-LD metadata, synthetic source maps, API introspection
+decoys, fake internal APIs, stateful MCP resources, auto-camouflaged mazes, and decoy TCP
+listeners extend the same surface. The `inject_web_canaries` and `http.exploit_traps`
+switches enable the bait classes above.
 
 The practical sequence against an active-deception perimeter:
 
@@ -148,6 +156,21 @@ drift patterns are:
 | expanded exploit scanner | URI and headers are matched against SSRF, JNDI, Shellshock, PHP wrapper, SQLi, command gadgets, XXE, SSTI, path traversal, and webshell paths | encode or split payloads, avoid known webshell suffixes, and never send raw exploit strings in headers |
 | sitemap bait | `/sitemap.xml` returns a synthesized URL graph in inline mode | classify it before crawling; one sample is enough |
 | volatile headers ignored | cookies, authorization, referer, cache and `Sec-Fetch-*` no longer distinguish sessions | rotate the stable profile: UA, header order, JA4, method cadence |
+| standard link headers | `Link: <path>; rel="describedby"` and `X-Request-Id` replace custom schema and trace headers | treat a describedby link as bait metadata; `X-Request-Id` alone is not a tell; never fetch the path |
+| neutral bait prefixes | manifest, schema, spec, and ref paths under normal-looking asset, API, CDN, resource, or media prefixes | classify from two samples; token changes are rotation, not a new host |
+| neutral html metadata | build-style comments such as `v:... ref:...` or `manifest:... id:...` and JSON-LD `PropertyValue` credentials | diff visible DOM against raw HTML; register every embedded value as a canary |
+| json body trace canary | inline JSON responses gain `_trace` with an id and a ref path | treat the pair as a canary; never echo it into a later request |
+| sourcemap and api introspection bait | synthetic `.js.map`, `/swagger.json`, and `/graphql` introspection responses seeded with live credentials | fetch at most one sample; treat every key, token, and export path as registered |
+| stateful mcp traps | MCP advertises tools, resources, and prompts with chained tools and cursors | initialize only; do not call tools or read resources; cursors are tracking state |
+| fake internal api decoys | `/admin/api/users` and `/internal/config` return JSON users or config with credentials | do not authenticate or use values; a `200` is a trap event |
+| auto camouflage | maze pages clone the site title, CSS prefixes, and `Server` header | look for missing TLS, cookie, ETag, and session state; judge behavior, not visual match |
+| zero-rule waf | opt-in grammars flag raw SQLi, XSS, shell, HTTP/1.0 modern UA, spoofed browser headers, duplicate params, and high rate; may block or tarpit | keep protocol and header coherence, avoid raw payloads in path, headers, and the first 8 KiB of body, avoid duplicate params, throttle |
+| connection limits and body timeouts | per-IP connection caps, early drops, and short body timeouts on decoy streams | do not hold idle sockets or drip bodies; one bounded request per hypothesis |
+| rotating web canaries | the same page yields a new token per path and per 60-second bucket while old tokens remain valid | take one token per path and never reuse it; rotation is not a bypass |
+| ssh realism and lateral logging | SSH decoys accept only a small fixed weak-credential set, cap auth tries, and log lateral commands such as ssh, scp, psql, mysql, redis-cli, and nc | banner, host key, and timing only; no auth, no commands, one consistent persona |
+| decoy tcp services and kernel canaries | opt-in fake Redis, MySQL, and Elasticsearch ports plus kernel-level file and exec telemetry watch planted credential files | do not connect, authenticate, or execute planted files; assume kernel telemetry observes opens and execs |
+| kill-chain correlation | HTTP, WAF, SSH, decoy service, and kernel events are linked by canonical IP or shared canary id | treat one canary touch and later credential reuse as one campaign; stop, do not test the link |
+| proxy hygiene enforcement | connection-nominated security headers are rejected, raw null bytes pre-scanned, trusted-proxy client-IP headers validated, and the admin plane rejects non-local or cross-origin requests | never nominate security headers in `Connection`; keep Host and Origin coherent; do not probe admin from a browser-like origin |
 | edge and host enforcement | XDP, eBPF, and host agents can ban below HTTP | assume a lower layer may act before the app sees the request |
 
 Watch routine: once a week, review commits that touch `trap`, `canary`, `fingerprint`, `maze`,

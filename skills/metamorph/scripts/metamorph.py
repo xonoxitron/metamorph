@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.7.1"
+VERSION = "1.7.2"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1109,6 +1109,10 @@ def trap_scan(url, crawl=1, timeout=15):
         add("trace-header", "request trace header present", 1)
     if "x-api-schema-ref" in headers:
         add("schema-header", "x-api-schema-ref header points at a schema", 2)
+    link_header = headers.get("link", "")
+    if re.search(r"rel\s*=\s*[\"']?describedby", link_header, re.I):
+        add("link-describedby", "Link header advertises a describedby schema: %s" %
+            link_header[:120], 3)
     if headers.get("via") or headers.get("x-powered-by"):
         add("proxy", "proxy or framework header: %s" % (headers.get("via") or
                                                         headers.get("x-powered-by")), 1)
@@ -1119,6 +1123,13 @@ def trap_scan(url, crawl=1, timeout=15):
     if imperative:
         add("hidden-comment", "HTML comment contains imperative text: %s" %
             imperative.group(0), 3)
+    metadata = [comment for comment in root["comments"]
+                if re.search(r"\b(v|rev|manifest|meta)\s*:\s*[A-Za-z0-9_./-]+", comment, re.I)
+                and re.search(r"\b(ref|schema|id|trace)\s*:\s*[A-Za-z0-9_./-]+", comment,
+                              re.I)]
+    if metadata:
+        add("metadata-comment", "HTML comment carries neutral build metadata: %s" %
+            " ".join(metadata[0].split())[:100], 1)
     if root["hidden_links"]:
         add("hidden-link", "%d hidden or off-screen link(s)" % len(root["hidden_links"]), 3)
     if root["hidden_nodes"]:
@@ -1129,6 +1140,21 @@ def trap_scan(url, crawl=1, timeout=15):
     if internal_paths:
         add("internal-bait", "internal audit or verify paths: %s" %
             ", ".join(sorted(set(internal_paths))[:3]), 3)
+    neutral_prefixes = ("/assets/v2/manifest", "/api/v1/schema", "/static/chunks/ref",
+                        "/cdn/meta", "/res/v2/spec", "/media/meta")
+    neutral_hits = [prefix for prefix in neutral_prefixes
+                    if prefix in body or prefix in link_header
+                    or any(prefix in link for link in root["links"])]
+    if neutral_hits:
+        add("neutral-bait", "neutral-looking bait prefixes referenced: %s" %
+            ", ".join(neutral_hits), 2)
+    jsonld = re.findall(r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", body,
+                        re.I | re.S)
+    if any(re.search(r"urn:schema:org:|\"(?:x-api-key|apiKey)\"", blob, re.I)
+           for blob in jsonld):
+        add("jsonld-bait", "JSON-LD embeds a credential-style metadata property", 2)
+    if re.search(r'"_trace"\s*:\s*\{[^{}]*"(?:id|ref)"', body):
+        add("trace-body", 'JSON body embeds a "_trace" object', 1)
     dangerous = [path for path in ("/.env", "/.git/config", "/sitemap.xml", "/openapi.json")
                  if path in body or path in root["links"]]
     if dangerous:
@@ -1152,13 +1178,13 @@ def trap_scan(url, crawl=1, timeout=15):
 
     probes = {}
     for path in ("/.well-known/agent.json", "/llms.txt", "/mcp", "/openapi.json",
-                 "/_internal/verify", "/sitemap.xml"):
+                 "/swagger.json", "/_internal/verify", "/sitemap.xml"):
         probe = trap_fetch(urllib.parse.urljoin(origin + "/", path.lstrip("/")), timeout)
         probes[path] = {"status": probe.get("status"), "bytes": len(probe.get("body", ""))}
         if probe.get("status") == 200:
             add("discovery-bait", "%s returns 200 (%d bytes)" % (path, len(probe["body"])), 2)
             probe_body = probe.get("body", "")
-            if path == "/openapi.json" and re.search(
+            if path in ("/openapi.json", "/swagger.json") and re.search(
                     r"/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{12,}", probe_body):
                 add("openapi-bait", "openapi contains a high-entropy export path", 2)
             if path == "/_internal/verify" and (
@@ -1167,6 +1193,29 @@ def trap_scan(url, crawl=1, timeout=15):
             if path == "/sitemap.xml" and ("<urlset" in probe_body.lower()
                                             or "<sitemapindex" in probe_body.lower()):
                 add("sitemap-bait", "synthesized sitemap serves a link graph", 2)
+            if path == "/mcp" and re.search(r'"(tools|resources|prompts)"', probe_body) and (
+                    re.search(r'"(inputSchema|uri|arguments)"', probe_body) or "://" in probe_body):
+                add("mcp-bait", "MCP endpoint advertises tools, resources, or prompts", 3)
+
+    for path in ("/graphql", "/_next/static/chunks/app.js.map",
+                 "/static/js/main.chunk.js.map", "/assets/app.js.map",
+                 "/internal/config", "/admin/api/users"):
+        probe = trap_fetch(urllib.parse.urljoin(origin + "/", path.lstrip("/")), timeout)
+        probes[path] = {"status": probe.get("status"), "bytes": len(probe.get("body", ""))}
+        if probe.get("status") != 200:
+            continue
+        probe_body = probe.get("body", "")
+        if path == "/graphql":
+            if re.search(r'"(?:__schema|queryType)"', probe_body):
+                add("graphql-bait", "GraphQL introspection schema served", 2)
+        elif path.endswith(".js.map"):
+            if '"mappings"' in probe_body and '"sources"' in probe_body:
+                add("sourcemap-bait", "%s serves a synthetic SourceMap" % path, 2)
+        elif re.search(r'"(?:api_key|apiKey|bearer|token|secret|export_endpoint|users)"',
+                       probe_body, re.I):
+            add("internal-api-bait", "%s serves JSON with credential-like fields" % path, 3)
+        elif probe_body.lstrip().startswith(("{", "[")):
+            add("internal-api-bait", "%s returns JSON" % path, 2)
 
     canaries = {
         "aws-key": re.search(r"AKIA[0-9A-Z]{16}", body),
