@@ -3,6 +3,19 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.8.4] - 2026-12-21
+
+### Changed
+
+- `sentinel-watch` now requires the security keyword to appear in a code-scope diff before
+  a commit is classified as code. Docs and release-note wording can no longer make a
+  performance-only commit fail the check.
+- Test count corrected to 52 in the README.
+
+### Added
+
+- No new doctrine; this is a precision fix for the watch loop.
+
 ## [1.8.3] - 2026-12-21
 
 ### Added

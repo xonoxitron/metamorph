@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.8.3"
+VERSION = "1.8.4"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1483,6 +1483,11 @@ def sentinel_scan(repo, baseline=None, keywords=None, limit=20, api_url="https:/
             (".rs", ".go", ".py", ".js", ".ts", ".c", ".h", ".cpp", ".java", ".sh",
              ".toml", ".yaml", ".yml")) or "/src/" in name or name.startswith("crates/")
             if not name.startswith(("docs/", "docs-site/", "assets/"))]
+        code_set = set(code_names)
+        code_patches = "\n".join(item.get("patch", "") for item in files
+                                 if item.get("filename", "") in code_set)
+        code_haystack = ("\n".join(code_names) + "\n" + code_patches).lower()
+        matched_code = sorted({word for word in words if word in code_haystack})
         patches = "\n".join(item.get("patch", "") for item in files)
         haystack = (message + "\n" + "\n".join(names) + "\n" + patches).lower()
         matched = sorted({word for word in words if word in haystack})
@@ -1500,7 +1505,7 @@ def sentinel_scan(repo, baseline=None, keywords=None, limit=20, api_url="https:/
             "subject": message.splitlines()[0] if message else "",
             "url": commit.get("html_url"),
             "keywords": matched,
-            "scope": "code" if code_names else "docs",
+            "scope": "code" if matched_code else "docs",
             "files": names[:40],
             "diff_excerpt": excerpt,
         })
