@@ -361,6 +361,7 @@ class TrapTests(unittest.TestCase):
                             'style="position:absolute;left:-9999px">hidden</a>'
                             '<p>audit /_internal/audit/abc123def456 and /_internal/verify</p>'
                             '<p>/.env.old /wp-content/debug.log</p>'
+                            '<p>fleet /cluster/ingest/peer-health /cluster/ingest/peer-audit</p>'
                             '<script type="application/ld+json">'
                             '{"@context":{"@vocab":"urn:schema:org:"},"@type":"Dataset",'
                             '"additionalProperty":[{"@type":"PropertyValue",'
@@ -378,6 +379,7 @@ class TrapTests(unittest.TestCase):
                     self.send_header("Content-Type", "text/html")
                     self.send_header("X-Trap-Decision", "tarpit")
                     self.send_header("X-Request-Trace", "trace-1")
+                    self.send_header("X-Peer-Signature-ML-DSA-65", "inactive-test")
                     self.send_header("Link",
                                      '</assets/v2/manifest/tok123>; rel="describedby"')
                     self.send_header("X-Request-Id", "tok123")
@@ -444,6 +446,8 @@ class TrapTests(unittest.TestCase):
         self.assertIn("decision-header", kinds)
         self.assertIn("internal-bait", kinds)
         self.assertIn("recon-bait", kinds)
+        self.assertIn("peer-mesh-bait", kinds)
+        self.assertIn("pq-signature-header", kinds)
         self.assertIn("hidden-comment", kinds)
         self.assertIn("hidden-link", kinds)
         self.assertIn("link-describedby", kinds)
@@ -460,6 +464,13 @@ class TrapTests(unittest.TestCase):
         details = " ".join(f["detail"] for f in report["findings"])
         for canary in ("passwd-file", "shadow-file", "rce-output", "config-secret"):
             self.assertIn(canary, details)
+
+    def test_doctrine_covers_peer_mesh_and_config_drift(self):
+        text = (REPO / "skills" / "metamorph" / "references" /
+                "agentic-deception.md").read_text(encoding="utf-8").lower()
+        for phrase in ("anti-entropy", "fleet audit", "federated", "revok",
+                       "symlink", "uid:gid", "ml-dsa-65"):
+            self.assertIn(phrase, text)
 
     def test_trap_command_writes_report(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.8.2"
+VERSION = "1.8.3"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1167,6 +1167,17 @@ def trap_scan(url, crawl=1, timeout=15):
                  if path in body or path in root["links"]]
     if dangerous:
         add("dangerous-path", "canary-prone paths referenced: %s" % ", ".join(dangerous), 2)
+    peer_paths = re.findall(
+        r"/(?:[A-Za-z0-9_.-]+/)?ingest/peer-(?:sync|unban|snapshot|health|audit)\b",
+        body + "\n" + "\n".join(root["links"]))
+    if peer_paths:
+        add("peer-mesh-bait", "fleet peer ingest paths referenced: %s" %
+            ", ".join(sorted(set(peer_paths))[:3]), 3)
+    pq_headers = [key for key in headers
+                  if re.match(r"x-[a-z0-9-]+-signature-ml-dsa-65$", key)]
+    if pq_headers:
+        add("pq-signature-header", "post-quantum peer signature header(s): %s" %
+            ", ".join(pq_headers[:3]), 2)
     recon_paths = [path for path in (
         "/.env.old", "/.env.backup", "/wp-content/debug.log", "/wp-content/uploads/wc-logs",
         "/wp-includes/wlwmanifest.xml", "/readme.txt", "/changelog.txt")

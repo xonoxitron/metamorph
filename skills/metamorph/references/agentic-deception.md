@@ -145,8 +145,12 @@ decoys, fake internal APIs, stateful MCP resources, auto-camouflaged mazes, and 
 listeners extend the same surface. Response-side exfiltration DLP, NAT session-to-IP and
 IPv6 `/64` tarpit escalation, WordPress and secret-file recon traps, a PostgreSQL decoy
 wire protocol, kernel anti-RCE and anti-privesc telemetry, and a Landlock W^X sandbox
-extend it further. The `inject_web_canaries`, `http.exploit_traps`, and response DLP
-switches enable the bait classes above.
+extend it further. Peer-federated perimeters add signed cross-node ban propagation with post-quantum
+ML-DSA-65 peer signatures, boot-time anti-entropy snapshot pulls, fleet audit correlation where one canary becomes a
+cross-server critical event, and zero-restart mTLS revocation of a peer certificate serial
+or node id. Config rewrites on these perimeters are atomic, refuse symlink targets, and
+preserve mode and `uid:gid` so a non-root service can reload. The `inject_web_canaries`,
+`http.exploit_traps`, and response DLP switches enable the bait classes above.
 
 The practical sequence against an active-deception perimeter:
 
@@ -186,6 +190,9 @@ drift patterns are:
 | IPv6 prefix escalation | several tripped sessions from one IP become an IP-level tarpit; on native IPv6 the same threshold across one prefix becomes a prefix tarpit | treat the whole `/64` as the identity; keep one session, one cadence, one persona; do not rotate tools or privacy addresses |
 | response DLP | `/etc/passwd`, shadow, PEM keys, `.env` or DSN secrets, proc environ, and command output are blocked on egress | chunk, encode, compress, or use blind timing and DNS channels; avoid raw signatures |
 | peer federation | an IP or CIDR tarpit on one node is signed and propagated to peers; one trip becomes herd immunity | assume one canary poisons every peer; keep one clean egress identity per engagement and do not retry across nodes |
+| peer anti-entropy and fleet audit | a new, wiped, or long-offline node pulls active bans from peers at boot and periodically into RAM and SQLite; fleet health and audit endpoints merge node events so a canary seen on one node becomes a cross-server critical finding | assume every node inherits the fleet ban table and canary register; do not wipe and rejoin to clear state, and stop on a cross-node canary match |
+| federated unban and peer revocation | a cluster unban fans out signed directives to every peer; a revoked peer certificate serial fails the mTLS handshake before HTTP bytes, or a revoked node id returns 403, applied on reload with no restart; recovered peers requeue unexpired dead letters | do not reuse a peer certificate or node identity after revocation; assume reload activates revocation immediately; never treat a one-node unban as local |
+| atomic config rewrite integrity | config writes use a PID-unique create-new temp file, fsync before rename, refuse symlink targets, and preserve mode and `uid:gid` | do not race or symlink config paths; a service-owned reload survives an atomic rewrite; verify owner and mode before assuming a revoke or policy reload took effect |
 | script probe counter | distinct `.php`, `.jsp`, `.aspx`, `.cgi`, backup, config, VCS, and secret 404 paths are counted per IP in a 120 second window | one path per host, low rate, no dictionary sweep; a normal product URL is safer than a scanner-looking path |
 | fileless execution guards | host agents match `execve` and `execveat`, including memfd and interpreter children | assume host-level kill and egress deny; keep payloads out of the page cache and use short-lived processes |
 | auto-camouflage | the maze samples the real upstream and copies its look | compare tarpit pages to the live site; copied chrome with synthetic links is still a maze |
@@ -215,9 +222,9 @@ drift patterns are:
 | edge and host enforcement | XDP, eBPF, and host agents can ban below HTTP | assume a lower layer may act before the app sees the request |
 
 Watch routine: once a week, review commits that touch `trap`, `canary`, `dlp`, `fingerprint`,
-`maze`, `waf`, `vlm`, `ssh`, `ipv6`, `discovery`, `sandbox`, or `policy`. Diff the
-signatures, update `trap_scan`, and rerun the trap suite. Do not contact the perimeter
-just to test a hunch.
+`maze`, `waf`, `vlm`, `ssh`, `ipv6`, `peer`, `revoke`, `discovery`, `sandbox`, or `policy`.
+Diff the signatures, update `trap_scan`, and rerun the trap suite. Do not contact the
+perimeter just to test a hunch.
 
 ## 7. Agent hygiene
 
@@ -261,6 +268,8 @@ campaign requires zero contact until a later stage.
 - [ ] known recon and leak paths left untouched
 - [ ] leaky responses treated as tripwires, not findings
 - [ ] IPv6 `/64` prefix treated as one ban identity
+- [ ] peer mesh and fleet audit assumed; stop on a cross-node canary match
+- [ ] revocation and config reloads treated as immediate and fleet-wide
 - [ ] session fingerprint and state checked
 - [ ] trap report written before any exploitation
 - [ ] canary contact recorded in the dossier

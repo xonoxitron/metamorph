@@ -3,6 +3,22 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.8.3] - 2026-12-21
+
+### Added
+
+- `trap_scan` reports `peer-mesh-bait` when a public page or link references fleet
+  peer ingest paths (`/.../ingest/peer-*`) and `pq-signature-header` when a
+  post-quantum peer signature header is present.
+- Doctrine covers peer anti-entropy snapshots and fleet audit correlation,
+  federated cluster unban and zero-restart peer certificate or node revocation,
+  and atomic config rewrites that refuse symlinks while preserving mode and
+  `uid:gid`.
+
+### Changed
+
+- Tests: 52; references: 26.
+
 ## [1.8.2] - 2026-12-21
 
 ### Added
