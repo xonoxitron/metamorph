@@ -3,6 +3,22 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.8.2] - 2026-12-21
+
+### Added
+
+- Peer-federation doctrine: one tarpit or canary trip can be signed and propagated across
+  every peer, so egress rotation across nodes is not isolation.
+- Script-probe counter doctrine: distinct `.php`, `.jsp`, `.aspx`, `.cgi`, backup, config,
+  VCS, and secret 404 paths are counted per IP in a 120 second window.
+- Fileless execution guard doctrine: host agents match `execve` and `execveat`, including
+  memfd and interpreter children, and may kill before egress.
+- Perimeter-drift table adds peer federation, script probes, and fileless execution guards.
+
+### Changed
+
+- Tests remain 51; references remain 26.
+
 ## [1.8.1] - 2026-12-21
 
 ### Added
