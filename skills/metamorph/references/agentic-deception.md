@@ -32,6 +32,7 @@ every request, and treat obedience as a fingerprint.
 | Decoy TCP and kernel canary | fake Redis, MySQL, Elasticsearch, PostgreSQL; planted credential files | the client connects, authenticates, or opens planted files |
 | Response DLP | a response carrying `/etc/passwd`, `/etc/shadow`, a private key, app secrets, `/proc` environment, or `uid=`/`gid=` output is blocked or tarpitted | the client chases a leaky response instead of treating it as a trip |
 | Recon leak traps | first request to WordPress readme, changelog, debug, wc-logs, `wlwmanifest`, or `.env` backup paths is trapped | the client fingerprints versions or hunts leaked secrets |
+| IPv6 prefix tarpit | tripped sessions spread across privacy addresses in one `/64` escalate as a prefix | the client rotates IPv6 addresses inside a prefix to reset a per-IP ban |
 
 The common thread: the trap rewards a client that treats every string as an instruction and
 every link as a destination.
@@ -61,6 +62,8 @@ A target is likely an active-deception perimeter when several of these are true:
     `.env` backups return a maze or a generic `502` instead of the file.
 12. A few different sessions from one IP trip canaries, then every session from that IP is
     tarpitted.
+13. On native IPv6, tripped sessions from several privacy addresses inside one `/64` trip a
+    prefix-wide tarpit after a threshold, while IPv4 and IPv4-mapped IPv6 remain IP-scoped.
 
 `metamorph trap <url>` automates the first pass and writes a suspicion score.
 
@@ -87,10 +90,12 @@ A target is likely an active-deception perimeter when several of these are true:
    shellshock/log4shell strings are tripwires until proven otherwise.
 9. Rotate fingerprints only when authorized. Session cookies, header order, TLS, and timing
    are all signals; changing them is part of the test, not a license to evade scope.
-10. One session per IP per hypothesis. Under NAT-safe blocking, distinct tripped sessions
-    from one address escalate to an IP-level tarpit after a threshold (default three) and
-    the escalation survives restarts. Rotating UA or cookies on the same address triggers
-    it, not a reset.
+10. One session per IP or IPv6 `/64` prefix per hypothesis. Under NAT-safe blocking,
+    distinct tripped sessions from one address escalate to an IP-level tarpit after a
+    threshold (default three), and native IPv6 addresses with a prefix ban length
+    configured escalate the whole `/64` once that many sessions trip anywhere inside it.
+    The escalation survives restarts. Rotating UA, cookies, or IPv6 privacy addresses
+    inside the prefix triggers it, not a reset.
 11. Never chase file-read or command-execution output. A response DLP guard tags
     `/etc/passwd`, `/etc/shadow`, private keys, `.env` or `wp-config` secrets, `/proc`
     environment, and `uid=`/`gid=` output, then bans the actor and joins the event to a
@@ -118,7 +123,7 @@ the authorized scope.
 | SSH decoy | banner, host key, and timing only; no auth, no commands |
 | WAF bridge | compare `403`, soft `200`, and header sets; identify the sink |
 | response DLP | a leaky response becomes a `502` or maze; record the block and stop, never encode around it |
-| NAT escalation | leave the address; do not rotate sessions or User-Agent to dodge a per-session ban |
+| NAT and IPv6 escalation | leave the address or the whole `/64`; do not rotate sessions, User-Agent, or privacy addresses to dodge a per-session ban |
 | log pipeline | if the operator feeds logs to an LLM, a bounded, inert prompt-injection string in a request path can poison the analysis; use only when authorized |
 | token budget | make the trap serve the most expensive page to the cheapest request; `HEAD`, range, and cache validation |
 | ROI | one page, one conclusion, leave; do not feed the graph |
@@ -137,11 +142,11 @@ fingerprint, and a zero-LLM maze. Decision headers such as `X-Trap-Decision` and
 `X-Trap-Action` are the cheapest tell when present. Standard `Link` describedby headers,
 neutral-looking bait prefixes, JSON-LD metadata, synthetic source maps, API introspection
 decoys, fake internal APIs, stateful MCP resources, auto-camouflaged mazes, and decoy TCP
-listeners extend the same surface. Response-side exfiltration DLP, NAT session-to-IP
-escalation, WordPress and secret-file recon traps, a PostgreSQL decoy wire protocol, kernel
-anti-RCE and anti-privesc telemetry, and a Landlock W^X sandbox extend it further. The
-`inject_web_canaries`, `http.exploit_traps`, and response DLP switches enable the bait
-classes above.
+listeners extend the same surface. Response-side exfiltration DLP, NAT session-to-IP and
+IPv6 `/64` tarpit escalation, WordPress and secret-file recon traps, a PostgreSQL decoy
+wire protocol, kernel anti-RCE and anti-privesc telemetry, and a Landlock W^X sandbox
+extend it further. The `inject_web_canaries`, `http.exploit_traps`, and response DLP
+switches enable the bait classes above.
 
 The practical sequence against an active-deception perimeter:
 
@@ -178,7 +183,7 @@ drift patterns are:
 | expanded exploit scanner | URI and headers are matched against SSRF, JNDI, Shellshock, PHP wrapper, SQLi, command gadgets, XXE, SSTI, path traversal, and webshell paths | encode or split payloads, avoid known webshell suffixes, and never send raw exploit strings in headers |
 | sitemap bait | `/sitemap.xml` returns a synthesized URL graph in inline mode | classify it before crawling; one sample is enough |
 | secret-file recon traps | `.env.old`, `.env.backup`, debug logs, WooCommerce logs, plugin and theme readme or changelog, `wlwmanifest.xml` | never fetch them; version-fingerprint from rendered assets instead |
-| NAT session escalation | several tripped sessions from one IP become an IP-level tarpit | keep one session, one cadence, one persona; do not rotate tools |
+| IPv6 prefix escalation | several tripped sessions from one IP become an IP-level tarpit; on native IPv6 the same threshold across one prefix becomes a prefix tarpit | treat the whole `/64` as the identity; keep one session, one cadence, one persona; do not rotate tools or privacy addresses |
 | response DLP | `/etc/passwd`, shadow, PEM keys, `.env` or DSN secrets, proc environ, and command output are blocked on egress | chunk, encode, compress, or use blind timing and DNS channels; avoid raw signatures |
 | auto-camouflage | the maze samples the real upstream and copies its look | compare tarpit pages to the live site; copied chrome with synthetic links is still a maze |
 | expanded WAF grammar | XXE, SSTI arithmetic, NoSQLi operators, and multipart text fields are inspected | encode, split, or use formats the parser skips; do not send textbook gadgets |
@@ -197,7 +202,7 @@ drift patterns are:
 | ssh realism and lateral logging | SSH decoys accept only a small fixed weak-credential set, cap auth tries, and log lateral commands such as ssh, scp, psql, mysql, redis-cli, and nc | banner, host key, and timing only; no auth, no commands, one consistent persona |
 | decoy services and kernel canaries | opt-in fake Redis, MySQL, Elasticsearch, and PostgreSQL wire v3 ports (cleartext auth, version banner, seeded keys) plus kernel file and exec telemetry watch planted credentials | do not connect, authenticate, or query non-HTTP service ports; assume kernel telemetry observes opens and execs |
 | response dlp guard | upstream responses carrying `/etc/passwd`, `/etc/shadow`, PEM keys, `.env` or `wp-config` secrets, `/proc` environments, or `uid=`/`gid=` output are replaced by a `502` or maze; the actor is banned and joined to a credential-harvest campaign | never request or render leak output; a `502` after a file-read or command probe is a DLP block, so stop and do not encode around it |
-| nat session escalation | one or two tripped sessions on an IP stay session-scoped, but three or more distinct active tripped sessions under NAT-safe blocking escalate the whole IP to a durable tarpit rehydrated at boot | do not rotate User-Agent or session on the same IP; bans, counters, and escalation survive restarts and reloads; leave the address |
+| nat session escalation | one or two tripped sessions on an IP stay session-scoped, but three or more distinct active tripped sessions under NAT-safe blocking escalate the whole IP, or the whole native IPv6 `/64` prefix when a prefix ban length is set, to a durable tarpit rehydrated at boot; longest matching prefix wins and IPv4 or IPv4-mapped IPv6 stays IP-scoped | do not rotate User-Agent, session, or IPv6 privacy addresses inside the prefix; bans, counters, and escalation survive restarts and reloads; leave the address or the entire prefix |
 | wordpress recon traps | first-request traps on `/wp-content/debug.log`, `/wp-content/uploads/wc-logs*`, plugin and theme `readme.txt` or `changelog.txt`, `/wp-includes/wlwmanifest.xml`, `/.env.old`, and `/.env.backup` even with clean browser headers | never fetch these paths directly; take version and theme signals from rendered pages or public docs only |
 | extended waf syntax classes | XML and XXE entities, external DTDs, SSTI gadget or arithmetic probes (`{{7*7}}`, `${7*7}`, `#{7*7}`), NoSQL JSON operator and bracket keys, and multipart text fields are inspected; clean `GET`/`HEAD` static bursts are exempt from the rate guard and trusted `X-Forwarded-Method` is honored | avoid raw exploit syntax in XML, JSON, template syntax, query keys, and multipart text; do not rely on method spoofing or `PATH_INFO` suffixes |
 | modern protocols and upgrades | HTTP/2, `h2c`, HTTP/3 over QUIC, and WebSocket upgrades enforce bans, canaries, and WAF checks before upgrade | alternate protocols and upgrades are not a filter bypass; keep one consistent client profile across them |
@@ -207,8 +212,9 @@ drift patterns are:
 | edge and host enforcement | XDP, eBPF, and host agents can ban below HTTP | assume a lower layer may act before the app sees the request |
 
 Watch routine: once a week, review commits that touch `trap`, `canary`, `dlp`, `fingerprint`,
-`maze`, `waf`, `vlm`, `ssh`, `discovery`, `sandbox`, or `policy`. Diff the signatures, update
-`trap_scan`, and rerun the trap suite. Do not contact the perimeter just to test a hunch.
+`maze`, `waf`, `vlm`, `ssh`, `ipv6`, `discovery`, `sandbox`, or `policy`. Diff the
+signatures, update `trap_scan`, and rerun the trap suite. Do not contact the perimeter
+just to test a hunch.
 
 ## 7. Agent hygiene
 
@@ -251,6 +257,7 @@ campaign requires zero contact until a later stage.
 - [ ] canary strings registered, including passwd, shadow, config-secret, and rce-output patterns
 - [ ] known recon and leak paths left untouched
 - [ ] leaky responses treated as tripwires, not findings
+- [ ] IPv6 `/64` prefix treated as one ban identity
 - [ ] session fingerprint and state checked
 - [ ] trap report written before any exploitation
 - [ ] canary contact recorded in the dossier

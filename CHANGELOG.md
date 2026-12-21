@@ -3,6 +3,19 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.8.1] - 2026-12-21
+
+### Added
+
+- Drift adaptation after newer perimeter commits: native IPv6 `/64` prefix tarpits for direct
+  tarpits and NAT-safe session escalation, with longest-prefix precedence, IPv4 and
+  IPv4-mapped IPv6 remaining IP-scoped, allowlist precedence, and boot-time rehydration.
+- Perimeter-drift doctrine covers IPv6 `/64` prefix tarpits and address-rotation escalation.
+
+### Changed
+
+- Tests remain 51; references remain 26.
+
 ## [1.8.0] - 2026-12-21
 
 ### Added
