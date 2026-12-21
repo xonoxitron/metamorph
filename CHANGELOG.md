@@ -3,6 +3,25 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.8.5] - 2026-12-21
+
+### Added
+
+- `trap_scan` reports `behavioral-classifier-hint` when a response exposes behavioral
+  classifier class labels, `behavioral-sidecar-metric` when public metrics expose sidecar
+  connection or verdict counters, and `tarpit-decision` when a decision or action header
+  routes to a passive tarpit instead of a hard block.
+- Watch keywords cover `sentinel`, `behavioral`, `sidecar`, and `verdict` so behavioral
+  classifier drift is not missed.
+- Doctrine covers shadow-first behavioral sidecars: request-window scoring, zero-PII
+  features, signed local models, MAC-authenticated local verdicts, fail-open bridging,
+  allowlist and IPv6 prefix fallback, CGNAT guards, empty-UA auth bot filters, and
+  offline log-trained profiles.
+
+### Changed
+
+- Tests: 53; references: 26.
+
 ## [1.8.4] - 2026-12-21
 
 ### Changed

@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.8.4"
+VERSION = "1.8.5"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1105,6 +1105,10 @@ def trap_scan(url, crawl=1, timeout=15):
         add("trap-header", "trap decision headers present", 5)
     if any(key.endswith(("-decision", "-action")) for key in headers):
         add("decision-header", "decision or action headers present", 4)
+    decision_values = [str(value).lower() for key, value in headers.items()
+                       if key.endswith(("-decision", "-action"))]
+    if any("tarpit" in value for value in decision_values):
+        add("tarpit-decision", "decision or action header routes to passive tarpit", 1)
     if "x-request-trace" in headers or "x-trace-id" in headers:
         add("trace-header", "request trace header present", 1)
     if "x-api-schema-ref" in headers:
@@ -1136,6 +1140,14 @@ def trap_scan(url, crawl=1, timeout=15):
         add("hidden-node", "%d hidden element(s)" % len(root["hidden_nodes"]), 1)
 
     body = root.get("body", "")
+    behavior_text = body + "\n" + "\n".join(
+        "%s: %s" % (key, value) for key, value in headers.items())
+    behavior_classes = sorted({match.lower() for match in re.findall(
+        r"\b(stealth_ai_agent|evasive_scraper|slow_attack)\b", behavior_text, re.I)})
+    if behavior_classes:
+        add("behavioral-classifier-hint",
+            "response exposes behavioral classifier vocabulary: %s" %
+            ", ".join(behavior_classes), 2)
     internal_paths = re.findall(r"/_internal/[A-Za-z0-9_./{}-]{1,120}", body)
     if internal_paths:
         add("internal-bait", "internal audit or verify paths: %s" %
@@ -1242,6 +1254,26 @@ def trap_scan(url, crawl=1, timeout=15):
             add("internal-api-bait", "%s serves JSON with credential-like fields" % path, 3)
         elif probe_body.lstrip().startswith(("{", "[")):
             add("internal-api-bait", "%s returns JSON" % path, 2)
+
+    metrics_probe = trap_fetch(urllib.parse.urljoin(origin + "/", "metrics"), timeout)
+    metrics_body = metrics_probe.get("body", "")
+    probes["/metrics"] = {"status": metrics_probe.get("status"),
+                          "bytes": len(metrics_body)}
+    if metrics_probe.get("status") == 200 and metrics_body:
+        metric_signals = []
+        if re.search(
+                r"(?im)^\s*[a-z0-9_]*(?:sentinel|sidecar|behavioral)[a-z0-9_]*"
+                r"(?:connected|verdicts_total|verdict_rejected_total|events_sent_total|events_dropped_total)\b",
+                metrics_body):
+            metric_signals.append("sidecar connection or verdict counters")
+        metric_classes = sorted({match.lower() for match in re.findall(
+            r"\b(stealth_ai_agent|evasive_scraper|slow_attack)\b", metrics_body, re.I)})
+        if metric_classes:
+            metric_signals.append("class labels: %s" % ", ".join(metric_classes))
+        if metric_signals:
+            add("behavioral-sidecar-metric",
+                "public metrics expose behavioral classifier telemetry: %s" %
+                "; ".join(metric_signals), 3)
 
     canaries = {
         "aws-key": re.search(r"AKIA[0-9A-Z]{16}", body),
@@ -1407,7 +1439,8 @@ def cmd_preflight(args):
 
 SENTINEL_KEYWORDS = [
     "trap", "canary", "fingerprint", "maze", "waf", "vlm", "ssh", "discovery",
-    "honeypot", "policy", "probe", "deception",
+    "honeypot", "policy", "probe", "deception", "sentinel", "behavioral",
+    "sidecar", "verdict",
 ]
 
 

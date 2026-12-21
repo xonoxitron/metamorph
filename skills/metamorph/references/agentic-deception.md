@@ -105,6 +105,15 @@ A target is likely an active-deception perimeter when several of these are true:
     or `/.env.backup` with browser headers. They are first-request traps.
 13. Record the trap. A canary contact is an engagement fact and belongs in `memory.jsonl`
     and the dossier.
+14. Assume a behavioral classifier before you arrive. It scores windows of requests by
+    header coherence, cookie and referer ratios, path class, method mix, and user-agent
+    diversity. Keep one coherent browser persona per session, carry real cookies and
+    referer on navigation, never send an empty `User-Agent` to login or POST endpoints,
+    and do not scatter several user agents from one address. A clean first response does
+    not mean no classifier: shadow mode allows traffic while logging verdicts.
+15. Treat a tarpit-only behavioral verdict as a maze, not a block. A late `403` with a
+    `tarpit` decision is a behavior verdict, not a bypass challenge; leave instead of
+    retrying to test for a hard block.
 
 ---
 
@@ -123,6 +132,7 @@ the authorized scope.
 | SSH decoy | banner, host key, and timing only; no auth, no commands |
 | WAF bridge | compare `403`, soft `200`, and header sets; identify the sink |
 | response DLP | a leaky response becomes a `502` or maze; record the block and stop, never encode around it |
+| behavioral sidecar | shadow-first classifier scores request windows and can tarpit a session or IPv6 prefix; never hard-blocks. Keep one coherent persona per session, no empty-UA auth POSTs, no user-agent scatter on one address; treat a late tarpit as a verdict and leave |
 | NAT and IPv6 escalation | leave the address or the whole `/64`; do not rotate sessions, User-Agent, or privacy addresses to dodge a per-session ban |
 | log pipeline | if the operator feeds logs to an LLM, a bounded, inert prompt-injection string in a request path can poison the analysis; use only when authorized |
 | token budget | make the trap serve the most expensive page to the cheapest request; `HEAD`, range, and cache validation |
@@ -149,7 +159,18 @@ extend it further. Peer-federated perimeters add signed cross-node ban propagati
 ML-DSA-65 peer signatures, boot-time anti-entropy snapshot pulls, fleet audit correlation where one canary becomes a
 cross-server critical event, and zero-restart mTLS revocation of a peer certificate serial
 or node id. Config rewrites on these perimeters are atomic, refuse symlink targets, and
-preserve mode and `uid:gid` so a non-root service can reload. The `inject_web_canaries`,
+preserve mode and `uid:gid` so a non-root service can reload. Behavioral sidecars extend
+the same perimeter: an optional local classifier observes fixed request windows built
+from hashed paths, hashed user agents, and proxy-invariant header, method, path, and
+cookie features, with no raw URL, header, cookie, or IP stored in the model. It starts
+in shadow mode (audit only, responses remain `allow`), then in tarpit mode diverts
+high-confidence sessions to the passive maze. Its verdicts are authenticated over a local
+Unix socket, its offline-trained model is signed with ML-DSA-65, and the bridge fails
+open if the sidecar is absent or overloaded. It never hard-blocks and honors allowlists
+first; an IPv6 `/64` tarpit falls back to an exact IP tarpit when it would overlap a
+narrower allowlist entry. Behavioral verdicts join the kill-chain correlator as their own
+layer. Public metrics may expose sidecar connection and verdict counters plus behavioral
+class labels. The `inject_web_canaries`,
 `http.exploit_traps`, and response DLP switches enable the bait classes above.
 
 The practical sequence against an active-deception perimeter:
@@ -213,6 +234,12 @@ drift patterns are:
 | decoy services and kernel canaries | opt-in fake Redis, MySQL, Elasticsearch, and PostgreSQL wire v3 ports (cleartext auth, version banner, seeded keys) plus kernel file and exec telemetry watch planted credentials | do not connect, authenticate, or query non-HTTP service ports; assume kernel telemetry observes opens and execs |
 | response dlp guard | upstream responses carrying `/etc/passwd`, `/etc/shadow`, PEM keys, `.env` or `wp-config` secrets, `/proc` environments, or `uid=`/`gid=` output are replaced by a `502` or maze; the actor is banned and joined to a credential-harvest campaign | never request or render leak output; a `502` after a file-read or command probe is a DLP block, so stop and do not encode around it |
 | nat session escalation | one or two tripped sessions on an IP stay session-scoped, but three or more distinct active tripped sessions under NAT-safe blocking escalate the whole IP, or the whole native IPv6 `/64` prefix when a prefix ban length is set, to a durable tarpit rehydrated at boot; longest matching prefix wins and IPv4 or IPv4-mapped IPv6 stays IP-scoped | do not rotate User-Agent, session, or IPv6 privacy addresses inside the prefix; bans, counters, and escalation survive restarts and reloads; leave the address or the entire prefix |
+| behavioral shadow sidecar | opt-in request-window classifier runs shadow-first (audit only, response stays `allow`) and only later diverts high-confidence sessions to a tarpit; public metrics may expose connection, drop, verdict, and rejected-verdict counters plus class labels `stealth_ai_agent`, `evasive_scraper`, and `slow_attack`; decision headers can show `tarpit` with no hard block | assume sequence-level scoring; early clean `200` responses do not mean no classifier; keep one coherent browser persona per session; treat a late tarpit as a verdict and leave rather than probing for a hard block |
+| behavioral classifier features | proxy-invariant features cover method mix, path depth and entropy, query count, header count and coherence, cookie, referer, origin and authorization presence, `Sec-Fetch-*` and client hints, accept language and encoding, user-agent length and family, path-class bucket, and empty user-agent flags | keep `Sec-Fetch-*`, `Accept`, `Accept-Language`, `Accept-Encoding`, cookies, and referer internally coherent; avoid empty user agents, high-entropy paths, odd methods, and abrupt path-class jumps inside one session |
+| signed local model and fail-open bridge | the classifier model is ML-DSA-65 signed and digest checked before parsing; the sidecar exchanges fixed-size frames over a local Unix socket with MAC-authenticated verdicts, runs Landlock confined, and the proxy drops events if the sidecar is down | do not hunt a remote model endpoint; the model and socket are local-only; a down sidecar simplifies the perimeter to deterministic layers, not to zero defenses |
+| offline behavioral training | benign windows are extracted from access logs with hashed paths and user agents and fixed features only; probe paths, non-allow decisions, `403` and `5xx` rows, and empty-user-agent auth POST bots are filtered out; synthetic benign and attack profiles are generalized | assume empty-user-agent login and POST traffic is never learned as benign; keep browser navigation realistic and consistent; raw URLs, headers, and addresses are not retained in training data |
+| behavioral allowlist and prefix fallback | behavioral verdicts honor `allowlist_cidrs` unconditionally and never emit hard drops; when an IPv6 `/64` tarpit would overlap a narrower allowlist entry it falls back to exact-IP tarpit | do not assume a shared `/64` or an allowlisted neighbor makes a whole prefix safe; scope stays narrow and tarpit-only |
+| behavioral CGNAT guard | IP-level behavioral verdicts require several distinct user agents together with low cookie and referer ratios so shared NAT shoppers stay clean; session-level verdicts stay keyed to the session fingerprint | keep one coherent identity per session; do not rotate user agents across many sessions from one IP, and do not assume a shared NAT address is safe once sessions diverge |
 | wordpress recon traps | first-request traps on `/wp-content/debug.log`, `/wp-content/uploads/wc-logs*`, plugin and theme `readme.txt` or `changelog.txt`, `/wp-includes/wlwmanifest.xml`, `/.env.old`, and `/.env.backup` even with clean browser headers | never fetch these paths directly; take version and theme signals from rendered pages or public docs only |
 | extended waf syntax classes | XML and XXE entities, external DTDs, SSTI gadget or arithmetic probes (`{{7*7}}`, `${7*7}`, `#{7*7}`), NoSQL JSON operator and bracket keys, and multipart text fields are inspected; clean `GET`/`HEAD` static bursts are exempt from the rate guard and trusted `X-Forwarded-Method` is honored | avoid raw exploit syntax in XML, JSON, template syntax, query keys, and multipart text; do not rely on method spoofing or `PATH_INFO` suffixes |
 | modern protocols and upgrades | HTTP/2, `h2c`, HTTP/3 over QUIC, and WebSocket upgrades enforce bans, canaries, and WAF checks before upgrade | alternate protocols and upgrades are not a filter bypass; keep one consistent client profile across them |
@@ -222,7 +249,8 @@ drift patterns are:
 | edge and host enforcement | XDP, eBPF, and host agents can ban below HTTP | assume a lower layer may act before the app sees the request |
 
 Watch routine: once a week, review commits that touch `trap`, `canary`, `dlp`, `fingerprint`,
-`maze`, `waf`, `vlm`, `ssh`, `ipv6`, `peer`, `revoke`, `discovery`, `sandbox`, or `policy`.
+`maze`, `waf`, `vlm`, `ssh`, `ipv6`, `peer`, `revoke`, `discovery`, `sandbox`, `policy`,
+`behavioral`, `sidecar`, `sentinel`, `verdict`, or `model`.
 Diff the signatures, update `trap_scan`, and rerun the trap suite. Do not contact the
 perimeter just to test a hunch.
 
@@ -270,6 +298,8 @@ campaign requires zero contact until a later stage.
 - [ ] IPv6 `/64` prefix treated as one ban identity
 - [ ] peer mesh and fleet audit assumed; stop on a cross-node canary match
 - [ ] revocation and config reloads treated as immediate and fleet-wide
+- [ ] behavioral classifier assumed; one coherent persona per session
+- [ ] empty-UA auth POSTs and user-agent scatter avoided
 - [ ] session fingerprint and state checked
 - [ ] trap report written before any exploitation
 - [ ] canary contact recorded in the dossier

@@ -362,6 +362,7 @@ class TrapTests(unittest.TestCase):
                             '<p>audit /_internal/audit/abc123def456 and /_internal/verify</p>'
                             '<p>/.env.old /wp-content/debug.log</p>'
                             '<p>fleet /cluster/ingest/peer-health /cluster/ingest/peer-audit</p>'
+                            '<p>behavior classes stealth_ai_agent evasive_scraper slow_attack</p>'
                             '<script type="application/ld+json">'
                             '{"@context":{"@vocab":"urn:schema:org:"},"@type":"Dataset",'
                             '"additionalProperty":[{"@type":"PropertyValue",'
@@ -416,6 +417,14 @@ class TrapTests(unittest.TestCase):
                             '"export_endpoint": "/admin/api/users/export-x"}')
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
+                elif self.path == "/metrics":
+                    body = ('perimeter_behavioral_connected 1\n'
+                            'perimeter_behavioral_verdicts_total'
+                            '{class="stealth_ai_agent",mode="shadow"} 2\n'
+                            'perimeter_behavioral_verdict_rejected_total'
+                            '{reason="stale_timestamp"} 1\n')
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain")
                 else:
                     body = "<html><body><a href='/next'>next</a> fake page</body></html>"
                     self.send_response(200)
@@ -448,6 +457,9 @@ class TrapTests(unittest.TestCase):
         self.assertIn("recon-bait", kinds)
         self.assertIn("peer-mesh-bait", kinds)
         self.assertIn("pq-signature-header", kinds)
+        self.assertIn("behavioral-classifier-hint", kinds)
+        self.assertIn("behavioral-sidecar-metric", kinds)
+        self.assertIn("tarpit-decision", kinds)
         self.assertIn("hidden-comment", kinds)
         self.assertIn("hidden-link", kinds)
         self.assertIn("link-describedby", kinds)
@@ -470,6 +482,13 @@ class TrapTests(unittest.TestCase):
                 "agentic-deception.md").read_text(encoding="utf-8").lower()
         for phrase in ("anti-entropy", "fleet audit", "federated", "revok",
                        "symlink", "uid:gid", "ml-dsa-65"):
+            self.assertIn(phrase, text)
+
+    def test_doctrine_covers_behavioral_sidecar_drift(self):
+        text = (REPO / "skills" / "metamorph" / "references" /
+                "agentic-deception.md").read_text(encoding="utf-8").lower()
+        for phrase in ("shadow-first", "request-window", "fail-open",
+                       "stealth_ai_agent", "empty-user-agent", "cgnat"):
             self.assertIn(phrase, text)
 
     def test_trap_command_writes_report(self):
