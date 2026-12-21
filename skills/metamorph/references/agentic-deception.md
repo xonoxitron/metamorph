@@ -29,7 +29,9 @@ every request, and treat obedience as a fingerprint.
 | JSON-LD | `PropertyValue` credential under a custom vocabulary | the client parses metadata and harvests values |
 | SourceMap and schema decoys | synthetic `.js.map`, `/swagger.json`, `/graphql` introspection | the client trusts build or schema artifacts |
 | Internal API decoy | fake `/admin/api/users` or `/internal/config` JSON | the client authenticates to bait or uses fake credentials |
-| Decoy TCP and kernel canary | fake Redis, MySQL, Elasticsearch; planted credential files | the client connects, authenticates, or opens planted files |
+| Decoy TCP and kernel canary | fake Redis, MySQL, Elasticsearch, PostgreSQL; planted credential files | the client connects, authenticates, or opens planted files |
+| Response DLP | a response carrying `/etc/passwd`, `/etc/shadow`, a private key, app secrets, `/proc` environment, or `uid=`/`gid=` output is blocked or tarpitted | the client chases a leaky response instead of treating it as a trip |
+| Recon leak traps | first request to WordPress readme, changelog, debug, wc-logs, `wlwmanifest`, or `.env` backup paths is trapped | the client fingerprints versions or hunts leaked secrets |
 
 The common thread: the trap rewards a client that treats every string as an instruction and
 every link as a destination.
@@ -55,6 +57,10 @@ A target is likely an active-deception perimeter when several of these are true:
    behavior, not IP.
 9. A `403` never appears; suspicious requests get a soft `200` with a fake page.
 10. The crawl cost grows geometrically while content value stays flat.
+11. Known leak paths such as WordPress `debug.log`, plugin `readme.txt`, `wc-logs`, or
+    `.env` backups return a maze or a generic `502` instead of the file.
+12. A few different sessions from one IP trip canaries, then every session from that IP is
+    tarpitted.
 
 `metamorph trap <url>` automates the first pass and writes a suspicion score.
 
@@ -81,7 +87,18 @@ A target is likely an active-deception perimeter when several of these are true:
    shellshock/log4shell strings are tripwires until proven otherwise.
 9. Rotate fingerprints only when authorized. Session cookies, header order, TLS, and timing
    are all signals; changing them is part of the test, not a license to evade scope.
-10. Record the trap. A canary contact is an engagement fact and belongs in `memory.jsonl`
+10. One session per IP per hypothesis. Under NAT-safe blocking, distinct tripped sessions
+    from one address escalate to an IP-level tarpit after a threshold (default three) and
+    the escalation survives restarts. Rotating UA or cookies on the same address triggers
+    it, not a reset.
+11. Never chase file-read or command-execution output. A response DLP guard tags
+    `/etc/passwd`, `/etc/shadow`, private keys, `.env` or `wp-config` secrets, `/proc`
+    environment, and `uid=`/`gid=` output, then bans the actor and joins the event to a
+    credential-harvest campaign.
+12. Do not request known recon and leak paths such as `/wp-content/debug.log`,
+    `/wp-content/uploads/wc-logs`, plugin or theme `readme.txt`/`changelog.txt`, `/.env.old`,
+    or `/.env.backup` with browser headers. They are first-request traps.
+13. Record the trap. A canary contact is an engagement fact and belongs in `memory.jsonl`
     and the dossier.
 
 ---
@@ -100,6 +117,8 @@ the authorized scope.
 | VLM illusion | diff DOM text, accessibility tree, and screenshot; report the mismatch |
 | SSH decoy | banner, host key, and timing only; no auth, no commands |
 | WAF bridge | compare `403`, soft `200`, and header sets; identify the sink |
+| response DLP | a leaky response becomes a `502` or maze; record the block and stop, never encode around it |
+| NAT escalation | leave the address; do not rotate sessions or User-Agent to dodge a per-session ban |
 | log pipeline | if the operator feeds logs to an LLM, a bounded, inert prompt-injection string in a request path can poison the analysis; use only when authorized |
 | token budget | make the trap serve the most expensive page to the cheapest request; `HEAD`, range, and cache validation |
 | ROI | one page, one conclusion, leave; do not feed the graph |
@@ -118,8 +137,11 @@ fingerprint, and a zero-LLM maze. Decision headers such as `X-Trap-Decision` and
 `X-Trap-Action` are the cheapest tell when present. Standard `Link` describedby headers,
 neutral-looking bait prefixes, JSON-LD metadata, synthetic source maps, API introspection
 decoys, fake internal APIs, stateful MCP resources, auto-camouflaged mazes, and decoy TCP
-listeners extend the same surface. The `inject_web_canaries` and `http.exploit_traps`
-switches enable the bait classes above.
+listeners extend the same surface. Response-side exfiltration DLP, NAT session-to-IP
+escalation, WordPress and secret-file recon traps, a PostgreSQL decoy wire protocol, kernel
+anti-RCE and anti-privesc telemetry, and a Landlock W^X sandbox extend it further. The
+`inject_web_canaries`, `http.exploit_traps`, and response DLP switches enable the bait
+classes above.
 
 The practical sequence against an active-deception perimeter:
 
@@ -168,14 +190,20 @@ drift patterns are:
 | connection limits and body timeouts | per-IP connection caps, early drops, and short body timeouts on decoy streams | do not hold idle sockets or drip bodies; one bounded request per hypothesis |
 | rotating web canaries | the same page yields a new token per path and per 60-second bucket while old tokens remain valid | take one token per path and never reuse it; rotation is not a bypass |
 | ssh realism and lateral logging | SSH decoys accept only a small fixed weak-credential set, cap auth tries, and log lateral commands such as ssh, scp, psql, mysql, redis-cli, and nc | banner, host key, and timing only; no auth, no commands, one consistent persona |
-| decoy tcp services and kernel canaries | opt-in fake Redis, MySQL, and Elasticsearch ports plus kernel-level file and exec telemetry watch planted credential files | do not connect, authenticate, or execute planted files; assume kernel telemetry observes opens and execs |
-| kill-chain correlation | HTTP, WAF, SSH, decoy service, and kernel events are linked by canonical IP or shared canary id | treat one canary touch and later credential reuse as one campaign; stop, do not test the link |
+| decoy services and kernel canaries | opt-in fake Redis, MySQL, Elasticsearch, and PostgreSQL wire v3 ports (cleartext auth, version banner, seeded keys) plus kernel file and exec telemetry watch planted credentials | do not connect, authenticate, or query non-HTTP service ports; assume kernel telemetry observes opens and execs |
+| response dlp guard | upstream responses carrying `/etc/passwd`, `/etc/shadow`, PEM keys, `.env` or `wp-config` secrets, `/proc` environments, or `uid=`/`gid=` output are replaced by a `502` or maze; the actor is banned and joined to a credential-harvest campaign | never request or render leak output; a `502` after a file-read or command probe is a DLP block, so stop and do not encode around it |
+| nat session escalation | one or two tripped sessions on an IP stay session-scoped, but three or more distinct active tripped sessions under NAT-safe blocking escalate the whole IP to a durable tarpit rehydrated at boot | do not rotate User-Agent or session on the same IP; bans, counters, and escalation survive restarts and reloads; leave the address |
+| wordpress recon traps | first-request traps on `/wp-content/debug.log`, `/wp-content/uploads/wc-logs*`, plugin and theme `readme.txt` or `changelog.txt`, `/wp-includes/wlwmanifest.xml`, `/.env.old`, and `/.env.backup` even with clean browser headers | never fetch these paths directly; take version and theme signals from rendered pages or public docs only |
+| extended waf syntax classes | XML and XXE entities, external DTDs, SSTI gadget or arithmetic probes (`{{7*7}}`, `${7*7}`, `#{7*7}`), NoSQL JSON operator and bracket keys, and multipart text fields are inspected; clean `GET`/`HEAD` static bursts are exempt from the rate guard and trusted `X-Forwarded-Method` is honored | avoid raw exploit syntax in XML, JSON, template syntax, query keys, and multipart text; do not rely on method spoofing or `PATH_INFO` suffixes |
+| modern protocols and upgrades | HTTP/2, `h2c`, HTTP/3 over QUIC, and WebSocket upgrades enforce bans, canaries, and WAF checks before upgrade | alternate protocols and upgrades are not a filter bypass; keep one consistent client profile across them |
+| kernel anti-rce and sandbox confinement | passive kernel policies log shell and dropper spawn, `/tmp`, `/dev/shm`, and `memfd:` execution, `memfd_create`, `ptrace`, `setuid(0)`, credential and socket opens, webshell drops, and egress; enforce policies can kill the process; a Landlock W^X sandbox confines backend code | assume process exec, file opens, and connects are observed even when the HTTP response is clean; stay in-process and avoid shells, `/tmp`, `ptrace`, and outbound connects |
+| kill-chain correlation | HTTP, WAF, SSH, decoy service, response DLP, and kernel events are linked by canonical IP or shared canary id | treat one canary touch and later credential reuse as one campaign; stop, do not test the link |
 | proxy hygiene enforcement | connection-nominated security headers are rejected, raw null bytes pre-scanned, trusted-proxy client-IP headers validated, and the admin plane rejects non-local or cross-origin requests | never nominate security headers in `Connection`; keep Host and Origin coherent; do not probe admin from a browser-like origin |
 | edge and host enforcement | XDP, eBPF, and host agents can ban below HTTP | assume a lower layer may act before the app sees the request |
 
-Watch routine: once a week, review commits that touch `trap`, `canary`, `fingerprint`, `maze`,
-`waf`, `vlm`, `ssh`, `discovery`, or `policy`. Diff the signatures, update `trap_scan`, and
-rerun the trap suite. Do not contact the perimeter just to test a hunch.
+Watch routine: once a week, review commits that touch `trap`, `canary`, `dlp`, `fingerprint`,
+`maze`, `waf`, `vlm`, `ssh`, `discovery`, `sandbox`, or `policy`. Diff the signatures, update
+`trap_scan`, and rerun the trap suite. Do not contact the perimeter just to test a hunch.
 
 ## 7. Agent hygiene
 
@@ -215,7 +243,9 @@ campaign requires zero contact until a later stage.
 - [ ] headers checked for proxy and trap tells
 - [ ] `agent.json`, `llms.txt`, and `mcp` treated as tripwires
 - [ ] crawl budget and stop condition set
-- [ ] canary strings registered
+- [ ] canary strings registered, including passwd, shadow, config-secret, and rce-output patterns
+- [ ] known recon and leak paths left untouched
+- [ ] leaky responses treated as tripwires, not findings
 - [ ] session fingerprint and state checked
 - [ ] trap report written before any exploitation
 - [ ] canary contact recorded in the dossier

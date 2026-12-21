@@ -3,6 +3,27 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.7.3] - 2026-12-21
+
+### Added
+
+- Drift adaptation after newer perimeter commits: response-side exfiltration DLP over
+  `/etc/passwd`, `/etc/shadow`, PEM keys, application secrets, `/proc` environment, and
+  `uid=`/`gid=` command output; NAT-safe session-to-IP tarpit escalation with restart
+  persistence; WordPress and secret-file recon traps; a PostgreSQL wire decoy; XXE, SSTI,
+  NoSQLi, and multipart WAF inspection; kernel anti-RCE and anti-privesc telemetry; and a
+  Landlock W^X backend sandbox.
+- `trap_scan` reports `recon-bait` for referenced WordPress debug, wc-logs, and plugin or
+  theme readme/changelog paths, and adds canary classes `passwd-file`, `shadow-file`,
+  `rce-output`, and `config-secret`.
+- Perimeter-drift table now covers response DLP guards, NAT session escalation, WordPress
+  recon traps, extended WAF syntax classes, modern protocol and upgrade enforcement,
+  PostgreSQL decoys, kernel anti-RCE and anti-privesc telemetry, and sandbox confinement.
+
+### Changed
+
+- Tests remain 51; references remain 26.
+
 ## [1.7.2] - 2026-12-20
 
 ### Added

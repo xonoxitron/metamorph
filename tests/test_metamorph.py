@@ -366,6 +366,11 @@ class TrapTests(unittest.TestCase):
                             '"name":"x-api-key","value":"not-a-real-key"}]}</script>'
                             '<script type="application/json">'
                             '{"_trace":{"id":"tok123","ref":"/cdn/meta/tok123"}}</script>'
+                            '<p>root:x:0:0:root:/root:/bin/sh</p>'
+                            '<p>root:$6$rounds=5000$saltsalt1234$AbCdEfGhIjKlMnOpQrStUvWxYz:19900:0:99999:7:::</p>'
+                            '<p>uid=33(www-data) gid=33(www-data) groups=33(www-data)</p>'
+                            '<p>define("DB_PASSWORD", "placeholder")</p>'
+                            '<a href="/wp-content/plugins/demo/readme.txt">notes</a>'
                             + "".join('<a href="/p%d">p</a>' % i for i in range(12))
                             + '</body></html>')
                     self.send_response(200)
@@ -449,6 +454,10 @@ class TrapTests(unittest.TestCase):
         self.assertIn("graphql-bait", kinds)
         self.assertIn("sourcemap-bait", kinds)
         self.assertIn("internal-api-bait", kinds)
+        self.assertIn("recon-bait", kinds)
+        details = " ".join(f["detail"] for f in report["findings"])
+        for canary in ("passwd-file", "shadow-file", "rce-output", "config-secret"):
+            self.assertIn(canary, details)
 
     def test_trap_command_writes_report(self):
         with tempfile.TemporaryDirectory() as tmp:

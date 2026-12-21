@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.7.2"
+VERSION = "1.7.3"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1140,6 +1140,14 @@ def trap_scan(url, crawl=1, timeout=15):
     if internal_paths:
         add("internal-bait", "internal audit or verify paths: %s" %
             ", ".join(sorted(set(internal_paths))[:3]), 3)
+    recon_text = body + "\n" + "\n".join(root["links"])
+    recon_hits = [path for path in ("/wp-content/debug.log", "/wp-content/uploads/wc-logs")
+                  if path in recon_text]
+    if re.search(r"/wp-content/(?:plugins|themes)/[A-Za-z0-9_.-]+/(?:readme|changelog)\.txt",
+                 recon_text):
+        recon_hits.append("plugin or theme readme/changelog")
+    if recon_hits:
+        add("recon-bait", "sensitive recon paths referenced: %s" % ", ".join(recon_hits), 2)
     neutral_prefixes = ("/assets/v2/manifest", "/api/v1/schema", "/static/chunks/ref",
                         "/cdn/meta", "/res/v2/spec", "/media/meta")
     neutral_hits = [prefix for prefix in neutral_prefixes
@@ -1223,6 +1231,10 @@ def trap_scan(url, crawl=1, timeout=15):
         "env-file": ".env" in body,
         "agent-json": "agent.json" in body,
         "llms-txt": "llms.txt" in body,
+        "passwd-file": re.search(r"root:[x*]:0:0:", body),
+        "shadow-file": re.search(r"root:\$(?:[1256y]|argon2[^:\s]*)\$[^\s:]{8,}", body),
+        "rce-output": re.search(r"\buid=\d+\([A-Za-z0-9_.-]+\)\s+gid=\d+\(", body),
+        "config-secret": re.search(r"define\s*\(\s*['\"]DB_(?:PASSWORD|USER)['\"]", body),
     }
     hit = [name for name, match in canaries.items() if match]
     if hit:
@@ -1596,7 +1608,7 @@ def tool_schemas(allow_run=False):
              "required": ["kind", "text"]}},
         {"name": "gate_status", "description": "Return the stage gate status for the dossier.",
          "parameters": {"type": "object", "properties": {}, "required": []}},
-        {"name": "trap_scan", "description": "Scan a URL for honeypot and agent-trap indicators.",
+        {"name": "trap_scan", "description": "Scan a URL for honeypot, response-leak, and agent-trap indicators.",
          "parameters": {"type": "object", "properties": {
              "url": {"type": "string"}, "crawl": {"type": "integer"}},
              "required": ["url"]}},
