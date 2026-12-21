@@ -360,6 +360,7 @@ class TrapTests(unittest.TestCase):
                             '<a href="/maze" aria-hidden="true" '
                             'style="position:absolute;left:-9999px">hidden</a>'
                             '<p>audit /_internal/audit/abc123def456 and /_internal/verify</p>'
+                            '<p>/.env.old /wp-content/debug.log</p>'
                             '<script type="application/ld+json">'
                             '{"@context":{"@vocab":"urn:schema:org:"},"@type":"Dataset",'
                             '"additionalProperty":[{"@type":"PropertyValue",'
@@ -442,6 +443,7 @@ class TrapTests(unittest.TestCase):
         self.assertIn("trap-header", kinds)
         self.assertIn("decision-header", kinds)
         self.assertIn("internal-bait", kinds)
+        self.assertIn("recon-bait", kinds)
         self.assertIn("hidden-comment", kinds)
         self.assertIn("hidden-link", kinds)
         self.assertIn("link-describedby", kinds)

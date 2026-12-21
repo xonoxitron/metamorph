@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.7.3"
+VERSION = "1.8.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1167,6 +1167,13 @@ def trap_scan(url, crawl=1, timeout=15):
                  if path in body or path in root["links"]]
     if dangerous:
         add("dangerous-path", "canary-prone paths referenced: %s" % ", ".join(dangerous), 2)
+    recon_paths = [path for path in (
+        "/.env.old", "/.env.backup", "/wp-content/debug.log", "/wp-content/uploads/wc-logs",
+        "/wp-includes/wlwmanifest.xml", "/readme.txt", "/changelog.txt")
+        if path in body or any(path in link for link in root["links"])]
+    if recon_paths:
+        add("recon-bait", "version-fingerprinting or secret-file paths: %s" %
+            ", ".join(recon_paths), 2)
     template_hits = [path for path in ("/wp-admin", "/wp-json", "/wp-content", "/openapi",
                                        "/graphql", "/admin", "/console")
                      if path in body or any(path in link for link in root["links"])]

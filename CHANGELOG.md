@@ -3,6 +3,20 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.8.0] - 2026-12-21
+
+### Added
+
+- Sitemap discovery bait and secret-file recon bait: `trap_scan` probes `/sitemap.xml` and
+  reports `sitemap-bait`, and flags `.env.old`, `.env.backup`, debug and WooCommerce logs,
+  `wlwmanifest.xml`, and plugin or theme readme/changelog paths as `recon-bait`.
+- Perimeter-drift doctrine covers response DLP, NAT session escalation, auto-camouflage,
+  expanded WAF grammar, static-asset exemption, and sitemap bait.
+
+### Changed
+
+- Tests remain 51; references remain 26.
+
 ## [1.7.3] - 2026-12-21
 
 ### Added

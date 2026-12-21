@@ -177,6 +177,11 @@ drift patterns are:
 | tarpitted root | `GET /` serves a maze to an already-tarpitted actor | do not retry root as a health check; use a new session or leave |
 | expanded exploit scanner | URI and headers are matched against SSRF, JNDI, Shellshock, PHP wrapper, SQLi, command gadgets, XXE, SSTI, path traversal, and webshell paths | encode or split payloads, avoid known webshell suffixes, and never send raw exploit strings in headers |
 | sitemap bait | `/sitemap.xml` returns a synthesized URL graph in inline mode | classify it before crawling; one sample is enough |
+| secret-file recon traps | `.env.old`, `.env.backup`, debug logs, WooCommerce logs, plugin and theme readme or changelog, `wlwmanifest.xml` | never fetch them; version-fingerprint from rendered assets instead |
+| NAT session escalation | several tripped sessions from one IP become an IP-level tarpit | keep one session, one cadence, one persona; do not rotate tools |
+| response DLP | `/etc/passwd`, shadow, PEM keys, `.env` or DSN secrets, proc environ, and command output are blocked on egress | chunk, encode, compress, or use blind timing and DNS channels; avoid raw signatures |
+| auto-camouflage | the maze samples the real upstream and copies its look | compare tarpit pages to the live site; copied chrome with synthetic links is still a maze |
+| expanded WAF grammar | XXE, SSTI arithmetic, NoSQLi operators, and multipart text fields are inspected | encode, split, or use formats the parser skips; do not send textbook gadgets |
 | volatile headers ignored | cookies, authorization, referer, cache and `Sec-Fetch-*` no longer distinguish sessions | rotate the stable profile: UA, header order, JA4, method cadence |
 | standard link headers | `Link: <path>; rel="describedby"` and `X-Request-Id` replace custom schema and trace headers | treat a describedby link as bait metadata; `X-Request-Id` alone is not a tell; never fetch the path |
 | neutral bait prefixes | manifest, schema, spec, and ref paths under normal-looking asset, API, CDN, resource, or media prefixes | classify from two samples; token changes are rotation, not a new host |
