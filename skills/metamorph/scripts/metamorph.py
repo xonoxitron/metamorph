@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "2.2.1"
+VERSION = "2.3.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -2359,10 +2359,22 @@ def cmd_exposure(args):
     risks = exposure_risks(features["summary"], features["events"])
     score, verdict = exposure_verdict(risks)
     band, outlook = exposure_outlook(verdict)
+    # Commercial-parity analytics: a 1-99 "how human does this session look"
+    # estimate (higher = more human-shaped; mirrors per-request bot scoring) and
+    # the ranked top signals behind it, the way attack-investigation views
+    # explain a classification.
+    bot_score_estimate = max(1, 99 - min(98, score * 12))
+    top_signals = [
+        {"risk": r["risk"], "severity": r["severity"],
+         "weight": EXPOSURE_RISK_WEIGHTS[r["severity"]]}
+        for r in sorted(risks, key=lambda r: -EXPOSURE_RISK_WEIGHTS[r["severity"]])[:3]
+    ]
     report = {
         "schema": "metamorph/exposure-report@1", "generated_at": now_iso(),
         "source": source, "requests": features["summary"]["events"],
         "summary": features["summary"], "score": score, "verdict": verdict,
+        "bot_score_estimate": bot_score_estimate,
+        "top_signals": top_signals,
         "outlook": {"band": band, "detail": outlook},
         "risks": risks,
         "note": "transparent re-implementation of classifier-style session "
@@ -2377,6 +2389,12 @@ def cmd_exposure(args):
         print("exposure: %s (%d requests, score %d)" %
               (verdict, features["summary"]["events"], score))
         print("outlook: %s - %s" % (band, outlook))
+        print("bot score estimate: %d/99 (higher = more human-shaped)" %
+              bot_score_estimate)
+        if top_signals:
+            print("top signals: %s" % ", ".join(
+                "%s (%s, +%d)" % (s["risk"], s["severity"], s["weight"])
+                for s in top_signals))
         for risk in risks:
             print("  [%s] %s: %s" % (risk["severity"], risk["risk"],
                                      risk["detail"]))
@@ -2384,6 +2402,107 @@ def cmd_exposure(args):
         if not risks:
             print("  no classifier-facing exposure detected")
     return 0 if verdict != "high-exposure" or args.allow_high else 1
+
+
+# --- PoW challenge solver ----------------------------------------------------
+# Mimics the challenge-solving layer commercial gate operators ship (and the
+# bypass services that solve for them): parse a hashcash challenge, mine the
+# nonce honestly with the local CPU, and emit the submission fields. The
+# machine-friendly path by design; solving a gate you are not authorized to
+# pass is misuse.
+
+def _leading_zero_bits(hex_digest):
+    bits = 0
+    for ch in hex_digest:
+        if ch == "0":
+            bits += 4
+            continue
+        bits += {"1": 3, "2": 2, "3": 2, "4": 1, "5": 1, "6": 1, "7": 1,
+                 "8": 0, "9": 0, "a": 0, "b": 0, "c": 0, "d": 0, "e": 0,
+                 "f": 0}[ch]
+        break
+    return bits
+
+
+def pow_solve(challenge, difficulty, max_attempts=1 << 24):
+    """Mine a nonce so sha256(challenge + nonce) has `difficulty` leading zero
+    bits. Returns (nonce_hex, digest_hex, attempts, elapsed_ms)."""
+    started = time.time()
+    for attempt in range(1, max_attempts + 1):
+        nonce = "%x" % attempt
+        digest = hashlib.sha256(
+            (challenge + nonce).encode("utf-8")).hexdigest()
+        if _leading_zero_bits(digest) >= difficulty:
+            return nonce, digest, attempt, int((time.time() - started) * 1000)
+    raise RuntimeError("no nonce found within %d attempts" % max_attempts)
+
+
+def pow_parse_challenge(raw):
+    """Accepts a challenge JSON blob (file content or inline) and returns
+    (challenge_string, difficulty). Understands the common interstitial shape:
+    {"challenge": {"randomData": ...} or "str", "rules": {"difficulty": N}}."""
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        raise ValueError("challenge is not JSON")
+    if not isinstance(data, dict):
+        raise ValueError("challenge JSON must be an object")
+    block = data.get("challenge", data)
+    if isinstance(block, dict):
+        challenge = block.get("randomData") or block.get("data") or block.get("id")
+    else:
+        challenge = block
+    rules = data.get("rules") or data
+    difficulty = rules.get("difficulty") if isinstance(rules, dict) else None
+    if not challenge or not isinstance(difficulty, int) or difficulty < 1:
+        raise ValueError("challenge JSON missing challenge data or difficulty")
+    return str(challenge), difficulty
+
+
+def cmd_pow(args):
+    if args.challenge:
+        challenge, difficulty = args.challenge, args.difficulty
+    else:
+        raw = Path(args.from_file).read_text(encoding="utf-8") \
+            if args.from_file else sys.stdin.read()
+        try:
+            challenge, difficulty = pow_parse_challenge(raw)
+        except ValueError as exc:
+            print("pow: %s" % exc)
+            return 2
+        if args.difficulty:
+            difficulty = args.difficulty
+    if args.verify:
+        if not args.nonce:
+            print("pow: --verify requires --nonce")
+            return 2
+        digest = hashlib.sha256(
+            (challenge + args.nonce).encode("utf-8")).hexdigest()
+        bits = _leading_zero_bits(digest)
+        ok = bits >= difficulty
+        print("pow verify: %s (challenge %s... nonce %s -> %d/%d zero bits)" % (
+            "OK" if ok else "FAIL", challenge[:16], args.nonce, bits, difficulty))
+        return 0 if ok else 1
+    try:
+        nonce, digest, attempts, elapsed = pow_solve(challenge, difficulty,
+                                                     max_attempts=args.max_attempts)
+    except RuntimeError as exc:
+        print("pow: %s" % exc)
+        return 1
+    result = {"schema": "metamorph/pow-solution@1", "challenge": challenge,
+              "difficulty": difficulty, "nonce": nonce, "digest": digest,
+              "attempts": attempts, "elapsed_ms": elapsed}
+    if args.out:
+        Path(args.out).write_text(json.dumps(result, indent=2) + "\n",
+                                  encoding="utf-8")
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print("pow: solved difficulty %d in %d ms (%d attempts)" % (
+            difficulty, elapsed, attempts))
+        print("  nonce:  %s" % nonce)
+        print("  digest: %s" % digest)
+    return 0
 
 
 def plan_requests_from_stealth(plan):
@@ -4267,6 +4386,20 @@ def build_parser():
     ex.add_argument("--allow-high", action="store_true",
                     help="exit 0 even on high-exposure verdicts")
     ex.set_defaults(func=cmd_exposure)
+
+    pw = sub.add_parser("pow",
+                        help="solve or verify a proof-of-work challenge "
+                             "(hashcash-style, the machine-friendly gate path)")
+    pw.add_argument("--challenge", help="challenge string; omit to parse JSON")
+    pw.add_argument("--difficulty", type=int,
+                    help="leading zero bits; parsed from JSON when omitted")
+    pw.add_argument("--from-file", help="challenge JSON file (or '-' for stdin)")
+    pw.add_argument("--nonce", help="nonce to verify instead of solving")
+    pw.add_argument("--verify", action="store_true")
+    pw.add_argument("--max-attempts", type=int, default=1 << 24)
+    pw.add_argument("--out")
+    pw.add_argument("--json", action="store_true")
+    pw.set_defaults(func=cmd_pow)
 
     pf = sub.add_parser("preflight", help="scan target URLs and write trap-preflight.json")
     pf.add_argument("dir")

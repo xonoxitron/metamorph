@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-2.2.1-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-2.3.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -125,6 +125,14 @@ tool surfaces. METAMORPH's agents operate inside that industry instead of walkin
   calibration between epochs), LLM-honeypot and decoy-service differentials, bounded
   feedback-poisoning under exercise rules, kill-chain phasing with per-phase exposure
   ceilings, and attribution hygiene across unlinkable phases.
+- **Commercial-grade analytics, mirrored** — the defense market's feature taxonomy
+  (per-request scoring, "why flagged" investigation views, known-bot directories,
+  challenge solving, behavior-class policies) mapped feature-by-feature to agent-side
+  mimics in
+  [`references/commercial-parity.md`](skills/metamorph/references/commercial-parity.md):
+  `exposure` now emits a 1-99 bot-score estimate with ranked top signals, and `pow`
+  solves or verifies hashcash-style challenges honestly - the designed
+  machine-friendly path through PoW gates.
 - **Proved on live targets** — 4/4 defended public hosts flagged with zero false
   positives on the control, 100% bypass coverage on every live report:
   see [docs/agent-defense-benchmarks.md](docs/agent-defense-benchmarks.md) for the

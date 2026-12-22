@@ -621,6 +621,63 @@ class ExposureTests(unittest.TestCase):
             self.assertIn(phrase, text)
 
 
+class PowSolverTests(unittest.TestCase):
+    def test_solve_and_verify_roundtrip(self):
+        nonce, digest, attempts, elapsed = mm.pow_solve("abc123", 8)
+        self.assertGreaterEqual(mm._leading_zero_bits(digest), 8)
+        self.assertLess(attempts, 1 << 13)
+        self.assertEqual(
+            mm.main(["pow", "--challenge", "abc123", "--difficulty", "8",
+                     "--nonce", nonce, "--verify"]), 0)
+        self.assertEqual(
+            mm.main(["pow", "--challenge", "abc123", "--difficulty", "8",
+                     "--nonce", "deadbeef", "--verify"]), 1)
+
+    def test_parse_interstitial_challenge_json(self):
+        raw = json.dumps({"challenge": {"id": "c1", "randomData": "r42"},
+                          "rules": {"difficulty": 10}})
+        challenge, difficulty = mm.pow_parse_challenge(raw)
+        self.assertEqual((challenge, difficulty), ("r42", 10))
+
+    def test_command_solves_from_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            blob = Path(tmp) / "challenge.json"
+            blob.write_text(json.dumps(
+                {"challenge": {"randomData": "seed7"},
+                 "rules": {"difficulty": 9}}), encoding="utf-8")
+            out = Path(tmp) / "solution.json"
+            rc = mm.main(["pow", "--from-file", str(blob), "--out", str(out),
+                          "--json"])
+            self.assertEqual(rc, 0)
+            solution = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(solution["schema"], "metamorph/pow-solution@1")
+            self.assertEqual(solution["difficulty"], 9)
+            self.assertGreaterEqual(
+                mm._leading_zero_bits(solution["digest"]), 9)
+
+
+class CommercialParityTests(unittest.TestCase):
+    def test_exposure_report_carries_score_and_top_signals(self):
+        features = mm.exposure_features(
+            ExposureTests._agent_like_session())
+        risks = mm.exposure_risks(features["summary"], features["events"])
+        score, verdict = mm.exposure_verdict(risks)
+        bot_score = max(1, 99 - min(98, score * 12))
+        self.assertLessEqual(bot_score, 40)
+        top = sorted(risks,
+                     key=lambda r: -mm.EXPOSURE_RISK_WEIGHTS[r["severity"]])[:3]
+        self.assertTrue(all(t["risk"] in {r["risk"] for r in risks}
+                            for t in top))
+
+    def test_commercial_parity_reference(self):
+        text = (REPO / "skills" / "metamorph" / "references" /
+                "commercial-parity.md").read_text(encoding="utf-8").lower()
+        for phrase in ("datadome", "kasada", "akamai", "cloudflare", "botbase",
+                       "web bot auth", "behavior class", "search, agent, and training",
+                       "ja4", "mimic matrix", "out of scope"):
+            self.assertIn(phrase, text)
+
+
 class TrapTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

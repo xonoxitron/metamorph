@@ -3,6 +3,27 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [2.3.0] - 2026-12-22
+
+### Added
+
+- Commercial-parity layer: new reference `commercial-parity.md` maps the 2026 defense
+  market's feature taxonomy (DataDome, Kasada, HUMAN, Akamai, Cloudflare) feature by
+  feature to the agent-side mimic - per-request scoring, "why flagged" investigation
+  views, known-bot directories, challenge solving, behavior-class policies, and the
+  explicitly out-of-scope remainder.
+- New `pow` command: solves or verifies hashcash-style proof-of-work challenges (the
+  gate's designed machine-friendly path) - parses the common interstitial challenge
+  JSON, mines the nonce for the required leading zero bits, verifies a nonce, and
+  emits the submission fields with attempts and elapsed time.
+- Exposure reports gain commercial-style analytics: a 1-99 bot-score estimate (higher
+  = more human-shaped) and ranked top signals with severity weights - the "why
+  flagged" investigation view.
+
+### Changed
+
+- Tests: 82; references: 31.
+
 ## [2.2.1] - 2026-12-22
 
 ### Changed
