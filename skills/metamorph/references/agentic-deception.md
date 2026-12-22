@@ -285,7 +285,9 @@ Diff the signatures, update `trap_scan`, and rerun the trap suite. Do not contac
 perimeter just to test a hunch. the broader industry landscape of agent defenses with
 per-class wire signals, detection heuristics, and the bypass playbook lives in
 `references/agent-defense-intel.md`; `trap-bypass` emits the playbook entry for every
-finding kind `trap_scan` reports.
+finding kind `trap_scan` reports. the behavioral classifier's own feature model is
+reversed to the ground in `references/detection-model.md`; `exposure` scores a session
+log or a stealth plan with the same semantics.
 
 ## 7. Agent hygiene
 

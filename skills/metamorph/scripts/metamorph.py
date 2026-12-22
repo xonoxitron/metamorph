@@ -18,6 +18,7 @@ The CLI never executes fetched artifacts and never calls a target.
 import argparse
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -36,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1901,6 +1902,473 @@ def cmd_stealth(args):
     return 0 if plan["verdict"] == "stealth-ready" else 1
 
 
+# --- exposure simulator ------------------------------------------------------
+# Agent-side mirror of a modern behavioral classifier's feature model: the same
+# proxy-invariant per-request features (method/path/query/header/UA classes),
+# the same window statistics (cadence mean/CV, burst counts, novelty ratios),
+# scored transparently so an operator sees exactly which session properties a
+# perimeter-style model would find agent-like, with the doctrine fix for each.
+
+EXPOSURE_PROXY_HEADERS = ("x-real-ip", "cdn-loop", "via", "connection", "host",
+                          "x-request-id", "link")
+EXPOSURE_PROXY_PREFIXES = ("x-forwarded-", "x-original-", "x-haldir-", "cf-")
+EXPOSURE_STATIC_EXTS = ("css", "js", "mjs", "png", "jpg", "jpeg", "webp", "gif",
+                        "ico", "avif", "woff", "woff2", "ttf", "eot", "otf",
+                        "mp4", "webm", "ogg", "mp3", "svg", "map")
+EXPOSURE_SCRIPT_EXTS = (".php", ".phtml", ".phar", ".asp", ".aspx", ".jsp",
+                        ".cgi", ".pl", ".py")
+EXPOSURE_UA_CLI = ("curl/", "wget/", "python-", "aiohttp", "httpx",
+                   "go-http-client", "java/", "okhttp", "axios", "node-fetch",
+                   "undici", "scrapy", "libwww", "playwright", "puppeteer",
+                   "headlesschrome", "selenium")
+EXPOSURE_UA_BOT = ("googlebot", "bingbot", "duckduckbot", "yandexbot",
+                   "baiduspider", "applebot", "slurp", "crawler", "spider",
+                   "bot/", "facebookexternalhit", "uptimerobot", "twitterbot",
+                   "linkedinbot", "whatsapp")
+EXPOSURE_UA_MOBILE = ("android", "iphone", "ipad", "mobile")
+
+EXPOSURE_RISK_WEIGHTS = {"high": 3, "medium": 1}
+
+
+def _exp_lower_eq(name, other):
+    return name.lower() == other
+
+
+def _exp_starts_ci(name, prefix):
+    return name.lower().startswith(prefix.lower())
+
+
+def _exp_contains_ci(hay, needle):
+    return needle.lower() in hay.lower()
+
+
+def _exp_entropy(text):
+    if not text:
+        return 0.0
+    counts = {}
+    for ch in text:
+        counts[ch] = counts.get(ch, 0) + 1
+    total = len(text)
+    return -sum((c / total) * math.log2(c / total) for c in counts.values())
+
+
+def _exp_method_bucket(method):
+    table = {"get": 0, "head": 1, "post": 2, "put": 3, "patch": 3,
+             "delete": 4, "options": 5}
+    return table.get(method.lower(), 6)
+
+
+def _exp_ua_family(ua):
+    ua = ua.strip()
+    if not ua:
+        return 0
+    if any(t in ua.lower() for t in EXPOSURE_UA_BOT):
+        return 6
+    if any(t in ua.lower() for t in EXPOSURE_UA_CLI):
+        return 5
+    if any(t in ua.lower() for t in EXPOSURE_UA_MOBILE):
+        return 4
+    if "firefox/" in ua.lower():
+        return 3
+    if any(t in ua.lower() for t in ("chrome/", "chromium/", "edg/")):
+        return 1
+    if "safari/" in ua.lower():
+        return 2
+    return 7
+
+
+def _exp_path_class(path, query, is_static):
+    if is_static:
+        return 5
+    if path == "/":
+        return 2 if query and _exp_contains_ci(query, "wc-ajax=") else 0
+    probes = ("/.env", "/.git", "/wp-config", "/xmlrpc.php", "/phpmyadmin",
+              "/.aws", "/etc/passwd", "..")
+    if any(_exp_contains_ci(path, p) for p in probes):
+        return 7
+    if any(path.lower().startswith(p) for p in ("/admin", "/wp-admin", "/internal")):
+        return 6
+    auth = ("/login", "/signin", "/auth", "/wp-login", "/my-account",
+            "/oauth", "/token")
+    if any(_exp_contains_ci(path, p) for p in auth):
+        return 3
+    api_prefixes = ("/api", "/wp-json", "/wc-api", "/graphql", "/v1/", "/v2/")
+    if (any(path.lower().startswith(p) for p in api_prefixes)
+            or _exp_contains_ci(path, "/webhook") or path.lower().endswith(".json")):
+        return 4
+    cart = ("/cart", "/checkout", "/basket", "/order", "/wc-ajax")
+    if any(_exp_contains_ci(path, p) for p in cart):
+        return 2
+    catalog = ("/product", "/shop", "/category", "/blog", "/post", "/article",
+               "/item", "/p/")
+    if any(path.lower().startswith(p) for p in catalog):
+        return 1
+    return 8
+
+
+def _exp_is_static(method, path, query):
+    if method.lower() not in ("get", "head"):
+        return False
+    if (not path or ".." in path or "\\" in path or "\0" in path
+            or "?" in path or "#" in path
+            or any(t in path.lower() for t in ("%2e", "%2f", "%5c", "%00"))):
+        return False
+    last_slash = path.rfind("/")
+    if last_slash < 0:
+        return False
+    dir_part, tail = path[:last_slash], path[last_slash:]
+    if any(_exp_contains_ci(seg, e) for seg in dir_part.split("/")
+           for e in EXPOSURE_SCRIPT_EXTS):
+        return False
+    filename = tail.lstrip("/")
+    stem, _, ext = filename.partition(".")
+    if not stem or not ext or ext.lower() not in EXPOSURE_STATIC_EXTS:
+        return False
+    if any(_exp_contains_ci(stem, e) for e in EXPOSURE_SCRIPT_EXTS):
+        return False
+    if query:
+        q = query.lstrip("?")
+        if (len(q) > 64
+                or not all(c.isalnum() or c in "._-= &" for c in q)
+                or len([s for s in q.split("&") if s]) > 3):
+            return False
+    return True
+
+
+def _exp_path_invalid(path):
+    return (not path or not path.startswith("/") or ".." in path
+            or "\\" in path or "\0" in path
+            or any(ord(c) < 0x20 or ord(c) == 0x7F for c in path)
+            or "%00" in path.lower() or "%2e%2e" in path.lower()
+            or "%5c" in path.lower())
+
+
+def exposure_features(requests):
+    """Compute the classifier-style feature matrix over a session of requests.
+
+    Each request: {ts_ms, method, path, query, headers {name: value},
+    status (optional)}. Returns per-event feature dicts plus the 16 window
+    summary statistics, mirroring the proxy-invariant extraction semantics.
+    """
+    events = []
+    for index, req in enumerate(requests):
+        method = str(req.get("method", "GET"))
+        path = str(req.get("path", "/"))
+        query = req.get("query") or ""
+        headers = {str(k).lower(): str(v) for k, v in
+                   (req.get("headers") or {}).items()}
+        status = req.get("status")
+        ua = headers.get("user-agent", "")
+        referer = headers.get("referer", "")
+        client_headers = sum(
+            1 for name in headers
+            if not (name in EXPOSURE_PROXY_HEADERS
+                    or any(_exp_starts_ci(name, p)
+                           for p in EXPOSURE_PROXY_PREFIXES)))
+        sec_fetch_coherence = sum(1 for key in ("sec-fetch-site", "sec-fetch-mode",
+                                                "sec-fetch-dest", "accept-language")
+                                  if headers.get(key))
+        has_auth = bool(headers.get("authorization")) or bool(
+            query and (("consumer_key=" in query.lower()
+                        and "consumer_secret=" in query.lower())
+                       or "oauth_signature=" in query.lower()))
+        is_static = _exp_is_static(method, path, query)
+        first_seg = next((s for s in path.split("/") if s), "")
+        prefix_bucket = int(hashlib.blake2s(first_seg.encode(),
+                                            digest_size=4).hexdigest(), 16) % 16 \
+            if first_seg else 0
+        referer_same = False
+        if referer:
+            ref_host = urllib.parse.urlparse(referer).netloc.split(":")[0]
+            req_host = (headers.get("host", "").split(":")[0]
+                        or urllib.parse.urlparse(
+                            req.get("url", "")).netloc.split(":")[0])
+            referer_same = bool(ref_host and ref_host.lower() == req_host.lower())
+        flags = 0
+        if _exp_path_invalid(path):
+            flags |= 1 << 0
+        if query:
+            flags |= 1 << 1
+        if method.lower() != "get":
+            flags |= 1 << 2
+        if not ua:
+            flags |= 1 << 3
+        fam = _exp_ua_family(ua)
+        if 1 <= fam <= 3 and sec_fetch_coherence == 0 \
+                and not headers.get("sec-ch-ua"):
+            flags |= 1 << 4
+        if status is not None:
+            code = int(status)
+            if code == 404:
+                flags |= (1 << 5) | (1 << 6)
+            elif 400 <= code <= 499:
+                flags |= 1 << 5
+                if code in (401, 403, 429):
+                    flags |= 1 << 7
+        events.append({
+            "ts_ms": int(req.get("ts_ms", index * 1000)),
+            "method_bucket": _exp_method_bucket(method),
+            "path_depth": min(16, len([s for s in path.split("/") if s])),
+            "path_len_log2": math.log2(len(path) + 1) if len(path) > 0 else 0.0,
+            "query_len_log2": math.log2(len(query) + 1) if query else 0.0,
+            "query_params": min(32, len([s for s in query.split("&")
+                                         if s and not query.startswith("?")]))
+            if query else 0,
+            "path_entropy": _exp_entropy(path),
+            "query_entropy": _exp_entropy(query),
+            "path_class": _exp_path_class(path, query, is_static),
+            "prefix_bucket": prefix_bucket,
+            "is_static": is_static,
+            "has_referer": bool(referer),
+            "referer_same": referer_same,
+            "has_cookie": bool(headers.get("cookie")),
+            "client_header_count": client_headers,
+            "ua_len_log2": math.log2(len(ua) + 1) if ua else 0.0,
+            "ua_family": fam,
+            "sec_fetch_coherence": sec_fetch_coherence,
+            "accept_html": "text/html" in headers.get("accept", "").lower(),
+            "accept_json": "application/json" in headers.get("accept", "").lower(),
+            "accept_enc_modern": any(t in headers.get("accept-encoding", "").lower()
+                                     for t in ("br", "zstd")),
+            "has_sec_ch_ua": bool(headers.get("sec-ch-ua")),
+            "has_accept_language": bool(headers.get("accept-language")),
+            "auth_or_origin": (1 if headers.get("origin") else 0)
+            + (2 if has_auth else 0),
+            "flags": flags,
+            "path_hash": hashlib.blake2s(path.encode(), digest_size=4).hexdigest(),
+            "ua_hash": hashlib.blake2s(ua.encode(), digest_size=4).hexdigest(),
+        })
+    window = 32
+    novel = 0
+    seen = set()
+    dts = []
+    ua_switches = 0
+    b1s, b10s = [], []
+    for index, event in enumerate(events):
+        past = events[max(0, index - window):index]
+        event["path_novel"] = event["path_hash"] not in {p["path_hash"] for p in past}
+        if index > 0:
+            dt = max(0, event["ts_ms"] - events[index - 1]["ts_ms"])
+            dts.append(dt)
+            event["dt_s"] = dt / 1000.0
+            event["ua_changed"] = event["ua_hash"] != events[index - 1]["ua_hash"]
+            event["same_path"] = event["path_hash"] == events[index - 1]["path_hash"]
+            event["same_prefix"] = (event["prefix_bucket"]
+                                    == events[index - 1]["prefix_bucket"])
+            ua_switches += 1 if event["ua_changed"] else 0
+        b1 = sum(1 for p in past if 0 <= event["ts_ms"] - p["ts_ms"] <= 1000)
+        b10 = sum(1 for p in past if 0 <= event["ts_ms"] - p["ts_ms"] <= 10000)
+        event["burst_1s"] = b1
+        event["burst_10s"] = b10
+        b1s.append(b1)
+        b10s.append(b10)
+        if event["path_novel"]:
+            novel += 1
+            seen.add(event["path_hash"])
+    n = len(events)
+    dts_sec = [d / 1000.0 for d in dts]
+    mean_dt = sum(dts_sec) / len(dts_sec) if dts_sec else 0.0
+    std_dt = (math.sqrt(sum((d - mean_dt) ** 2 for d in dts_sec) / len(dts_sec))
+              if dts_sec else 0.0)
+    summary = {
+        "events": n,
+        "window_fill": n / window if n else 0.0,
+        "mean_dt_s": mean_dt,
+        "std_dt_s": std_dt,
+        "cv_dt": (std_dt / mean_dt) if mean_dt > 1e-6 else 0.0,
+        "min_dt_s": min(dts_sec) if dts_sec else 0.0,
+        "max_dt_s": max(dts_sec) if dts_sec else 0.0,
+        "novel_path_ratio": novel / n if n else 0.0,
+        "static_ratio": (sum(1 for e in events if e["is_static"]) / n) if n else 0.0,
+        "referer_ratio": (sum(1 for e in events if e["has_referer"]) / n) if n else 0.0,
+        "cookie_ratio": (sum(1 for e in events if e["has_cookie"]) / n) if n else 0.0,
+        "post_ratio": (sum(1 for e in events if e["method_bucket"] == 2) / n) if n else 0.0,
+        "api_ratio": (sum(1 for e in events if e["path_class"] == 4) / n) if n else 0.0,
+        "auth_ratio": (sum(1 for e in events if e["auth_or_origin"] >= 2) / n) if n else 0.0,
+        "ua_switch_ratio": (ua_switches / (n - 1)) if n > 1 else 0.0,
+        "mean_sec_fetch_coherence": (sum(e["sec_fetch_coherence"] for e in events) / n)
+        if n else 0.0,
+        "mean_path_entropy": (sum(e["path_entropy"] for e in events) / n) if n else 0.0,
+        "max_burst_10s": max(b10s) if b10s else 0,
+        "status_4xx_ratio": (sum(1 for e in events if e["flags"] & (1 << 5)) / n)
+        if n else 0.0,
+    }
+    return {"events": events, "summary": summary}
+
+
+def exposure_risks(summary, events):
+    """Transparent, doctrine-backed risk rules over the extracted features."""
+    risks = []
+
+    def add(severity, name, detail, fix):
+        risks.append({"severity": severity, "risk": name, "detail": detail,
+                      "fix": fix})
+
+    n = summary["events"]
+    if n == 0:
+        return risks
+    families = {e["ua_family"] for e in events}
+    if 0 in families:
+        add("high", "missing-user-agent",
+            "empty user agent present in the session",
+            "never send an empty UA, least of all to login or POST endpoints")
+    if families & {5, 6}:
+        add("high", "agent-tooling-ua",
+            "session exposes CLI or bot UA families the classifier buckets separately",
+            "use a browser-equivalent client stack, or declare and sign the agent")
+    if any(e["flags"] & (1 << 4) for e in events):
+        add("high", "ua-coherence-mismatch",
+            "desktop-browser UA without client hints or sec-fetch/accept-language set",
+            "complete the browser header set: sec-ch-ua, sec-fetch-*, accept-language")
+    if n >= 4 and summary["referer_ratio"] < 0.3:
+        add("medium", "low-referer-ratio",
+            "referer present on %.0f%% of navigation requests" %
+            (summary["referer_ratio"] * 100),
+            "carry a same-origin referer on navigation like a real browser session")
+    if n >= 4 and summary["cookie_ratio"] < 0.2:
+        add("medium", "low-cookie-ratio",
+            "cookies present on %.0f%% of requests" % (summary["cookie_ratio"] * 100),
+            "one cookie jar per session; cookies persist after the first response")
+    if summary["post_ratio"] > 0.5:
+        add("medium", "method-monotony",
+            "%.0f%% POST traffic" % (summary["post_ratio"] * 100),
+            "mix methods naturally; auth POSTs need the full browser header set")
+    if summary["api_ratio"] > 0.6:
+        add("medium", "path-class-monotony",
+            "%.0f%% of paths are API-class" % (summary["api_ratio"] * 100),
+            "diversify path classes; an all-API session scores as scraping")
+    if summary["auth_ratio"] > 0.5:
+        add("medium", "query-string-api-auth",
+            "API credentials carried in query strings on most requests",
+            "move credentials to headers; consumer_key/secret and oauth_signature "
+            "in query strings are classifier features")
+    if summary["mean_path_entropy"] > 4.5:
+        add("medium", "high-path-entropy",
+            "mean path entropy %.2f bits" % summary["mean_path_entropy"],
+            "avoid high-entropy generated paths where a human URL exists")
+    if summary["cv_dt"] < 0.25 and summary["events"] >= 4:
+        add("high", "metronomic-cadence",
+            "inter-request delay CV %.2f below the 0.25 floor" % summary["cv_dt"],
+            "run the stealth behavior chain: shuffled order, jittered cadence")
+    if summary["max_burst_10s"] > 12:
+        add("medium", "burst-rate",
+            "%d requests inside a 10 s window" % summary["max_burst_10s"],
+            "bound the burst rate; slow down after each verdict-eligible window")
+    if n >= 4 and summary["novel_path_ratio"] > 0.9 and summary["static_ratio"] < 0.1:
+        add("medium", "crawl-monotony",
+            "every path novel, no static-asset fetches",
+            "real sessions refetch assets; fetch rendered assets alongside pages")
+    if summary["status_4xx_ratio"] > 0.3:
+        add("high", "status-storm",
+            "%.0f%% 4xx responses" % (summary["status_4xx_ratio"] * 100),
+            "two 4xx per host then bail; post-response status feeds the classifier")
+    if summary["min_dt_s"] > 0 and summary["min_dt_s"] < 0.05:
+        add("medium", "too-fast-gap",
+            "minimum inter-request gap %.0f ms" % (summary["min_dt_s"] * 1000),
+            "keep human-scale gaps between requests")
+    return risks
+
+
+def exposure_verdict(risks):
+    score = sum(EXPOSURE_RISK_WEIGHTS[r["severity"]] for r in risks)
+    verdict = ("high-exposure" if score >= 5
+               else "notable" if score >= 2 else "low-exposure")
+    return score, verdict
+
+
+def cmd_exposure(args):
+    if args.plan:
+        plan = load_json(Path(args.plan))
+        if not isinstance(plan, dict) or plan.get("schema") != \
+                "metamorph/stealth-plan@1":
+            print("exposure: invalid stealth plan %s" % args.plan)
+            return 2
+        requests = plan_requests_from_stealth(plan)
+        source = "stealth-plan:%s" % args.plan
+    elif args.log:
+        requests = []
+        for line in Path(args.log).read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line:
+                item = json.loads(line)
+                if isinstance(item, dict):
+                    requests.append(item)
+        source = "session-log:%s" % args.log
+    else:
+        print("exposure: provide --log <session.jsonl> or --plan <stealth-plan.json>")
+        return 2
+    features = exposure_features(requests)
+    risks = exposure_risks(features["summary"], features["events"])
+    score, verdict = exposure_verdict(risks)
+    report = {
+        "schema": "metamorph/exposure-report@1", "generated_at": now_iso(),
+        "source": source, "requests": features["summary"]["events"],
+        "summary": features["summary"], "score": score, "verdict": verdict,
+        "risks": risks,
+        "note": "transparent re-implementation of classifier-style session "
+                "features; run stealth --check to enforce the cadence floor",
+    }
+    if args.out:
+        Path(args.out).write_text(json.dumps(report, indent=2) + "\n",
+                                  encoding="utf-8")
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print("exposure: %s (%d requests, score %d)" %
+              (verdict, features["summary"]["events"], score))
+        for risk in risks:
+            print("  [%s] %s: %s" % (risk["severity"], risk["risk"],
+                                     risk["detail"]))
+            print("      fix: %s" % risk["fix"])
+        if not risks:
+            print("  no classifier-facing exposure detected")
+    return 0 if verdict != "high-exposure" or args.allow_high else 1
+
+
+def plan_requests_from_stealth(plan):
+    """Synthesize the planned request sequence from a stealth plan."""
+    persona = plan.get("persona") or {}
+    ua = persona.get("user_agent", "")
+    hints = persona.get("client_hints") or {}
+    base_headers = {
+        "user-agent": ua,
+        "accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+        "accept-language": persona.get("accept_language", ""),
+        "accept-encoding": "gzip, deflate, br, zstd",
+    }
+    if hints.get("sec_ch_ua"):
+        base_headers["sec-ch-ua"] = hints["sec_ch_ua"]
+        base_headers["sec-ch-ua-mobile"] = hints.get("sec_ch_ua_mobile", "")
+        base_headers["sec-ch-ua-platform"] = hints.get("sec_ch_ua_platform", "")
+    base_headers["sec-fetch-site"] = "same-origin"
+    base_headers["sec-fetch-mode"] = "navigate"
+    base_headers["sec-fetch-dest"] = "document"
+    requests = []
+    clock = 0
+    seen_hosts = set()
+    for step in plan.get("behavior_chain", []):
+        clock += int(step.get("delay_s", 60)) * 1000
+        target = str(step.get("target", ""))
+        parsed = urllib.parse.urlparse(target)
+        host = parsed.netloc
+        headers = dict(base_headers)
+        headers["host"] = host
+        if step.get("kind") == "engage-bounded" and host in seen_hosts:
+            headers["cookie"] = "sid=stealth-session-marker"
+            headers["referer"] = "%s://%s/" % (parsed.scheme or "https", host)
+        if step.get("kind") == "engage-bounded":
+            seen_hosts.add(host)
+        requests.append({
+            "ts_ms": clock + int(step.get("window_offset_s", 0)) * 1000,
+            "method": "GET",
+            "path": parsed.path or "/",
+            "query": parsed.query,
+            "url": target,
+            "headers": headers,
+        })
+    return requests
+
+
 def target_urls(d):
     urls = []
     data = load_json(Path(d) / "target-map.json")
@@ -3723,6 +4191,17 @@ def build_parser():
     st.add_argument("--out")
     st.add_argument("--json", action="store_true")
     st.set_defaults(func=cmd_stealth)
+
+    ex = sub.add_parser("exposure",
+                        help="score a session log or stealth plan with "
+                             "classifier-style features and list the risks")
+    ex.add_argument("--log", help="JSONL session log, one request per line")
+    ex.add_argument("--plan", help="stealth-plan.json: score the planned chain")
+    ex.add_argument("--out")
+    ex.add_argument("--json", action="store_true")
+    ex.add_argument("--allow-high", action="store_true",
+                    help="exit 0 even on high-exposure verdicts")
+    ex.set_defaults(func=cmd_exposure)
 
     pf = sub.add_parser("preflight", help="scan target URLs and write trap-preflight.json")
     pf.add_argument("dir")

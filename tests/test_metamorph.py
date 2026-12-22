@@ -435,6 +435,126 @@ class StealthTests(unittest.TestCase):
             self.assertIn(phrase, text)
 
 
+class ExposureTests(unittest.TestCase):
+    @staticmethod
+    def _agent_like_session():
+        ua = "python-httpx/0.27"
+        requests = []
+        for index in range(8):
+            requests.append({
+                "ts_ms": index * 100, "method": "GET",
+                "path": "/api/v2/users/export-%d" % index,
+                "query": "consumer_key=ck&consumer_secret=cs&page=%d" % index,
+                "headers": {"user-agent": ua,
+                            "accept": "application/json"},
+            })
+        return requests
+
+    @staticmethod
+    def _browser_like_session():
+        ua = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        paths = ["/", "/products/widget", "/cart", "/assets/app.css", "/",
+                 "/products/gadget", "/static/logo.png", "/checkout"]
+        gaps = (55, 41, 97, 63, 83, 39, 101)
+        requests = []
+        clock = 1000
+        for index, path in enumerate(paths):
+            headers = {
+                "host": "shop.example",
+                "user-agent": ua,
+                "accept": "text/html,application/xhtml+xml,*/*;q=0.8",
+                "accept-language": "en-US,en;q=0.9",
+                "accept-encoding": "gzip, deflate, br, zstd",
+                "sec-ch-ua": '"Chromium";v="131"',
+                "sec-fetch-site": "same-origin",
+                "sec-fetch-mode": "navigate",
+                "sec-fetch-dest": "document",
+            }
+            if index > 0:
+                headers["cookie"] = "sid=s1"
+                headers["referer"] = "https://shop.example/"
+                clock += gaps[index - 1] * 1000
+            requests.append({
+                "ts_ms": clock, "method": "GET", "path": path,
+                "headers": headers,
+            })
+        return requests
+
+    def test_exposure_flags_agent_session(self):
+        features = mm.exposure_features(self._agent_like_session())
+        summary = features["summary"]
+        self.assertEqual(summary["events"], 8)
+        self.assertGreater(summary["api_ratio"], 0.9)
+        self.assertEqual(summary["auth_ratio"], 1.0)
+        self.assertEqual(summary["cookie_ratio"], 0.0)
+        risks = mm.exposure_risks(summary, features["events"])
+        names = {r["risk"] for r in risks}
+        for expected in ("agent-tooling-ua", "query-string-api-auth",
+                         "low-cookie-ratio", "low-referer-ratio",
+                         "crawl-monotony"):
+            self.assertIn(expected, names)
+        score, verdict = mm.exposure_verdict(risks)
+        self.assertGreaterEqual(score, 5)
+        self.assertEqual(verdict, "high-exposure")
+
+    def test_exposure_clears_browser_session(self):
+        features = mm.exposure_features(self._browser_like_session())
+        summary = features["summary"]
+        self.assertGreaterEqual(summary["cookie_ratio"], 0.75)
+        self.assertGreaterEqual(summary["referer_ratio"], 0.75)
+        self.assertGreaterEqual(summary["cv_dt"], mm.STEALTH_MIN_CV)
+        risks = mm.exposure_risks(summary, features["events"])
+        score, verdict = mm.exposure_verdict(risks)
+        self.assertLessEqual(score, 1)
+        self.assertEqual(verdict, "low-exposure")
+
+    def test_exposure_flags_metronomic_cadence(self):
+        requests = self._browser_like_session()
+        for index, req in enumerate(requests):
+            req["ts_ms"] = 1000 + index * 60000
+        features = mm.exposure_features(requests)
+        self.assertLess(features["summary"]["cv_dt"], mm.STEALTH_MIN_CV)
+        risks = mm.exposure_risks(features["summary"], features["events"])
+        self.assertIn("metronomic-cadence", {r["risk"] for r in risks})
+
+    def test_exposure_from_stealth_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "target-map.json").write_text(json.dumps({
+                "targets": [{"url": "https://alpha.example"},
+                            {"url": "https://bravo.example/products/x"}]}),
+                encoding="utf-8")
+            mm.main(["stealth", str(d), "--seed", "21"])
+            rc = mm.main(["exposure", "--plan", str(d / "stealth-plan.json"),
+                          "--allow-high"])
+            self.assertEqual(rc, 0)
+
+    def test_exposure_command_log_and_verdicts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "session.jsonl"
+            log.write_text("\n".join(json.dumps(r) for r in
+                                     self._agent_like_session()),
+                           encoding="utf-8")
+            rc = mm.main(["exposure", "--log", str(log)])
+            self.assertEqual(rc, 1)  # high-exposure exits nonzero
+            out = Path(tmp) / "exposure.json"
+            rc = mm.main(["exposure", "--log", str(log), "--out", str(out),
+                          "--json", "--allow-high"])
+            self.assertEqual(rc, 0)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(report["schema"], "metamorph/exposure-report@1")
+            self.assertTrue(report["risks"])
+
+    def test_detection_model_reference(self):
+        text = (REPO / "skills" / "metamorph" / "references" /
+                "detection-model.md").read_text(encoding="utf-8").lower()
+        for phrase in ("32 features", "path class", "ua family", "canonical flags",
+                       "cgnat", "session fingerprint", "0.75", "0.92",
+                       "coefficient of variation", "tarpit-only"):
+            self.assertIn(phrase, text)
+
+
 class TrapTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

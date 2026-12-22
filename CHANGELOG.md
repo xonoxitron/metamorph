@@ -3,6 +3,28 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.11.0] - 2026-12-22
+
+### Added
+
+- Behavioral-classifier model reversed to the ground and mirrored agent-side: new
+  reference `detection-model.md` documents the 32 proxy-invariant per-request features,
+  the 32-event sliding window with 16 summary statistics, the 4-class plus autoencoder
+  dual-head decision, the CGNAT guard, the session fingerprint construction, and the
+  shadow/tarpit threshold flow with default gates.
+- New `exposure` command: computes the same feature semantics over a captured session
+  log (`--log`, JSONL) or over a stealth plan (`--plan`, synthesizing the planned
+  request sequence from the persona and chain) and reports every classifier-facing
+  risk - missing or tooling UA, coherence mismatch, referer/cookie ratios, metronomic
+  cadence, burst rate, path-class monotony, query-string credentials, path entropy,
+  status storms - each with the doctrine fix.
+- Stealth integration: the exposure cadence rules reuse the stealth chain's CV floor,
+  so a plan that passes `stealth --check` also passes the classifier-side cadence gate.
+
+### Changed
+
+- Tests: 71; references: 28.
+
 ## [1.10.0] - 2026-12-22
 
 ### Added

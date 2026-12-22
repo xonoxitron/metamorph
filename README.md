@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-1.10.0-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-1.11.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -104,6 +104,14 @@ tool surfaces. METAMORPH's agents operate inside that industry instead of walkin
   entropy gates (delay CV ≥ 0.25, no constant-delay runs) that fail a metronomic chain.
   Seeded chains reproduce exactly for after-action review; unseeded ones are
   unpredictable by construction. `stealth --check` re-validates any plan.
+- **Model the classifier** — the behavioral classifier's feature model is reversed to
+  the ground in [`references/detection-model.md`](skills/metamorph/references/detection-model.md):
+  32 proxy-invariant per-request features (method/path/query classes, header coherence,
+  UA families, cadence and burst statistics, novelty ratios), the 32-event sliding
+  window, the CGNAT guard, the session fingerprint, and the shadow/tarpit threshold
+  flow. `exposure --log session.jsonl` re-scores a captured session with the same
+  semantics and lists every classifier-facing risk with its fix;
+  `exposure --plan stealth-plan.json` audits the plan before the first packet leaves.
 - **Proved on live targets** — 4/4 defended public hosts flagged with zero false
   positives on the control, 100% bypass coverage on every live report:
   see [docs/agent-defense-benchmarks.md](docs/agent-defense-benchmarks.md) for the
@@ -455,6 +463,7 @@ survives review.
 | `trap <url>` | scan a URL for honeypot and agent-trap indicators; writes a suspicion report |
 | `trap-bypass <url>` | map a trap report onto the bypass playbook; per-kind technique, discipline, and success check |
 | `stealth <dir>` | stealth operating plan: coherent persona, shuffled behavior chain, entropy-checked cadence; `--check` validates |
+| `exposure` | score a session log or stealth plan with classifier-style features; per-risk detail and fix |
 | `preflight <dossier>` | scan target URLs and write `trap-preflight.json` |
 | `sentinel-watch <config>` | poll repos for security-relevant commits and diff excerpts |
 | `eval` | harness self-evaluation scorecard |
