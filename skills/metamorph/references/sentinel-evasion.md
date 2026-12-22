@@ -70,7 +70,10 @@ therefore coherence engineering:
    relevant, occasional API, and real static-asset fetches; an all-API or all-novel
    crawl scores as scraping.
 2. Prefer stable, human-shaped URLs; keep path entropy low where a canonical form
-   exists, and let the query string carry only what a real client would.
+   exists, and let the query string carry only what a real client would. Where the
+   perimeter tags organic-search arrivals, arriving from a real search-result referer
+   with the engine's attribution parameters intact is the most human-shaped entrance
+   a navigation can have.
 3. Carry referer on navigation (same-origin) and let cookies persist; the referer and
    cookie ratios are window statistics, and low ratios on shared addresses feed the
    CGNAT guard's worst case.

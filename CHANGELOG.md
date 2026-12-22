@@ -3,6 +3,18 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [2.2.1] - 2026-12-22
+
+### Changed
+
+- PoW-gate intelligence refreshed against the current gate release: per-rule challenge
+  algorithm selection (fast, hashx, metarefresh) and the WebAssembly compilation tiers
+  up to SIMD-batched solving; `pass-challenge` elapsed-time validation; gate-cookie
+  Max-Age and clock-skew behavior; the reverted strict session binding (expect an
+  opt-in return); and organic-search referer tagging as the human-shaped entrance.
+- Bypass playbook `pow-gate` entry updated to match: solve the served algorithm
+  variant, submit a plausible elapsed time, keep the client clock sane.
+
 ## [2.2.0] - 2026-12-22
 
 ### Added

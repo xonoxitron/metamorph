@@ -56,6 +56,20 @@ render, verify, bound, and register.
   issued cookie is fingerprint-bound. Well-known instances protect major forges and
   mailing-list archives; one forge family fronts a `go-away` deterrent visible as a
   `Via: ...go-away` response header.
+- Current-generation variants (v1.29 line): challenge algorithms are selectable per rule
+  (`fast` SHA-256 scales exponentially with difficulty, `hashx` is ASIC-resistant at
+  roughly 3.3x the cost, `metarefresh` is a trivial d=1 delay), and the `sha256`
+  algorithm can ship as a WebAssembly module in three compilation tiers
+  (`mvp`-compatibility up to SIMD-batched solving of four challenges at once). The
+  `pass-challenge` submission validates `elapsedTime`: non-finite, negative, or
+  excessively large values are rejected so client input cannot poison the timing
+  histogram, and gate cookies now carry a Max-Age so a skewed client clock does not
+  instantly expire a freshly issued session. A stricter challenge-to-session binding
+  shipped and was reverted within the same release cycle; expect it to return as an
+  opt-in policy. Search-engine arrivals (`google.com`, `bing.com`, `duckduckgo.com`,
+  `yahoo.com`, `ecosia.org` referers) can be tagged as organic traffic and passed
+  through with attribution parameters preserved - an honest agent navigating from a
+  real search result page rides a human-shaped path.
 
 ### LLM-generated honeypots
 

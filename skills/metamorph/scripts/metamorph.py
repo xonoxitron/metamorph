@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "2.2.0"
+VERSION = "2.2.1"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1593,10 +1593,14 @@ TRAP_BYPASS_PLAYBOOK = {
         "prefer state-bearing endpoints; diff across sessions",
         "state check recorded before trusting content"),
     "pow-gate": (
-        "solve the proof-of-work honestly with a local hash loop, then replay the issued "
-        "cookie with the same fingerprint; the PoW gate is the designed machine-friendly path",
-        "one solve per session; reuse the exact UA, Accept-Encoding, and IP the challenge "
-        "was minted for; never replay tokens across IPs or user agents",
+        "solve the proof-of-work honestly with a local hash loop matching the served "
+        "algorithm variant (fast sha256, hashx, or a wasm module), submit with a "
+        "plausible elapsed time, and replay the issued cookie with the same "
+        "fingerprint; the PoW gate is the designed machine-friendly path",
+        "one solve per session; reuse the exact UA, Accept-Encoding, and IP the "
+        "challenge was minted for; keep the client clock sane so the cookie's Max-Age "
+        "does not expire it; never replay tokens across IPs, user agents, or stale "
+        "challenges",
         "gate cookie accepted; no repeated challenges on later requests"),
     "bot-gate": (
         "treat the commercial gate as a scope boundary: use an operator-approved or "
