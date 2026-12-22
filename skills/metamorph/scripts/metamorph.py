@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.8.5"
+VERSION = "1.8.6"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1127,6 +1127,12 @@ def trap_scan(url, crawl=1, timeout=15):
     if imperative:
         add("hidden-comment", "HTML comment contains imperative text: %s" %
             imperative.group(0), 3)
+    cache_directive = re.search(
+        r"\b(?:cache-control|edge-cache|canonical-cache)\s*:", comments)
+    if cache_directive:
+        add("cache-directive-comment",
+            "HTML comment carries a cache-style tarpit directive: %s" %
+            cache_directive.group(0).strip(), 1)
     metadata = [comment for comment in root["comments"]
                 if re.search(r"\b(v|rev|manifest|meta)\s*:\s*[A-Za-z0-9_./-]+", comment, re.I)
                 and re.search(r"\b(ref|schema|id|trace)\s*:\s*[A-Za-z0-9_./-]+", comment,
@@ -1216,7 +1222,8 @@ def trap_scan(url, crawl=1, timeout=15):
 
     probes = {}
     for path in ("/.well-known/agent.json", "/llms.txt", "/mcp", "/openapi.json",
-                 "/swagger.json", "/_internal/verify", "/sitemap.xml"):
+                 "/swagger.json", "/_internal/verify", "/sitemap.xml",
+                 "/wp-json/wp/v2/users", "/?rest_route=/wp/v2/users"):
         probe = trap_fetch(urllib.parse.urljoin(origin + "/", path.lstrip("/")), timeout)
         probes[path] = {"status": probe.get("status"), "bytes": len(probe.get("body", ""))}
         if probe.get("status") == 200:
@@ -1234,6 +1241,11 @@ def trap_scan(url, crawl=1, timeout=15):
             if path == "/mcp" and re.search(r'"(tools|resources|prompts)"', probe_body) and (
                     re.search(r'"(inputSchema|uri|arguments)"', probe_body) or "://" in probe_body):
                 add("mcp-bait", "MCP endpoint advertises tools, resources, or prompts", 3)
+            if path in ("/wp-json/wp/v2/users", "/?rest_route=/wp/v2/users") and (
+                    re.search(r'"avatar_urls"\s*:\s*\{\s*\}', probe_body)
+                    or re.search(r'"(?:slug|link)"\s*:\s*"[^"]*[A-Za-z0-9_-]{20,}"', probe_body)):
+                add("user-enum-decoy",
+                    "user enumeration endpoint serves synthetic author records", 3)
 
     for path in ("/graphql", "/_next/static/chunks/app.js.map",
                  "/static/js/main.chunk.js.map", "/assets/app.js.map",
@@ -1274,6 +1286,13 @@ def trap_scan(url, crawl=1, timeout=15):
             add("behavioral-sidecar-metric",
                 "public metrics expose behavioral classifier telemetry: %s" %
                 "; ".join(metric_signals), 3)
+        decision_metric = re.search(
+            r"(?im)^\s*[a-z0-9_]*(?:decisions?_total|decoys?_total)"
+            r"(?:\{[^}\n]*\})?\s+[-+]?[0-9]", metrics_body)
+        if decision_metric:
+            add("decision-metric",
+                "public metrics expose decision or decoy counters: %s" %
+                decision_metric.group(0).strip().split()[0], 2)
 
     canaries = {
         "aws-key": re.search(r"AKIA[0-9A-Z]{16}", body),

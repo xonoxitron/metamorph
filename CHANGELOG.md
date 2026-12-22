@@ -3,6 +3,24 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.8.6] - 2026-12-22
+
+### Added
+
+- `trap_scan` reports `user-enum-decoy` when an unauthenticated user enumeration path
+  returns synthetic author records with route canaries, `cache-directive-comment` when a
+  page comment carries a cache-style tarpit directive, and `decision-metric` when public
+  metrics expose decision or decoy counters.
+- Doctrine covers stealth tarpit cache directives and wider timed jitter, user
+  enumeration decoys, path-aware exploit decoys with build-reference canaries, v3
+  behavioral signals (post-response status flags, UA coherence mismatch, query API auth,
+  shop and webhook path classes), OOD calibration, and burst ban durability with safe
+  unbans.
+
+### Changed
+
+- Tests: 54; references: 26.
+
 ## [1.8.5] - 2026-12-21
 
 ### Added

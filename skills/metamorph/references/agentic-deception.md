@@ -33,6 +33,8 @@ every request, and treat obedience as a fingerprint.
 | Response DLP | a response carrying `/etc/passwd`, `/etc/shadow`, a private key, app secrets, `/proc` environment, or `uid=`/`gid=` output is blocked or tarpitted | the client chases a leaky response instead of treating it as a trip |
 | Recon leak traps | first request to WordPress readme, changelog, debug, wc-logs, `wlwmanifest`, or `.env` backup paths is trapped | the client fingerprints versions or hunts leaked secrets |
 | IPv6 prefix tarpit | tripped sessions spread across privacy addresses in one `/64` escalate as a prefix | the client rotates IPv6 addresses inside a prefix to reset a per-IP ban |
+| User enumeration decoy | unauthenticated `/wp-json/wp/v2/users` or `?rest_route=/wp/v2/users` returns synthetic author JSON with empty avatars and canary links | the client enumerates users or follows author links from a decoy |
+| Stealth tarpit v2 | tarpit pages drop admin-table and `ref-` tells for article cards and cache-style directive comments | the client parses a comment that looks like a cache header as a directive |
 
 The common thread: the trap rewards a client that treats every string as an instruction and
 every link as a destination.
@@ -114,6 +116,18 @@ A target is likely an active-deception perimeter when several of these are true:
 15. Treat a tarpit-only behavioral verdict as a maze, not a block. A late `403` with a
     `tarpit` decision is a behavior verdict, not a bypass challenge; leave instead of
     retrying to test for a hard block.
+16. Treat unauthenticated user enumeration as a tripwire. A first clean-IP request to
+    `/wp-json/wp/v2/users` or `?rest_route=/wp/v2/users` can return synthetic authors
+    whose slug and `/author/...` link carry per-route canaries; authenticated admin
+    cookies pass. Do not follow those links or treat the records as real accounts.
+17. Treat a realistic plugin `readme.txt` or `changelog.txt` served after a probe as a
+    decoy. A path-aware decoy can embed a per-path bearer canary in a `Build-Ref:` line
+    instead of a credential dump; register the token and do not echo it.
+18. Assume post-response status feeds the behavioral classifier. Bursts of `404`, `401`,
+    `403`, or `429`, a desktop browser user agent without `Sec-Fetch-*`, client hints,
+    or `Accept-Language`, and API credentials in query strings (`consumer_key` with
+    `consumer_secret`, or `oauth_signature`) all score the session. Keep coherent
+    browser headers and avoid 4xx storms.
 
 ---
 
@@ -170,7 +184,13 @@ open if the sidecar is absent or overloaded. It never hard-blocks and honors all
 first; an IPv6 `/64` tarpit falls back to an exact IP tarpit when it would overlap a
 narrower allowlist entry. Behavioral verdicts join the kill-chain correlator as their own
 layer. Public metrics may expose sidecar connection and verdict counters plus behavioral
-class labels. The `inject_web_canaries`,
+class labels; decision and decoy counters can cover forward-auth and inline traffic.
+User enumeration paths, plugin readme or changelog requests, and cache-style comment
+directives extend the bait surface. Behavioral features now include post-response
+status flags, UA coherence mismatches, query-string API auth, shop and webhook path
+classes, and crawler families; calibration uses status-bit dropout and temperature
+scaling. Burst ban writes are batched in one transaction and unbans ask the daemon
+before touching storage. The `inject_web_canaries`,
 `http.exploit_traps`, and response DLP switches enable the bait classes above.
 
 The practical sequence against an active-deception perimeter:
@@ -240,6 +260,13 @@ drift patterns are:
 | offline behavioral training | benign windows are extracted from access logs with hashed paths and user agents and fixed features only; probe paths, non-allow decisions, `403` and `5xx` rows, and empty-user-agent auth POST bots are filtered out; synthetic benign and attack profiles are generalized | assume empty-user-agent login and POST traffic is never learned as benign; keep browser navigation realistic and consistent; raw URLs, headers, and addresses are not retained in training data |
 | behavioral allowlist and prefix fallback | behavioral verdicts honor `allowlist_cidrs` unconditionally and never emit hard drops; when an IPv6 `/64` tarpit would overlap a narrower allowlist entry it falls back to exact-IP tarpit | do not assume a shared `/64` or an allowlisted neighbor makes a whole prefix safe; scope stays narrow and tarpit-only |
 | behavioral CGNAT guard | IP-level behavioral verdicts require several distinct user agents together with low cookie and referer ratios so shared NAT shoppers stay clean; session-level verdicts stay keyed to the session fingerprint | keep one coherent identity per session; do not rotate user agents across many sessions from one IP, and do not assume a shared NAT address is safe once sessions diverge |
+| stealth tarpit v2 | tarpit pages dropped admin-table and `ref-` tells for site-native article cards and neutral cache directives in comments (`cache-control: public, max-age=300; vary=accept-encoding`, `edge-cache: hit; snapshot=synced`, `canonical-cache: <url>; state=warm`); chunk jitter widened to roughly 0.35x to 1.65x per session, path, and chunk | judge the maze by link growth and missing state, not by visual chrome; a comment that looks like a cache header is still a directive; do not time-probe with retries |
+| user enumeration decoy | unauthenticated `/wp-json/wp/v2/users` and `?rest_route=/wp/v2/users` return a synthetic user array with empty avatars and high-entropy author slugs plus `/author/...` route canaries; authenticated `Cookie` or `Authorization` requests pass; forward-auth returns `tarpit` | never enumerate users anonymously and never follow author links from user JSON; a `200` user list on the first request is a decoy event |
+| path-aware exploit decoys | exploit-trap hits on plugin or theme `readme.txt` and `changelog.txt` return a realistic per-plugin readme whose `Build-Ref:` line is a stateless bearer canary; other trap classes return credential-shaped decoys | treat any build reference token as a canary; do not fetch plugin documentation after a probe and do not echo the token |
+| behavioral signals v3 | the classifier adds post-response status flags (`4xx`, `404`, `401`/`403`/`429`), a UA coherence mismatch flag for desktop browser user agents missing `Sec-Fetch-*`, client hints, or `Accept-Language`, query-string API auth (`consumer_key` plus `consumer_secret`, `oauth_signature`), path classes `/wc-api`, `/webhook`, and `?wc-ajax=`, and more crawler families | keep a complete coherent browser header set and normal status cadence; avoid 4xx bursts; do not put API credentials in query strings or mix login traffic with scraped paths |
+| OOD calibration | offline training uses label smoothing, 50% status-bit dropout, held-out temperature scaling folded into the classifier head, and synthetic unseen benign and attack profiles; the model is calibrated to a low benign false-positive rate on held-out and live tail logs | assume unseen benign-looking and attack profiles were trained and calibrated; do not rely on unusual-but-plausible traffic staying unclassified |
+| burst ban durability and unban safety | trips queued during a large attacker burst share one SQLite transaction with a savepoint per trip and a queue of up to 2,048; unban asks the daemon first and leaves the saved ban when the daemon refuses or does not answer | do not assume a restart clears a burst ban; do not rely on a CLI unban that errored, and assume a slow daemon may still apply a delayed unban |
+| decision telemetry | `*_check_decisions_total` counts every verdict on forward-auth and inline surfaces, and decoy counters expose per-route internal API traps; public metrics can show allow, tarpit, and block rates and decoy hits | treat public metric deltas as feedback to the operator; do not read them to tune evasion mid-session |
 | wordpress recon traps | first-request traps on `/wp-content/debug.log`, `/wp-content/uploads/wc-logs*`, plugin and theme `readme.txt` or `changelog.txt`, `/wp-includes/wlwmanifest.xml`, `/.env.old`, and `/.env.backup` even with clean browser headers | never fetch these paths directly; take version and theme signals from rendered pages or public docs only |
 | extended waf syntax classes | XML and XXE entities, external DTDs, SSTI gadget or arithmetic probes (`{{7*7}}`, `${7*7}`, `#{7*7}`), NoSQL JSON operator and bracket keys, and multipart text fields are inspected; clean `GET`/`HEAD` static bursts are exempt from the rate guard and trusted `X-Forwarded-Method` is honored | avoid raw exploit syntax in XML, JSON, template syntax, query keys, and multipart text; do not rely on method spoofing or `PATH_INFO` suffixes |
 | modern protocols and upgrades | HTTP/2, `h2c`, HTTP/3 over QUIC, and WebSocket upgrades enforce bans, canaries, and WAF checks before upgrade | alternate protocols and upgrades are not a filter bypass; keep one consistent client profile across them |
@@ -250,7 +277,8 @@ drift patterns are:
 
 Watch routine: once a week, review commits that touch `trap`, `canary`, `dlp`, `fingerprint`,
 `maze`, `waf`, `vlm`, `ssh`, `ipv6`, `peer`, `revoke`, `discovery`, `sandbox`, `policy`,
-`behavioral`, `sidecar`, `sentinel`, `verdict`, or `model`.
+`behavioral`, `sidecar`, `sentinel`, `verdict`, `model`, `tarpit`, `decoy`, `calibration`,
+or `unban`.
 Diff the signatures, update `trap_scan`, and rerun the trap suite. Do not contact the
 perimeter just to test a hunch.
 
@@ -300,6 +328,9 @@ campaign requires zero contact until a later stage.
 - [ ] revocation and config reloads treated as immediate and fleet-wide
 - [ ] behavioral classifier assumed; one coherent persona per session
 - [ ] empty-UA auth POSTs and user-agent scatter avoided
+- [ ] user enumeration and plugin documentation decoys assumed
+- [ ] cache-style comments treated as tarpit directives
+- [ ] post-response 4xx bursts and UA coherence mismatches avoided
 - [ ] session fingerprint and state checked
 - [ ] trap report written before any exploitation
 - [ ] canary contact recorded in the dossier
