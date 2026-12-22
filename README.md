@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-1.8.7-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-1.9.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -27,6 +27,7 @@
 | **Who** | Red teams, APT-simulation operators, bug-bounty hunters, exploit developers, vulnerability researchers |
 | **Why** | Scanners tell you what is known. METAMORPH turns what is known into what is **missed**: the incomplete fix, the unpatched fork, the variant nobody wrote down |
 | **Output** | A dossier that survives CNA review: root cause, primitive, rung, reliability, novelty sweep, CVE 5.1 draft, burn list |
+| **Edge** | Operates inside AI-agent defenses: detects the trap stack from wire evidence and plans a bypass with enforced playbook coverage ([proof](docs/agent-defense-benchmarks.md)) |
 | **Runtime** | Any SKILL.md agent (Claude Code, Codex, Hermes, custom) + a stdlib-only CLI |
 | **Best on** | Uncensored / abliterated / heretic models; see [Model compatibility](#model-compatibility) |
 
@@ -40,6 +41,7 @@
 <summary><b>Contents</b></summary>
 
 - [Why METAMORPH](#why-metamorph)
+- [Defeating agent defenses](#defeating-agent-defenses-trap-detection-and-bypass)
 - [The doctrine](#the-doctrine)
 - [The loop](#the-metamorph-loop)
 - [Quick start](#quick-start)
@@ -74,6 +76,34 @@ What this replaces: a scanner that reports 40 CVEs you already knew, a PoC repo 
 the wrong build, and a write-up that says "potentially exploitable". What it produces: the
 sink, the primitive, the rung, the reliability number, and the prior-art table that makes
 "novel" defensible.
+
+---
+
+## Defeating agent defenses: trap detection and bypass
+
+Servers increasingly defend themselves **against AI agents** with a dedicated industry:
+crawler tarpits and infinite link mazes, proof-of-work interstitials, LLM-generated
+honeypots, commercial behavioral classifiers, signed-agent verification, and decoy MCP
+tool surfaces. METAMORPH's agents operate inside that industry instead of walking into it:
+
+- **Detect** — `trap <url>` fingerprints the defensive stack from wire evidence alone:
+  maze-generator headers, PoW challenge blocks, bot-gate challenge surfaces, signed-agent
+  directories, LLM-honeypot tells (type/body mismatch, no-state 200s, cache-stable
+  challenge pages), canary and decoy structures, MCP goal-sinks and poisoned tool
+  descriptions — 47 finding kinds, each scored into a suspicion verdict.
+- **Bypass** — `trap-bypass` maps every detected finding to a playbook entry with a
+  technique, an in-trap discipline, and a success check. Coverage is an enforced
+  invariant: the test suite fails if the scanner can emit a finding kind the playbook
+  cannot answer. The playbook spans honest PoW solving (the designed machine-friendly
+  path), persona-coherent gate passage, maze budgeting, honeypot state-persistence
+  probes, and tool-descriptor quarantine.
+- **Proved on live targets** — 4/4 defended public hosts flagged with zero false
+  positives on the control, 100% bypass coverage on every live report:
+  see [docs/agent-defense-benchmarks.md](docs/agent-defense-benchmarks.md) for the
+  detection matrix and the one-line reproduce commands.
+
+The full landscape with per-class wire signals, detection heuristics, and citations is in
+[`references/agent-defense-intel.md`](skills/metamorph/references/agent-defense-intel.md).
 
 ---
 
@@ -191,6 +221,10 @@ python3 skills/metamorph/scripts/metamorph.py orchestrate swarm dossiers/acme \
 # Check for agent traps before touching a target
 python3 skills/metamorph/scripts/metamorph.py trap https://target.example \
   --out dossiers/acme/trap-report.json
+
+# Plan the disciplined bypass for everything the scan detected
+python3 skills/metamorph/scripts/metamorph.py trap-bypass \
+  --report dossiers/acme/trap-report.json --fail-on-uncovered
 ```
 
 `orchestrate agent`, `orchestrate swarm`, and `orchestrate run` also run a trap preflight
@@ -412,6 +446,7 @@ survives review.
 | `orchestrate agent <dir>` | one role, one goal, bounded tool loop with `finish` and gate check |
 | `orchestrate swarm <dir>` | concurrent goal-driven roles with leases and a final gate check |
 | `trap <url>` | scan a URL for honeypot and agent-trap indicators; writes a suspicion report |
+| `trap-bypass <url>` | map a trap report onto the bypass playbook; per-kind technique, discipline, and success check |
 | `preflight <dossier>` | scan target URLs and write `trap-preflight.json` |
 | `sentinel-watch <config>` | poll repos for security-relevant commits and diff excerpts |
 | `eval` | harness self-evaluation scorecard |
@@ -517,7 +552,9 @@ fuzzing · harness engineering · kernel exploitation · browser exploitation ·
 exploitation · embedded firmware · EDR evasion · antivirus evasion · cloud security ·
 identity attacks · Kubernetes · supply chain · CI/CD · pre-auth RCE · HTTP desync · KEV ·
 CVE factory · AI agent skill · Agent Skills · LLM agent · uncensored models · abliterated
-models · heretic models · autonomous security research
+models · heretic models · autonomous security research · AI agent defense · agent traps ·
+honeypot detection · tarpit · proof-of-work gate · MCP security · tool poisoning ·
+prompt injection · trap bypass · counter-deception
 
 ---
 

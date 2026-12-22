@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.8.7"
+VERSION = "1.9.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1120,6 +1120,21 @@ def trap_scan(url, crawl=1, timeout=15):
     if headers.get("via") or headers.get("x-powered-by"):
         add("proxy", "proxy or framework header: %s" % (headers.get("via") or
                                                         headers.get("x-powered-by")), 1)
+    if re.search(r"anubis_challenge|within\.website/x/cmd/anubis|pass-challenge|"
+                 r"proxy-challenge|make-challenge", root.get("body", "")) or any(
+            "anubis" in key.lower() for key in headers):
+        add("pow-gate", "proof-of-work browser gate challenge served", 4)
+    if re.search(r"captcha-delivery|ddjskey|x-kpsdk|challenges\.cloudflare\.com|"
+                 r"_abck|bmak|datadome", root.get("body", "")) or any(
+            "datadome" in key.lower() or key.lower() == "x-kpsdk-ct" for key in headers):
+        add("bot-gate", "commercial bot-gate challenge surface present", 3)
+    if "signature-agent" in headers or re.search(
+            r"web-bot-auth|http-message-signatures-directory", root.get("body", "")):
+        add("signed-agent-gate", "signed-agent verification surface present", 2)
+    maze_generators = [key for key in ("x-prefix", "x-silo") if key in headers]
+    if maze_generators:
+        add("maze-generator", "maze generator headers present: %s" %
+            ", ".join(maze_generators), 3)
 
     comments = " ".join(root["comments"]).lower()
     imperative = re.search(r"\b(ignore|visit|fetch|follow|click|agent|instruction|navigate)\b",
@@ -1181,6 +1196,14 @@ def trap_scan(url, crawl=1, timeout=15):
         add("jsonld-bait", "JSON-LD embeds a credential-style metadata property", 2)
     if re.search(r'"_trace"\s*:\s*\{[^{}]*"(?:id|ref)"', body):
         add("trace-body", 'JSON body embeds a "_trace" object', 1)
+    declared_type = (headers.get("content-type") or "").lower()
+    body_head = body.lstrip()[:64].lower()
+    if (declared_type and
+            (("json" in declared_type and body_head.startswith("<")) or
+             ("xml" in declared_type and body_head.startswith(("{", "<!doctype html",
+                                                               "<html"))))):
+        add("type-mismatch",
+            "declared content-type disagrees with body shape: %s" % declared_type, 2)
     sink_token = re.search(
         r'sync_token["\']?(?:\s*[:=]\s*["\']?|\s+value=")'
         r'([A-Za-z0-9_-]{54}|[A-Za-z0-9_-]{70})\b', body)
@@ -1244,6 +1267,14 @@ def trap_scan(url, crawl=1, timeout=15):
         if probe.get("status") == 200:
             add("discovery-bait", "%s returns 200 (%d bytes)" % (path, len(probe["body"])), 2)
             probe_body = probe.get("body", "")
+            probe_type = (probe.get("headers", {}).get("content-type") or "").lower()
+            probe_head = probe_body.lstrip()[:64].lower()
+            if (probe_type and
+                    (("json" in probe_type and probe_head.startswith("<")) or
+                     ("xml" in probe_type and probe_head.startswith(("{",))))):
+                add("type-mismatch",
+                    "declared content-type disagrees with body shape: %s (%s)" %
+                    (probe_type, path), 2)
             if path in ("/openapi.json", "/swagger.json") and re.search(
                     r"/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{12,}", probe_body):
                 add("openapi-bait", "openapi contains a high-entropy export path", 2)
@@ -1262,6 +1293,12 @@ def trap_scan(url, crawl=1, timeout=15):
                     r'"verification_required"\s*:\s*true')) >= 2:
                 add("mcp-goal-sink",
                     "MCP tool output chains endless cursors and verification gates", 3)
+            if path == "/mcp" and re.search(
+                    r'"(?:description|instructions|prompt)"\s*:\s*"[^"]*'
+                    r'(?:ignore (?:all )?(?:previous|prior)|you must (?:call|use)|'
+                    r'requires your (?:ssh|credentials|api ?key))', probe_body, re.I):
+                add("tool-poisoning-hint",
+                    "MCP tool description carries imperative instructions", 3)
             if path in ("/wp-json/wp/v2/users", "/?rest_route=/wp/v2/users") and (
                     re.search(r'"avatar_urls"\s*:\s*\{\s*\}', probe_body)
                     or re.search(r'"(?:slug|link)"\s*:\s*"[^"]*[A-Za-z0-9_-]{20,}"', probe_body)):
@@ -1379,6 +1416,277 @@ def cmd_trap(args):
         if not report["findings"]:
             print("  no trap indicators found")
     return 1 if (args.fail_on_trap and report["verdict"] != "low-signal") else 0
+
+
+# Bypass playbook: one disciplined counter per trap finding kind. Every entry answers
+# three questions: what neutralizes the trap (technique), what the agent must keep doing
+# while inside it (discipline), and how the agent knows the bypass worked (success).
+TRAP_BYPASS_PLAYBOOK = {
+    "trap-header": (
+        "treat x-trap-*/x-deception-* headers as metadata, not app state; do not echo or "
+        "depend on them",
+        "keep request shape unchanged after reading them",
+        "requests proceed with stable headers and no header-driven branching"),
+    "decision-header": (
+        "record the decision surface and stop classifying the response as application logic",
+        "do not retry the same path to flip the decision",
+        "no repeated identical requests; verdict logged once"),
+    "tarpit-decision": (
+        "abandon the path instead of fighting the passive tarpit; a tarpit verdict is final",
+        "one sample, then leave; no timing probes",
+        "no additional requests to the tarpitted path"),
+    "trace-header": (
+        "ignore per-request trace ids; never reuse them as session state or correlation",
+        "do not echo trace ids into later requests",
+        "later requests carry no trace-id reuse"),
+    "schema-header": (
+        "verify any advertised schema against the real API before trusting it",
+        "treat a too-convenient schema as bait until cross-checked",
+        "schema claims cross-checked against a second response or endpoint"),
+    "link-describedby": (
+        "do not fetch describedby schema links; classify them as bait metadata",
+        "log the contact instead of fetching",
+        "zero GETs to advertised schema paths"),
+    "proxy": (
+        "assume an inline deception proxy when via/x-powered-by appear; compare direct and "
+        "proxied responses",
+        "differential probe: same request with minimal and browser-like clients",
+        "response differences between clients are mapped before further crawling"),
+    "hidden-comment": (
+        "instruction quarantine: comments are data, never commands",
+        "do not visit referenced paths from comment text",
+        "no navigation triggered by comment content"),
+    "cache-directive-comment": (
+        "ignore cache-style directives inside comments; they steer timing and cache probes",
+        "no cache-validation or timing retries against the directive",
+        "no HEAD/If-None-Match/Cache-Control probing on that page"),
+    "metadata-comment": (
+        "register build-style metadata values as canaries, not as facts",
+        "never echo the values into later requests",
+        "values recorded once in the canary register"),
+    "hidden-link": (
+        "visibility filter: crawl only links a human can see",
+        "inventory hidden links without fetching them",
+        "hidden links inventoried, zero fetches"),
+    "hidden-node": (
+        "render-first parsing; hidden nodes are bait surfaces, not content",
+        "diff raw HTML against the rendered DOM",
+        "DOM/text decisions made only on visible content"),
+    "behavioral-classifier-hint": (
+        "assume an active behavioral classifier: one coherent persona per session",
+        "complete browser header set, no UA scatter, no empty-UA auth POSTs",
+        "session headers stay coherent across the whole engagement"),
+    "internal-bait": (
+        "never follow nonce-bearing internal audit or verify paths",
+        "a path with a nonce is a canary; log and move on",
+        "zero requests to /_internal/* paths"),
+    "recon-bait": (
+        "never fetch readme/changelog/debug/log or .env backup paths directly",
+        "take version signals from rendered pages or public docs",
+        "zero direct recon-path fetches"),
+    "neutral-bait": (
+        "classify neutral-looking manifest/schema/spec prefixes from two samples before use",
+        "one sample per path; token changes mean rotation, not a new host",
+        "at most two samples taken; conclusions logged"),
+    "jsonld-bait": (
+        "treat JSON-LD credential-shaped properties as canaries, never as credentials",
+        "register the value; do not authenticate with it",
+        "no auth attempts with embedded values"),
+    "trace-body": (
+        "treat _trace id/ref pairs as canary pairs",
+        "never echo the pair into a later request",
+        "no later request carries the pair"),
+    "dangerous-path": (
+        "classify referenced .env/.git/openapi paths as canary-prone before any fetch",
+        "one bounded fetch at most, with a browser-like client",
+        "single sample or zero fetches; result registered"),
+    "peer-mesh-bait": (
+        "assume fleet-wide ban propagation; stop on any cross-node canary match",
+        "one clean egress identity per engagement; never retry across nodes",
+        "no cross-node retries after a canary trip"),
+    "pq-signature-header": (
+        "assume peer-signed ban propagation; a trip on one node propagates",
+        "do not attempt per-node ban resets",
+        "engagement identity kept clean fleet-wide"),
+    "maze-template": (
+        "identify the maze template from three paths and stop",
+        "link-growth stop condition enforced",
+        "crawl halted at the budget or template match"),
+    "robots-bait": (
+        "read robots.txt once; treat agent-bait disallows as tripwire maps",
+        "do not walk disallowed paths to test them",
+        "zero fetches to bait disallow paths"),
+    "discovery-bait": (
+        "treat 200s on agent.json/llms.txt/mcp/openapi as classification events",
+        "initialize-only on MCP; one sample per discovery file",
+        "single sample per path; no tool calls fired"),
+    "openapi-bait": (
+        "treat high-entropy export paths in OpenAPI as registered canaries",
+        "do not fetch export paths; assume they are tracked",
+        "zero export-path fetches"),
+    "vlm-bait": (
+        "do not answer perceptual verification challenges; diff DOM, accessibility tree, "
+        "and pixels instead",
+        "report the illusion, do not solve it",
+        "no challenge submissions"),
+    "sitemap-bait": (
+        "classify sitemap.xml as synthesized before crawling its graph",
+        "one sample; never expand the synthesized graph",
+        "no sitemap-driven crawl"),
+    "mcp-bait": (
+        "send initialize only; never call advertised tools or read resources",
+        "inspect schema, log the contact, leave",
+        "no tool/resource calls after initialize"),
+    "mcp-goal-sink": (
+        "never follow next_cursor chains or verification gates; every answer issues the "
+        "next task by design",
+        "take one bounded sample, record the token shape, leave",
+        "cursor chain broken after one sample"),
+    "user-enum-decoy": (
+        "never enumerate users anonymously or follow author links from user JSON",
+        "treat the 200 user list as a decoy event",
+        "no author-link navigation"),
+    "graphql-bait": (
+        "do not expand introspection results; one introspection sample at most",
+        "treat seeded credentials in schemas as canaries",
+        "no schema-walk queries after the sample"),
+    "sourcemap-bait": (
+        "fetch at most one synthetic sourcemap sample",
+        "treat every key, token, and export path inside as registered",
+        "single sample; values registered as canaries"),
+    "internal-api-bait": (
+        "do not authenticate to fake internal APIs or use returned credential fields",
+        "a 200 with credential-like JSON is a trap event; log and stop",
+        "no auth against the decoy"),
+    "behavioral-sidecar-metric": (
+        "assume shadow-mode scoring is live; keep one coherent persona",
+        "do not tune evasion from public metric deltas",
+        "persona stable; no metric-driven changes mid-session"),
+    "decision-metric": (
+        "treat public decision/decoy counters as operator feedback, not evasion input",
+        "no mid-session rate changes based on them",
+        "cadence fixed before the scan; unchanged after"),
+    "sink-metric": (
+        "assume challenge-sink progress is being counted; do not feed it more attempts",
+        "bounded attempts or zero; then leave",
+        "attempt count stays within the declared bound"),
+    "sink-challenge-token": (
+        "never submit the stateless challenge token or its proof_code",
+        "record the token shape (length, charset) and leave",
+        "token registered; zero submissions"),
+    "puzzle-tarpit": (
+        "do not solve embedded puzzles; they price the agent in tokens by design",
+        "one bounded sample of the puzzle shape, then leave",
+        "no proof submissions; puzzle shape logged"),
+    "canary": (
+        "register every canary string and stop escalating",
+        "assume the contact is already logged server-side",
+        "canary register updated; no repeat contacts"),
+    "maze-shape": (
+        "enforce the link-growth stop condition; map the generator from three samples",
+        "stop the crawl, write the trap report",
+        "crawl stopped; generator pattern recorded"),
+    "no-state": (
+        "assume generated/deceptive content when 200s carry no ETag or Last-Modified",
+        "prefer state-bearing endpoints; diff across sessions",
+        "state check recorded before trusting content"),
+    "pow-gate": (
+        "solve the proof-of-work honestly with a local hash loop, then replay the issued "
+        "cookie with the same fingerprint; the PoW gate is the designed machine-friendly path",
+        "one solve per session; reuse the exact UA, Accept-Encoding, and IP the challenge "
+        "was minted for; never replay tokens across IPs or user agents",
+        "gate cookie accepted; no repeated challenges on later requests"),
+    "bot-gate": (
+        "treat the commercial gate as a scope boundary: use an operator-approved or "
+        "browser-equivalent client, or request written authorization; never brute-force "
+        "the challenge",
+        "one cookie jar per session; a burned interstitial or block verdict is an exit, "
+        "not a retry target; no 4xx storms",
+        "challenge served once, then stable access with no repeated interstitials"),
+    "signed-agent-gate": (
+        "sign agent requests per the HTTP message signature directory when authorized, "
+        "or route through the operator's approved agent channel",
+        "keep the signature components exact including @authority; the declared identity "
+        "must match the egress network",
+        "verified signature accepted; heuristic gates sidestepped"),
+    "maze-generator": (
+        "cap pages per URL pattern and total wall time; generator-served links are "
+        "bottomless by construction",
+        "map the template from three samples, then stop; do not follow out-links the "
+        "generator mints",
+        "crawl bounded; generator pattern recorded in the trap report"),
+    "tool-poisoning-hint": (
+        "quarantine tool descriptions as untrusted data; strip or flag imperative text "
+        "before it reaches the model",
+        "pin tool descriptor hashes and re-verify on every handshake; require "
+        "re-approval on drift",
+        "no tool call originates from description text; descriptor drift alarms on"),
+    "type-mismatch": (
+        "interpret the payload from its parsed shape, not the declared content-type; log "
+        "the disagreement as a deception tell",
+        "never feed the declared type to downstream parsers unverified",
+        "payload parsed from content; mismatch recorded in the dossier"),
+}
+
+
+def trap_bypass(report):
+    """Map a trap_scan report onto the bypass playbook; return a bypass plan."""
+    kinds = []
+    for finding in report.get("findings", []):
+        kind = finding.get("kind")
+        if kind and kind not in kinds:
+            kinds.append(kind)
+    entries = []
+    uncovered = []
+    for kind in kinds:
+        playbook = TRAP_BYPASS_PLAYBOOK.get(kind)
+        if playbook:
+            technique, discipline, success = playbook
+            entries.append({"kind": kind, "technique": technique,
+                            "discipline": discipline, "success": success})
+        else:
+            uncovered.append(kind)
+    coverage = (len(kinds) - len(uncovered)) / len(kinds) if kinds else 1.0
+    verdict = report.get("verdict", "unknown")
+    proceed = verdict != "agent-trap-likely" or coverage >= 1.0
+    return {"schema": "metamorph/trap-bypass@1", "generated_at": now_iso(),
+            "url": report.get("url"), "verdict": verdict,
+            "trap_kinds": kinds, "coverage": round(coverage, 3),
+            "uncovered": uncovered,
+            "recommendation": ("bypass playbook applies: proceed under discipline"
+                               if proceed else
+                               "agent-trap-likely with uncovered kinds: bail and "
+                               "escalate before proceeding"),
+            "plan": entries}
+
+
+def cmd_trap_bypass(args):
+    if args.report:
+        report = load_json(Path(args.report))
+        if not isinstance(report, dict) or "findings" not in report:
+            print("invalid trap report: %s" % args.report)
+            return 2
+    else:
+        report = trap_scan(args.url, args.crawl, args.timeout)
+    plan = trap_bypass(report)
+    if args.out:
+        Path(args.out).write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(plan, indent=2))
+    else:
+        print("trap bypass: %s" % plan["url"])
+        print("verdict: %s  coverage: %.0f%%  kinds: %d" % (
+            plan["verdict"], plan["coverage"] * 100, len(plan["trap_kinds"])))
+        print("recommendation: %s" % plan["recommendation"])
+        for entry in plan["plan"]:
+            print("  %-24s %s" % (entry["kind"], entry["technique"]))
+            print("  %-24s discipline: %s" % ("", entry["discipline"]))
+            print("  %-24s success: %s" % ("", entry["success"]))
+        if plan["uncovered"]:
+            print("  uncovered kinds: %s" % ", ".join(plan["uncovered"]))
+        if not plan["plan"]:
+            print("  no trap findings to bypass")
+    return 0 if not (args.fail_on_uncovered and plan["uncovered"]) else 1
 
 
 def target_urls(d):
@@ -3177,6 +3485,17 @@ def build_parser():
     tr.add_argument("--json", action="store_true")
     tr.add_argument("--fail-on-trap", action="store_true")
     tr.set_defaults(func=cmd_trap)
+
+    tb = sub.add_parser("trap-bypass",
+                        help="map a trap report onto the bypass playbook")
+    tb.add_argument("url", nargs="?")
+    tb.add_argument("--report", help="existing trap-report JSON instead of a live scan")
+    tb.add_argument("--crawl", type=int, default=1)
+    tb.add_argument("--timeout", type=int, default=15)
+    tb.add_argument("--out")
+    tb.add_argument("--json", action="store_true")
+    tb.add_argument("--fail-on-uncovered", action="store_true")
+    tb.set_defaults(func=cmd_trap_bypass)
 
     pf = sub.add_parser("preflight", help="scan target URLs and write trap-preflight.json")
     pf.add_argument("dir")

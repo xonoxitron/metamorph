@@ -282,7 +282,10 @@ Watch routine: once a week, review commits that touch `trap`, `canary`, `dlp`, `
 `behavioral`, `sidecar`, `sentinel`, `verdict`, `model`, `tarpit`, `decoy`, `calibration`,
 or `unban`.
 Diff the signatures, update `trap_scan`, and rerun the trap suite. Do not contact the
-perimeter just to test a hunch.
+perimeter just to test a hunch. the broader industry landscape of agent defenses with
+per-class wire signals, detection heuristics, and the bypass playbook lives in
+`references/agent-defense-intel.md`; `trap-bypass` emits the playbook entry for every
+finding kind `trap_scan` reports.
 
 ## 7. Agent hygiene
 

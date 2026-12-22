@@ -3,6 +3,31 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.9.0] - 2026-12-22
+
+### Added
+
+- Agent-defense intelligence layer: new reference `agent-defense-intel.md` maps the
+  industry defending servers against AI agents (crawler mazes and tarpits, proof-of-work
+  interstitials, LLM-generated honeypots, behavioral classifiers and CDN gating,
+  signed-agent verification, MCP and tool-surface traps) with per-class wire signals,
+  detection heuristics, and a cited bibliography.
+- `trap_scan` reports six new finding kinds: `pow-gate` (proof-of-work browser gate),
+  `bot-gate` (commercial bot-gate challenge surface), `signed-agent-gate` (HTTP message
+  signature verification surface), `maze-generator` (maze generator headers),
+  `tool-poisoning-hint` (imperative instructions in MCP tool descriptions), and
+  `type-mismatch` (declared content-type versus body shape, a honeypot generation tell).
+- New `trap-bypass` command: maps every trap finding onto a 47-entry bypass playbook
+  (technique, in-trap discipline, success check) with enforced coverage, `--report`
+  replay, `--fail-on-uncovered`, and JSON output.
+- Live proof: `docs/agent-defense-benchmarks.md` publishes the detection matrix from real
+  deployed defenses (4/4 defended hosts flagged, control clean, 100% bypass coverage) with
+  reproduce commands.
+
+### Changed
+
+- Tests: 59; references: 27.
+
 ## [1.8.7] - 2026-12-22
 
 ### Added
