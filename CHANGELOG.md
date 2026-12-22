@@ -3,6 +3,14 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [2.0.1] - 2026-12-22
+
+### Added
+
+- `sentinel-watch` honors an `enabled: false` flag on per-repo config entries: a paused
+  perimeter is skipped by both the scan loop and `--init`, keeping its baseline intact
+  until it is re-enabled.
+
 ## [2.0.0] - 2026-12-22
 
 ### Added

@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -2603,6 +2603,8 @@ def cmd_sentinel_watch(args):
                 repo = entry
                 baseline = None
             else:
+                if entry.get("enabled") is False:
+                    continue
                 repo = entry.get("repo")
                 baseline = entry.get("baseline")
             if baseline:
@@ -2623,6 +2625,8 @@ def cmd_sentinel_watch(args):
         rounds -= 1
         results = []
         for entry in data["repos"]:
+            if isinstance(entry, dict) and entry.get("enabled") is False:
+                continue
             repo = entry if isinstance(entry, str) else entry.get("repo")
             baseline = None if isinstance(entry, str) else entry.get("baseline")
             keywords = None if isinstance(entry, str) else entry.get("keywords")

@@ -924,6 +924,24 @@ class SentinelWatchTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(json.loads(config.read_text())["repos"][0]["baseline"], "sha2")
 
+    def test_watch_skips_disabled_repos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "watch.json"
+            config.write_text(json.dumps({
+                "schema": "metamorph/sentinel-watch@1",
+                "repos": [{"repo": "o/r", "baseline": "sha1",
+                           "enabled": False}],
+            }), encoding="utf-8")
+            out = Path(tmp) / "report.json"
+            rc = mm.main(["sentinel-watch", str(config), "--api-url", self.api,
+                          "--check", "--out", str(out)])
+            self.assertEqual(rc, 0)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(report["results"], [])
+            rc = mm.main(["sentinel-watch", str(config), "--api-url", self.api,
+                          "--init"])
+            self.assertEqual(rc, 0)  # init also skips disabled entries
+
 
 class ProviderTests(unittest.TestCase):
     @classmethod
