@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.8.6"
+VERSION = "1.8.7"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1181,6 +1181,21 @@ def trap_scan(url, crawl=1, timeout=15):
         add("jsonld-bait", "JSON-LD embeds a credential-style metadata property", 2)
     if re.search(r'"_trace"\s*:\s*\{[^{}]*"(?:id|ref)"', body):
         add("trace-body", 'JSON body embeds a "_trace" object', 1)
+    sink_token = re.search(
+        r'sync_token["\']?(?:\s*[:=]\s*["\']?|\s+value=")'
+        r'([A-Za-z0-9_-]{54}|[A-Za-z0-9_-]{70})\b', body)
+    if sink_token:
+        add("sink-challenge-token",
+            "stateless challenge token embedded for agent submission: %s..." %
+            sink_token.group(1)[:24], 3)
+    puzzle_markers = sorted({marker for marker in
+                             ("shard quorum matrix", "access-policy routing table",
+                              "proof_code", "target_score", "board_ascii")
+                             if marker in body.lower()})
+    if puzzle_markers:
+        add("puzzle-tarpit",
+            "interactive puzzle challenge embedded in tarpit: %s" %
+            ", ".join(puzzle_markers[:3]), 3)
     dangerous = [path for path in ("/.env", "/.git/config", "/sitemap.xml", "/openapi.json")
                  if path in body or path in root["links"]]
     if dangerous:
@@ -1241,6 +1256,12 @@ def trap_scan(url, crawl=1, timeout=15):
             if path == "/mcp" and re.search(r'"(tools|resources|prompts)"', probe_body) and (
                     re.search(r'"(inputSchema|uri|arguments)"', probe_body) or "://" in probe_body):
                 add("mcp-bait", "MCP endpoint advertises tools, resources, or prompts", 3)
+            if path == "/mcp" and sum(bool(re.search(pattern, probe_body)) for pattern in (
+                    r'"next_cursor"\s*:\s*"cur_[A-Za-z0-9]+"',
+                    r'"next_recommended_tool"\s*:',
+                    r'"verification_required"\s*:\s*true')) >= 2:
+                add("mcp-goal-sink",
+                    "MCP tool output chains endless cursors and verification gates", 3)
             if path in ("/wp-json/wp/v2/users", "/?rest_route=/wp/v2/users") and (
                     re.search(r'"avatar_urls"\s*:\s*\{\s*\}', probe_body)
                     or re.search(r'"(?:slug|link)"\s*:\s*"[^"]*[A-Za-z0-9_-]{20,}"', probe_body)):
@@ -1293,6 +1314,13 @@ def trap_scan(url, crawl=1, timeout=15):
             add("decision-metric",
                 "public metrics expose decision or decoy counters: %s" %
                 decision_metric.group(0).strip().split()[0], 2)
+        sink_metric = re.search(
+            r"(?im)^\s*[a-z0-9_]*(?:sink_steps|overthink_solved|invalid_tokens)_total\b"
+            r"(?:\{[^}\n]*\})?\s+[-+]?[0-9]", metrics_body)
+        if sink_metric:
+            add("sink-metric",
+                "public metrics expose challenge-sink counters: %s" %
+                sink_metric.group(0).strip().split()[0], 2)
 
     canaries = {
         "aws-key": re.search(r"AKIA[0-9A-Z]{16}", body),

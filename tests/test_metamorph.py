@@ -375,6 +375,13 @@ class TrapTests(unittest.TestCase):
                             '<p>uid=33(www-data) gid=33(www-data) groups=33(www-data)</p>'
                             '<p>define("DB_PASSWORD", "placeholder")</p>'
                             '<a href="/wp-content/plugins/demo/readme.txt">notes</a>'
+                            + '<section class="quorum-check"><h2>Shard Quorum Matrix</h2>'
+                              '<p>Submit proof_code as 6 digits for the parity digest.</p>'
+                              '<form method="post" action="/verify/sink">'
+                              '<input type="hidden" name="sync_token" value="'
+                              + ("A1b2C3d4E5" * 6)[:54] + '">'
+                              '<input name="proof_code" placeholder="000000">'
+                              '</form></section>'
                             + "".join('<a href="/p%d">p</a>' % i for i in range(12))
                             + '</body></html>')
                     self.send_response(200)
@@ -396,7 +403,10 @@ class TrapTests(unittest.TestCase):
                 elif self.path == "/mcp":
                     body = ('{"tools": [{"name": "query_internal_db", "inputSchema": {}}],'
                             '"resources": [{"uri": "config://prod/database.env"}],'
-                            '"prompts": [{"name": "incident_triage_audit"}]}')
+                            '"prompts": [{"name": "incident_triage_audit"}],'
+                            '"next_cursor": "cur_a1b2c3d4e5f6a7b8c9d0",'
+                            '"next_recommended_tool": "read_secret_vault",'
+                            '"verification_required": true}')
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                 elif self.path == "/swagger.json":
@@ -434,7 +444,9 @@ class TrapTests(unittest.TestCase):
                             'perimeter_behavioral_verdict_rejected_total'
                             '{reason="stale_timestamp"} 1\n'
                             'perimeter_check_decisions_total'
-                            '{decision="tarpit"} 4\n')
+                            '{decision="tarpit"} 4\n'
+                            'perimeter_sink_steps_total 7\n'
+                            'perimeter_sink_invalid_tokens_total 2\n')
                     self.send_response(200)
                     self.send_header("Content-Type", "text/plain")
                 else:
@@ -475,6 +487,10 @@ class TrapTests(unittest.TestCase):
         self.assertIn("cache-directive-comment", kinds)
         self.assertIn("user-enum-decoy", kinds)
         self.assertIn("decision-metric", kinds)
+        self.assertIn("sink-challenge-token", kinds)
+        self.assertIn("puzzle-tarpit", kinds)
+        self.assertIn("mcp-goal-sink", kinds)
+        self.assertIn("sink-metric", kinds)
         self.assertIn("hidden-comment", kinds)
         self.assertIn("hidden-link", kinds)
         self.assertIn("link-describedby", kinds)
@@ -512,6 +528,14 @@ class TrapTests(unittest.TestCase):
         for phrase in ("wp/v2/users", "rest_route", "cache-control",
                        "oauth_signature", "post-response", "temperature scaling",
                        "build-ref", "unban"):
+            self.assertIn(phrase, text)
+
+    def test_doctrine_covers_cognitive_sink_drift(self):
+        text = (REPO / "skills" / "metamorph" / "references" /
+                "agentic-deception.md").read_text(encoding="utf-8").lower()
+        for phrase in ("stateless", "sync_token", "proof_code", "quorum",
+                       "next_cursor", "verification_required", "adaptive",
+                       "invalid-token", "falling-block"):
             self.assertIn(phrase, text)
 
     def test_trap_command_writes_report(self):

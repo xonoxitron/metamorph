@@ -3,6 +3,25 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.8.7] - 2026-12-22
+
+### Added
+
+- `trap_scan` reports `sink-challenge-token` when a page embeds a stateless 54- or
+  70-character challenge token for agent submission, `puzzle-tarpit` when the body
+  carries an interactive puzzle challenge (quorum matrix, routing-cost table, or
+  falling-block target), `mcp-goal-sink` when MCP tool output chains endless cursors
+  with verification gates, and `sink-metric` when public metrics expose challenge-sink
+  step, solved, or invalid-token counters.
+- Doctrine covers stateless cognitive goal-sink tarpits: MAC-authenticated challenge
+  tokens bound to a derived actor, puzzle classes with adaptive phase floors and
+  near-miss messaging, cyclic cursor and recommended-tool chaining, invalid-token
+  counters, and header-preserving tarpit responses.
+
+### Changed
+
+- Tests: 55; references: 26.
+
 ## [1.8.6] - 2026-12-22
 
 ### Added
