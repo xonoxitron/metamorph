@@ -3,7 +3,7 @@ name: metamorph
 description: Use when hunting, proving, or weaponizing an unknown vulnerability on an authorized target; maps the target to known CVEs, harvests and dissects public PoCs, reconstructs root cause from patches, forges a novel exploit, and rules it out as a brand-new CVE with a duplicate-proof dossier.
 license: Apache-2.0
 metadata:
-  version: "1.11.0"
+  version: "2.0.0"
   domain: offensive-security
   loop: METAMORPH
 ---

@@ -3,7 +3,7 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
-## [1.11.0] - 2026-12-22
+## [2.0.0] - 2026-12-22
 
 ### Added
 
@@ -18,17 +18,6 @@ SemVer.
   risk - missing or tooling UA, coherence mismatch, referer/cookie ratios, metronomic
   cadence, burst rate, path-class monotony, query-string credentials, path entropy,
   status storms - each with the doctrine fix.
-- Stealth integration: the exposure cadence rules reuse the stealth chain's CV floor,
-  so a plan that passes `stealth --check` also passes the classifier-side cadence gate.
-
-### Changed
-
-- Tests: 71; references: 28.
-
-## [1.10.0] - 2026-12-22
-
-### Added
-
 - Stealth operating mode: new `stealth <dossier>` command plans the session as a
   coherence-validated persona plus an unpredictable behavior chain; `--check`
   re-validates any plan and fails metronomic ones.
@@ -42,10 +31,12 @@ SemVer.
 - Doctrine section 10 (stealth operating mode) and two anti-pattern rows (metronomic
   cadence, persona drift); the agent-defense-intel behavioral-gate bypass now runs
   under the stealth mode.
+- Stealth integration: the exposure cadence rules reuse the stealth chain's CV floor,
+  so a plan that passes `stealth --check` also passes the classifier-side cadence gate.
 
 ### Changed
 
-- Tests: 65; references: 27.
+- Tests: 71; references: 28.
 
 ## [1.9.0] - 2026-12-22
 
