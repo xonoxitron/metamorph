@@ -3,7 +3,7 @@ name: metamorph
 description: Use when hunting, proving, or weaponizing an unknown vulnerability on an authorized target; maps the target to known CVEs, harvests and dissects public PoCs, reconstructs root cause from patches, forges a novel exploit, and rules it out as a brand-new CVE with a duplicate-proof dossier.
 license: Apache-2.0
 metadata:
-  version: "1.9.0"
+  version: "1.10.0"
   domain: offensive-security
   loop: METAMORPH
 ---
@@ -49,7 +49,9 @@ record an honest negative or go back.
    `agent.json`, and MCP bait are traps for agents. Render before parsing, price every request,
    and treat obedience as a fingerprint. See `references/agentic-deception.md` and the
    wider defense landscape with detection and bypass playbooks in
-   `references/agent-defense-intel.md` (`trap_scan` detects, `trap-bypass` plans).
+   `references/agent-defense-intel.md` (`trap_scan` detects, `trap-bypass` plans,
+   `stealth` runs the session under a coherent persona and an unpredictable,
+   entropy-checked behavior chain).
 
 ## The loop
 

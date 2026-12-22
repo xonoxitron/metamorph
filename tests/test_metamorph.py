@@ -347,6 +347,94 @@ class OrchestrationTests(unittest.TestCase):
             self.assertIn("GATES:", brief)
 
 
+class StealthTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        (self.d / "target-map.json").write_text(json.dumps({
+            "schema": "metamorph/target-map@1",
+            "components": [],
+            "surfaces": [],
+            "targets": [
+                {"name": "alpha", "url": "https://alpha.example"},
+                {"name": "bravo", "url": "https://bravo.example"},
+                {"name": "charlie", "base_url": "https://charlie.example"},
+            ]}), encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_stealth_plan_is_ready_and_unpredictable(self):
+        plan = mm.build_stealth_plan(str(self.d), seed=11)
+        self.assertEqual(plan["schema"], "metamorph/stealth-plan@1")
+        self.assertEqual(plan["verdict"], "stealth-ready")
+        self.assertEqual(plan["reasons"], [])
+        targets = {step["target"] for step in plan["behavior_chain"]}
+        self.assertEqual(targets, {"https://alpha.example",
+                                   "https://bravo.example",
+                                   "https://charlie.example"})
+        for kind in ("trap-scan", "engage-bounded"):
+            self.assertIn(kind, {step["kind"] for step in plan["behavior_chain"]})
+        delays = [step["delay_s"] for step in plan["behavior_chain"]]
+        self.assertTrue(all(45 <= d <= 240 for d in delays))
+        self.assertGreaterEqual(plan["entropy"]["delay_cv"], mm.STEALTH_MIN_CV)
+        self.assertLessEqual(plan["entropy"]["max_const_run"], mm.STEALTH_MAX_RUN)
+        again = mm.build_stealth_plan(str(self.d), seed=11)
+        self.assertEqual([s["delay_s"] for s in plan["behavior_chain"]],
+                         [s["delay_s"] for s in again["behavior_chain"]])
+        other = mm.build_stealth_plan(str(self.d), seed=12)
+        self.assertNotEqual([s["delay_s"] for s in plan["behavior_chain"]],
+                            [s["delay_s"] for s in other["behavior_chain"]])
+
+    def test_stealth_rejects_incoherent_persona(self):
+        bad = dict(mm.STEALTH_PERSONA_DEFAULT)
+        bad["client_hints"] = {}
+        bad["accept_language"] = ""
+        errors = mm.persona_errors(bad)
+        self.assertTrue(any("client hints" in e for e in errors))
+        self.assertTrue(any("accept_language" in e for e in errors))
+        plan = mm.build_stealth_plan(str(self.d), seed=3, persona=bad)
+        self.assertEqual(plan["verdict"], "rejected")
+        self.assertTrue(plan["reasons"])
+
+    def test_stealth_check_catches_predictable_chain(self):
+        plan = mm.build_stealth_plan(str(self.d), seed=5)
+        plan["behavior_chain"] = [
+            {"seq": i, "kind": "engage-bounded",
+             "target": "https://alpha.example", "delay_s": 60}
+            for i in range(6)]
+        plan["entropy"] = {"delay_cv": 0.0, "max_const_run": 6}
+        path = self.d / "stealth-plan.json"
+        path.write_text(json.dumps(plan), encoding="utf-8")
+        rc = mm.main(["stealth", str(self.d), "--check"])
+        self.assertEqual(rc, 1)
+
+    def test_stealth_command_plan_and_check(self):
+        rc = mm.main(["stealth", str(self.d), "--seed", "9"])
+        self.assertEqual(rc, 0)
+        self.assertTrue((self.d / "stealth-plan.json").exists())
+        rc = mm.main(["stealth", str(self.d), "--check"])
+        self.assertEqual(rc, 0)
+
+    def test_stealth_command_rejects_bad_stored_persona(self):
+        (self.d / "stealth-persona.json").write_text(json.dumps(
+            {"user_agent": "lib-http/1.0", "client_hints": {}}),
+            encoding="utf-8")
+        rc = mm.main(["stealth", str(self.d), "--seed", "1"])
+        self.assertEqual(rc, 1)
+        rc = mm.main(["stealth", str(self.d), "--seed", "1", "--force"])
+        self.assertEqual(rc, 1)  # plans, but verdict stays rejected
+        plan = json.loads((self.d / "stealth-plan.json").read_text())
+        self.assertEqual(plan["verdict"], "rejected")
+
+    def test_doctrine_covers_stealth_mode(self):
+        text = (REPO / "skills" / "metamorph" / "references" /
+                "agentic-deception.md").read_text(encoding="utf-8").lower()
+        for phrase in ("stealth operating mode", "behavior chain", "coherent persona",
+                       "coefficient of variation", "entropy", "unpredictable"):
+            self.assertIn(phrase, text)
+
+
 class TrapTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

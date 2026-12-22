@@ -158,7 +158,10 @@ render, verify, bound, and register.
 - Behavioral gates: one coherent persona and one cookie jar per session; a burned
   interstitial or block verdict is an exit, not a retry; no 4xx storms; browser-equivalent
   TLS/h2 stacks only when the engagement authorizes impersonation-grade tooling; else
-  declare the agent honestly and accept the gate.
+  declare the agent honestly and accept the gate. Run the whole session under the
+  stealth operating mode (see `references/agentic-deception.md` section 10): a
+  coherence-validated persona and an entropy-checked, shuffled behavior chain, planned
+  and checked with `stealth <dossier>` before first contact.
 - Signed-agent gates: when authorized, sign per the web-bot-auth profile (exact
   components including `@authority`); verified signatures sidestep heuristic gates.
 - Tool-surface traps: initialize-only on unknown MCP servers; quarantine descriptions as

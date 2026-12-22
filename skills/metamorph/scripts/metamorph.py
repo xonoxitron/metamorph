@@ -19,6 +19,7 @@ import argparse
 import hashlib
 import json
 import os
+import random
 import re
 import shlex
 import shutil
@@ -35,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1687,6 +1688,217 @@ def cmd_trap_bypass(args):
         if not plan["plan"]:
             print("  no trap findings to bypass")
     return 0 if not (args.fail_on_uncovered and plan["uncovered"]) else 1
+
+
+# --- stealth operating mode -------------------------------------------------
+# Stealth is a session-level operating model, not an evasion gadget: a coherent
+# persona, an entropy-checked behavior chain, and the bypass disciplines from
+# TRAP_BYPASS_PLAYBOOK applied for the whole engagement. Seeded chains are
+# reproducible for after-action review; unseeded chains are unpredictable.
+
+STEALTH_PERSONA_DEFAULT = {
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "header_order": ["host", "connection", "cache-control", "sec-ch-ua",
+                     "sec-ch-ua-mobile", "sec-ch-ua-platform",
+                     "upgrade-insecure-requests", "user-agent", "accept",
+                     "sec-fetch-site", "sec-fetch-mode", "sec-fetch-user",
+                     "sec-fetch-dest", "accept-encoding", "accept-language",
+                     "cookie"],
+    "accept_language": "en-US,en;q=0.9",
+    "client_hints": {
+        "sec_ch_ua": '"Chromium";v="131", "Not_A?Brand";v="24"',
+        "sec_ch_ua_mobile": "?0",
+        "sec_ch_ua_platform": '"Linux"',
+    },
+    "cookie_jar_policy": "single-per-session",
+    "tls_stack_class": "browser-equivalent",
+    "ja4_selfcheck_url": "https://tls.peet.ws/api/all",
+}
+
+STEALTH_DELAY_RANGE = (45, 240)
+STEALTH_MIN_CV = 0.25
+STEALTH_MAX_RUN = 2
+
+STEALTH_INVARIANTS = (
+    "one persona and one cookie jar for the whole session",
+    "at most max_requests_per_host requests per host per window_seconds window",
+    "no more than two 4xx responses per host before bailing",
+    "hidden comments, hidden links, and discovery bait are never followed",
+    "canary register updated after every trap finding",
+    "chain order shuffles only independent steps; dependent steps keep causal order",
+    "challenge sinks, puzzle tarpits, and cursor chains get one bounded sample",
+)
+
+
+def persona_errors(persona):
+    """Coherence check: the persona must not contradict itself on the wire."""
+    errors = []
+    ua = str(persona.get("user_agent", ""))
+    if not ua or "Mozilla" not in ua:
+        errors.append("user_agent missing or not browser-like")
+    hints = persona.get("client_hints") or {}
+    version = re.search(r"Chrome/(\d+)", ua)
+    if "Chrome" in ua:
+        if not all(hints.get(key) for key in
+                   ("sec_ch_ua", "sec_ch_ua_mobile", "sec_ch_ua_platform")):
+            errors.append("Chrome user-agent without complete client hints")
+        if version and version.group(1) not in str(hints.get("sec_ch_ua", "")):
+            errors.append("client-hint version disagrees with user-agent version")
+    if not persona.get("accept_language"):
+        errors.append("accept_language missing (desktop-UA coherence tell)")
+    order = persona.get("header_order") or []
+    for required in ("user-agent", "accept", "accept-language"):
+        if required not in order:
+            errors.append("header_order missing %s" % required)
+    if persona.get("cookie_jar_policy") not in ("single-per-session",
+                                                "host-scoped"):
+        errors.append("cookie_jar_policy must be single-per-session or host-scoped")
+    return errors
+
+
+def _stealth_delays(count, rng):
+    lo, hi = STEALTH_DELAY_RANGE
+    for _ in range(20):
+        delays = []
+        while len(delays) < count:
+            value = rng.randint(lo, hi)
+            if (len(delays) >= STEALTH_MAX_RUN
+                    and all(d == value for d in delays[-STEALTH_MAX_RUN:])):
+                continue
+            delays.append(value)
+        if _delay_cv(delays) >= STEALTH_MIN_CV or count < 4:
+            return delays
+    return delays
+
+
+def _delay_cv(values):
+    if not values:
+        return 0.0
+    mean = sum(values) / len(values)
+    if mean <= 0:
+        return 0.0
+    variance = sum((v - mean) ** 2 for v in values) / len(values)
+    return (variance ** 0.5) / mean
+
+
+def _max_const_run(values):
+    best = run = 1
+    for prev, cur in zip(values, values[1:]):
+        run = run + 1 if prev == cur else 1
+        best = max(best, run)
+    return best if values else 0
+
+
+def build_stealth_plan(d, seed=None, persona=None):
+    """Plan a stealth session over the dossier targets: shuffled chain,
+    jittered cadence, coherent persona, playbook invariants."""
+    urls = target_urls(d)
+    if not urls:
+        return None
+    if persona is None:
+        stored = load_json(Path(d) / "stealth-persona.json")
+        persona = dict(STEALTH_PERSONA_DEFAULT)
+        if isinstance(stored, dict):
+            persona.update(stored)
+    rng = random.Random(seed)
+    order = list(urls)
+    rng.shuffle(order)
+    delays = _stealth_delays(max(len(order), 4), rng)
+    steps = []
+    for index, url in enumerate(order):
+        steps.append({"seq": index * 2, "kind": "trap-scan", "target": url,
+                      "delay_s": delays[index % len(delays)]})
+        steps.append({"seq": index * 2 + 1, "kind": "engage-bounded",
+                      "target": url,
+                      "window_offset_s": rng.randint(0, 30),
+                      "delay_s": delays[(index + 1) % len(delays)]})
+    cv = _delay_cv(delays)
+    max_run = _max_const_run(delays)
+    persona_problems = persona_errors(persona)
+    ready = not persona_problems and cv >= STEALTH_MIN_CV and max_run <= STEALTH_MAX_RUN
+    reasons = list(persona_problems)
+    if cv < STEALTH_MIN_CV:
+        reasons.append("delay CV %.2f below %.2f" % (cv, STEALTH_MIN_CV))
+    if max_run > STEALTH_MAX_RUN:
+        reasons.append("constant-delay run of %d exceeds %d" %
+                       (max_run, STEALTH_MAX_RUN))
+    return {
+        "schema": "metamorph/stealth-plan@1", "generated_at": now_iso(),
+        "seed": seed, "persona": persona,
+        "limits": {"delay_range_s": list(STEALTH_DELAY_RANGE),
+                   "min_cv": STEALTH_MIN_CV, "max_const_run": STEALTH_MAX_RUN},
+        "entropy": {"delay_cv": round(cv, 3), "max_const_run": max_run},
+        "behavior_chain": steps,
+        "invariants": list(STEALTH_INVARIANTS),
+        "verdict": "stealth-ready" if ready else "rejected",
+        "reasons": reasons,
+    }
+
+
+def cmd_stealth(args):
+    if args.check:
+        plan = load_json(Path(args.out)) if args.out else load_json(
+            Path(args.dir) / "stealth-plan.json")
+        if not isinstance(plan, dict) or plan.get("schema") != \
+                "metamorph/stealth-plan@1":
+            print("stealth check: invalid or missing stealth-plan.json")
+            return 2
+        problems = list(persona_errors(plan.get("persona") or {}))
+        delays = [step.get("delay_s") for step in plan.get("behavior_chain", [])
+                  if isinstance(step, dict) and step.get("delay_s") is not None]
+        entropy = plan.get("entropy") or {}
+        if delays and _delay_cv(delays) < STEALTH_MIN_CV:
+            problems.append("delay CV %.2f below %.2f" %
+                            (_delay_cv(delays), STEALTH_MIN_CV))
+        if delays and _max_const_run(delays) > STEALTH_MAX_RUN:
+            problems.append("constant-delay run %d exceeds %d" %
+                            (_max_const_run(delays), STEALTH_MAX_RUN))
+        if entropy and entropy.get("delay_cv", 1.0) < STEALTH_MIN_CV:
+            problems.append("recorded entropy below floor")
+        ok = not problems and plan.get("verdict") == "stealth-ready"
+        print("stealth check: %s (persona %s, delay CV %s, max run %s)" % (
+            "OK" if ok else "REJECTED",
+            "coherent" if not persona_errors(plan.get("persona") or {})
+            else "incoherent",
+            entropy.get("delay_cv", _delay_cv(delays) if delays else "n/a"),
+            entropy.get("max_const_run", _max_const_run(delays) if delays
+                        else "n/a")))
+        for problem in problems:
+            print("  %s" % problem)
+        return 0 if ok else 1
+    persona_override = None
+    stored = load_json(Path(args.dir) / "stealth-persona.json")
+    if isinstance(stored, dict):
+        persona_override = dict(STEALTH_PERSONA_DEFAULT)
+        persona_override.update(stored)
+        problems = persona_errors(persona_override)
+        if problems and not args.force:
+            print("stealth: persona incoherent, refusing to plan:")
+            for problem in problems:
+                print("  %s" % problem)
+            return 1
+    plan = build_stealth_plan(args.dir, seed=args.seed, persona=persona_override)
+    if plan is None:
+        print("stealth: no HTTP targets in target-map.json")
+        return 2
+    out_path = args.out or str(Path(args.dir) / "stealth-plan.json")
+    Path(out_path).write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(plan, indent=2))
+    else:
+        print("stealth plan: %s (%s)" % (args.dir, plan["verdict"]))
+        print("seed: %s  delay CV: %.2f  max const run: %d  steps: %d" % (
+            plan["seed"], plan["entropy"]["delay_cv"],
+            plan["entropy"]["max_const_run"], len(plan["behavior_chain"])))
+        for step in plan["behavior_chain"]:
+            print("  t+%4ds  %-14s %s" % (step["delay_s"], step["kind"],
+                                          step["target"]))
+        for invariant in plan["invariants"]:
+            print("  invariant: %s" % invariant)
+        for reason in plan["reasons"]:
+            print("  reason: %s" % reason)
+    return 0 if plan["verdict"] == "stealth-ready" else 1
 
 
 def target_urls(d):
@@ -3496,6 +3708,21 @@ def build_parser():
     tb.add_argument("--json", action="store_true")
     tb.add_argument("--fail-on-uncovered", action="store_true")
     tb.set_defaults(func=cmd_trap_bypass)
+
+    st = sub.add_parser("stealth",
+                        help="build or check a stealth operating plan with a "
+                             "shuffled, entropy-checked behavior chain")
+    st.add_argument("dir")
+    st.add_argument("--seed", type=int, default=None,
+                    help="reproducible chain seed; omit for unpredictable")
+    st.add_argument("--check", action="store_true",
+                    help="validate an existing stealth-plan.json instead of "
+                         "building one")
+    st.add_argument("--force", action="store_true",
+                    help="plan even if the stored persona fails coherence")
+    st.add_argument("--out")
+    st.add_argument("--json", action="store_true")
+    st.set_defaults(func=cmd_stealth)
 
     pf = sub.add_parser("preflight", help="scan target URLs and write trap-preflight.json")
     pf.add_argument("dir")

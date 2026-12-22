@@ -3,6 +3,28 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [1.10.0] - 2026-12-22
+
+### Added
+
+- Stealth operating mode: new `stealth <dossier>` command plans the session as a
+  coherence-validated persona plus an unpredictable behavior chain; `--check`
+  re-validates any plan and fails metronomic ones.
+- Behavior chains shuffle independent targets, jitter cadence inside a bounded window,
+  and enforce two hard entropy gates (delay coefficient of variation >= 0.25, no
+  constant-delay runs longer than two); seeded chains reproduce exactly for
+  after-action review, unseeded chains are unpredictable by construction.
+- Persona coherence validation: user agent, client hints, `sec-fetch-*` set, header
+  order, accept language, and TLS stack class must agree before planning; incoherent
+  personas block planning and stay recorded as `rejected`.
+- Doctrine section 10 (stealth operating mode) and two anti-pattern rows (metronomic
+  cadence, persona drift); the agent-defense-intel behavioral-gate bypass now runs
+  under the stealth mode.
+
+### Changed
+
+- Tests: 65; references: 27.
+
 ## [1.9.0] - 2026-12-22
 
 ### Added

@@ -343,7 +343,44 @@ campaign requires zero contact until a later stage.
 
 ---
 
-## 10. Anti-patterns
+## 10. Stealth operating mode
+
+Stealth is a session-level operating model, not an evasion gadget. The goal is not to
+look human; it is to be internally coherent, entropy-rich, and boring to score. A
+behavioral classifier separates agents by contradiction and regularity, so the mode has
+two halves: a persona that never disagrees with itself, and a behavior chain a model
+cannot predict from its history.
+
+**Persona coherence.** One persona and one cookie jar per session, end to end. The
+declared user agent, client hints, `sec-fetch-*` set, `accept-language`, header order,
+and TLS stack class must agree; a desktop-browser UA without client hints or with a
+stale version string is itself a classifier feature. Before first contact, self-check
+the stack against a TLS/header echo endpoint and record the observed fingerprint in the
+dossier; verify that a claimed operator identity resolves to the operator's real
+network ranges before leaning on it.
+
+**Behavior chains.** The engagement runs as a chain of bounded steps whose order is
+shuffled across independent targets and whose cadence is jittered inside a bounded
+range, with two hard entropy rules: no long constant-delay runs, and a delay
+coefficient of variation (CV) above the floor (metamorph uses 0.25 with a maximum run
+of 2 at a 45-240 s range). Dependent steps keep their causal order; only independent
+steps shuffle. Seeded chains reproduce exactly for after-action review; unseeded chains
+are unpredictable by construction. Cadence jitter applies to timing only, never to the
+disciplines: the bypass playbook, the crawl budget, the 4xx ceiling (two per host, then
+bail), and the canary register are invariants that do not shuffle.
+
+**Operating rules.** Plan before contact: `stealth <dossier>` writes
+`stealth-plan.json` with the chain, the entropy metrics, and the invariants;
+`stealth <dossier> --check` re-validates a plan and fails a predictable chain. An
+incoherent persona blocks planning by default; `--force` plans anyway but the verdict
+stays `rejected` so the dossier records it. Re-sample the chain between sessions, not
+mid-session: changing cadence after a clean verdict is itself a signal. The chain
+prices requests: trap-scan once per target, engage bounded, and the doctrine stop
+conditions still fire inside a stealth session.
+
+---
+
+## 11. Anti-patterns
 
 | Anti-pattern | Symptom | Correction |
 |---|---|---|
@@ -355,3 +392,5 @@ campaign requires zero contact until a later stage.
 | tarpit fight | thousands of requests, no data | stop at three samples |
 | puzzle solving | the agent computes `proof_code` answers or chases `next_cursor` | recognize the goal-sink, record the token shape, leave |
 | one-client confidence | a single UA or session is trusted | differential probes |
+| metronomic cadence | request intervals are constant or near-constant | entropy-checked behavior chain with a CV floor |
+| persona drift | UA, client hints, or headers disagree mid-session | one coherent persona validated before planning |
