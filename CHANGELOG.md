@@ -3,6 +3,35 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [2.4.0] - 2026-12-22
+
+### Added
+
+- The critical recipe: new reference `critical-recipe.md` distills the 2024-2026
+  public critical-bug corpus into one playbook - a selection decision tree over seven
+  master chains (SSRF to cloud takeover via the IAM escalation matrix, identity
+  confusion from OAuth/SAML/JWT weakness classes, parse-and-evaluate pre-auth RCE,
+  desync and cache entanglement including the dangling-byte and shared-parser-confusion
+  meta, appliance patch-diff gadget chains, supply-chain and runner capture, and the
+  AI-layer frontier of MCP rebinding, tool-description poisoning, and LLM-cache
+  entanglement) plus the chaining discipline that multiplies payouts by escalating
+  "limited" findings instead of reporting them alone.
+
+### Changed
+
+- Tests: 83; references: 32.
+
+## [2.3.1] - 2026-12-22
+
+### Changed
+
+- Documentation refresh: new `docs/agent-defense.md` operator guide covering the full
+  trap / trap-bypass / stealth / exposure / pow loop with schemas, exit codes, and
+  examples; `docs/sentinel-watch.md` documents the per-repo `enabled` pause flag and
+  the paused-upstream-plus-live-gate wiring; `docs/runtime.md` cross-links the
+  agent-defense loop; README repository map and playbook table brought current
+  (31 references, 82 tests, full CLI verb list, six new playbook rows).
+
 ## [2.3.0] - 2026-12-22
 
 ### Added

@@ -29,6 +29,32 @@ It is generic. Point it at any perimeter, proxy, WAF, honeypot, or agent gateway
 `baseline` is the last reviewed commit SHA. `null` means initialize on the next run.
 `keywords` is optional; the default list is the same set.
 
+Per-repo entries also accept an `enabled` flag. A paused entry (`"enabled": false`) is
+skipped by both the scan loop and `--init`, and its baseline is preserved verbatim - the
+resume procedure is to flip the flag back and re-run `--init`:
+
+```json
+{
+  "schema": "metamorph/sentinel-watch@1",
+  "repos": [
+    {
+      "repo": "owner/live-gate",
+      "baseline": "1b50fc1955294af9ebfd74383e07ad0d409c275f"
+    },
+    {
+      "repo": "owner/vanished-perimeter",
+      "baseline": "637a8abcffa7a1d8867052b223d73f2586271ee8198207b4d37002b6f9672c5f",
+      "enabled": false
+    }
+  ]
+}
+```
+
+This is how the production watch is wired: a live public gate codebase provides the
+active drift signal, while a perimeter that went private (or was deleted) stays paused
+with its last-known baseline instead of erroring every tick. A mirror clone of a
+vanished upstream can be kept outside the repository for offline analysis.
+
 ---
 
 ## 2. Commands

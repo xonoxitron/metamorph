@@ -678,6 +678,23 @@ class CommercialParityTests(unittest.TestCase):
             self.assertIn(phrase, text)
 
 
+class CriticalRecipeTests(unittest.TestCase):
+    def test_critical_recipe_reference(self):
+        text = (REPO / "skills" / "metamorph" / "references" /
+                "critical-recipe.md").read_text(encoding="utf-8").lower()
+        for phrase in ("selection recipe", "ssrf to cloud takeover",
+                       "identity-confusion", "pre-auth rce", "desync",
+                       "cache entanglement", "appliance pre-auth chains",
+                       "supply-chain and runner capture", "ai-layer frontier",
+                       "imdsv2", "redirect_uri", "signature wrapping",
+                       "alg: none", "dangling-byte", "chaining discipline",
+                       "payout", "order of battle"):
+            self.assertIn(phrase, text)
+        for recipe in ("recipe 1", "recipe 2", "recipe 3", "recipe 4",
+                       "recipe 5", "recipe 6", "recipe 7"):
+            self.assertIn(recipe, text)
+
+
 class TrapTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
