@@ -287,7 +287,8 @@ per-class wire signals, detection heuristics, and the bypass playbook lives in
 `references/agent-defense-intel.md`; `trap-bypass` emits the playbook entry for every
 finding kind `trap_scan` reports. the behavioral classifier's own feature model is
 reversed to the ground in `references/detection-model.md`; `exposure` scores a session
-log or a stealth plan with the same semantics.
+log or a stealth plan with the same semantics. the first-party evasion playbook,
+with every technique mapped to its classifier feature: `references/sentinel-evasion.md`.
 
 ## 7. Agent hygiene
 

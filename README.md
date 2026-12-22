@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-2.0.1-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-2.1.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -112,6 +112,12 @@ tool surfaces. METAMORPH's agents operate inside that industry instead of walkin
   flow. `exposure --log session.jsonl` re-scores a captured session with the same
   semantics and lists every classifier-facing risk with its fix;
   `exposure --plan stealth-plan.json` audits the plan before the first packet leaves.
+- **Evade independently** — the first-party playbook in
+  [`references/sentinel-evasion.md`](skills/metamorph/references/sentinel-evasion.md)
+  maps every evasion technique to the classifier feature it satisfies: transport and
+  persona coherence, cadence and burst shaping, visit budgets under the scored-window
+  threshold, identity epochs with quiet gaps, status and retry discipline, honeypot
+  discrimination, descriptor pinning, and the signed-agent shortcut.
 - **Proved on live targets** — 4/4 defended public hosts flagged with zero false
   positives on the control, 100% bypass coverage on every live report:
   see [docs/agent-defense-benchmarks.md](docs/agent-defense-benchmarks.md) for the

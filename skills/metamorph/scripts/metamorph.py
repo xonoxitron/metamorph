@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "2.0.1"
+VERSION = "2.1.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1729,7 +1729,14 @@ STEALTH_INVARIANTS = (
     "canary register updated after every trap finding",
     "chain order shuffles only independent steps; dependent steps keep causal order",
     "challenge sinks, puzzle tarpits, and cursor chains get one bounded sample",
+    "each visit stays under the classifier's minimum scored window; short spaced "
+    "visits beat one long session",
+    "a new identity epoch means a new hypothesis, a re-sampled chain, and a quiet "
+    "gap; never rotate mid-verdict",
 )
+
+STEALTH_WINDOW_BUDGET = 5
+STEALTH_EPOCH_QUIET_S = 300
 
 
 def persona_errors(persona):
@@ -1830,6 +1837,20 @@ def build_stealth_plan(d, seed=None, persona=None):
         "limits": {"delay_range_s": list(STEALTH_DELAY_RANGE),
                    "min_cv": STEALTH_MIN_CV, "max_const_run": STEALTH_MAX_RUN},
         "entropy": {"delay_cv": round(cv, 3), "max_const_run": max_run},
+        "window_budget": {
+            "per_visit_events": STEALTH_WINDOW_BUDGET,
+            "rationale": "classifiers score windows of events per actor; keep "
+                         "each visit under the minimum scored window so no "
+                         "verdict fires on a single stealth pass",
+        },
+        "rotation_policy": {
+            "identity_epochs": "one persona per hypothesis",
+            "quiet_between_epochs_s": STEALTH_EPOCH_QUIET_S,
+            "re_sample_chain": True,
+            "rationale": "a new session identity mints a fresh window; escalation "
+                         "counts distinct tripped sessions from one address, so "
+                         "space epochs and never rotate mid-verdict",
+        },
         "behavior_chain": steps,
         "invariants": list(STEALTH_INVARIANTS),
         "verdict": "stealth-ready" if ready else "rejected",
@@ -2276,6 +2297,25 @@ def exposure_verdict(risks):
     return score, verdict
 
 
+EXPOSURE_OUTLOOK = {
+    "low-exposure": (
+        "below-shadow",
+        "expected to sit under the shadow gate: no audit trail, no verdict"),
+    "notable": (
+        "shadow-zone",
+        "likely scored and logged (audit-only band); a confident class call here "
+        "is feedback, not enforcement"),
+    "high-exposure": (
+        "tarpit-zone",
+        "enforcement plausible if the gate runs tarpit mode: divert to the maze "
+        "or prefix-level pacing; fix the risks before engaging"),
+}
+
+
+def exposure_outlook(verdict):
+    return EXPOSURE_OUTLOOK.get(verdict, ("unknown", ""))
+
+
 def cmd_exposure(args):
     if args.plan:
         plan = load_json(Path(args.plan))
@@ -2300,10 +2340,12 @@ def cmd_exposure(args):
     features = exposure_features(requests)
     risks = exposure_risks(features["summary"], features["events"])
     score, verdict = exposure_verdict(risks)
+    band, outlook = exposure_outlook(verdict)
     report = {
         "schema": "metamorph/exposure-report@1", "generated_at": now_iso(),
         "source": source, "requests": features["summary"]["events"],
         "summary": features["summary"], "score": score, "verdict": verdict,
+        "outlook": {"band": band, "detail": outlook},
         "risks": risks,
         "note": "transparent re-implementation of classifier-style session "
                 "features; run stealth --check to enforce the cadence floor",
@@ -2316,6 +2358,7 @@ def cmd_exposure(args):
     else:
         print("exposure: %s (%d requests, score %d)" %
               (verdict, features["summary"]["events"], score))
+        print("outlook: %s - %s" % (band, outlook))
         for risk in risks:
             print("  [%s] %s: %s" % (risk["severity"], risk["risk"],
                                      risk["detail"]))

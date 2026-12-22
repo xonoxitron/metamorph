@@ -554,6 +554,46 @@ class ExposureTests(unittest.TestCase):
                        "coefficient of variation", "tarpit-only"):
             self.assertIn(phrase, text)
 
+    def test_stealth_plan_carries_window_budget_and_rotation_policy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "target-map.json").write_text(json.dumps({
+                "targets": [{"url": "https://alpha.example"}]}),
+                encoding="utf-8")
+            plan = mm.build_stealth_plan(str(d), seed=4)
+        self.assertEqual(plan["window_budget"]["per_visit_events"],
+                         mm.STEALTH_WINDOW_BUDGET)
+        self.assertIn("minimum scored window",
+                      plan["window_budget"]["rationale"])
+        rotation = plan["rotation_policy"]
+        self.assertEqual(rotation["quiet_between_epochs_s"],
+                         mm.STEALTH_EPOCH_QUIET_S)
+        self.assertTrue(rotation["re_sample_chain"])
+        self.assertTrue(any("minimum scored window" in inv
+                            for inv in plan["invariants"]))
+        self.assertTrue(any("identity epoch" in inv
+                            for inv in plan["invariants"]))
+
+    def test_exposure_outlook_bands(self):
+        self.assertEqual(mm.exposure_outlook("low-exposure")[0], "below-shadow")
+        self.assertEqual(mm.exposure_outlook("notable")[0], "shadow-zone")
+        self.assertEqual(mm.exposure_outlook("high-exposure")[0], "tarpit-zone")
+        features = mm.exposure_features(self._agent_like_session())
+        risks = mm.exposure_risks(features["summary"], features["events"])
+        _, verdict = mm.exposure_verdict(risks)
+        band, detail = mm.exposure_outlook(verdict)
+        self.assertEqual(band, "tarpit-zone")
+        self.assertTrue(detail)
+
+    def test_sentinel_evasion_reference(self):
+        text = (REPO / "skills" / "metamorph" / "references" /
+                "sentinel-evasion.md").read_text(encoding="utf-8").lower()
+        for phrase in ("technique-to-feature map", "transport coherence",
+                       "identity epoch", "visit budget", "quiet tail",
+                       "cgnat", "web-bot-auth", "descriptor pinning",
+                       "authorized"):
+            self.assertIn(phrase, text)
+
 
 class TrapTests(unittest.TestCase):
     @classmethod

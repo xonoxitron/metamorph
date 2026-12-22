@@ -3,7 +3,7 @@ name: metamorph
 description: Use when hunting, proving, or weaponizing an unknown vulnerability on an authorized target; maps the target to known CVEs, harvests and dissects public PoCs, reconstructs root cause from patches, forges a novel exploit, and rules it out as a brand-new CVE with a duplicate-proof dossier.
 license: Apache-2.0
 metadata:
-  version: "2.0.1"
+  version: "2.1.0"
   domain: offensive-security
   loop: METAMORPH
 ---
@@ -208,6 +208,7 @@ Load only what the stage needs.
 | Agent traps, honeypots, tarpits, counter-deception | `references/agentic-deception.md` |
 | Agent-defense landscape: wire signals, detection, bypass playbook | `references/agent-defense-intel.md` |
 | Reversed behavioral-classifier model: features, windows, thresholds, verdict flow | `references/detection-model.md` |
+| First-party sentinel evasion playbook: techniques mapped to classifier features | `references/sentinel-evasion.md` |
 | Artifact schemas | `docs/dossier-format.md` (repo) |
 | Dossier scaffolds | `assets/templates/` |
 

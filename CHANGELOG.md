@@ -3,6 +3,30 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [2.1.0] - 2026-12-22
+
+### Added
+
+- First-party sentinel evasion playbook: new reference `sentinel-evasion.md` maps every
+  evasion technique to the classifier feature it satisfies across five layers
+  (transport, headers, behavior, identity, feedback) - transport and persona coherence,
+  cadence and burst shaping, visit budgets under the scored-window threshold, identity
+  epochs with quiet gaps, status and retry discipline, decision-feedback rules,
+  honeypot discrimination probes, tool-surface hardening, and the signed-agent
+  shortcut.
+- Stealth plans now carry a window budget (keep each visit under the classifier's
+  minimum scored window) and a rotation policy (one identity epoch per hypothesis,
+  quiet gap between epochs, chain re-sampled, never rotate mid-verdict); two new
+  invariants encode both.
+- Exposure reports gain a classification outlook band tied to the reversed threshold
+  flow: below-shadow, shadow-zone, or tarpit-zone.
+
+### Changed
+
+- Drift watch re-armed independently on a live public agent-gate codebase after the
+  previous upstream went private; the pause flag from 2.0.1 keeps its baseline.
+- Tests: 75; references: 29.
+
 ## [2.0.1] - 2026-12-22
 
 ### Added
