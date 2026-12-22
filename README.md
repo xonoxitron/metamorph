@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-2.4.0-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-2.5.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -581,6 +581,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 | `apt-sentinel-offense.md` | APT-grade offense: defense recon, decision-loop seams, deception-infra attack, phasing |
 | `commercial-parity.md` | the commercial defense market's features mapped to agent-side mimics |
 | `critical-recipe.md` | one playbook: the highest-payout exploit chains, the selection tree, and the payout-multiplier discipline |
+| `cve-crown-jewels.md` | data-driven anatomy of 29,538 unauthenticated-remote critical CVEs: CWE rankings, product clusters, archetype recipes |
 | `novelty-and-cve.md` | duplicate sweep, CNA landscape, CVE 5.1, disclosure timeline |
 | `evidence-standard.md` | chain of custody, hashing, reproducibility, confidence rubric |
 | `detection-and-hardening.md` | Sigma/YARA, regression tests, patch verification, retro |

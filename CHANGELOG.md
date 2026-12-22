@@ -3,6 +3,27 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [2.5.0] - 2026-12-22
+
+### Added
+
+- CVE crown jewels: new reference `cve-crown-jewels.md`, built from the full NVD
+  corpus - all 30,990 CVSS-v3 CRITICAL CVEs fetched and sliced to the 29,538
+  unauthenticated-remote ones (AV:N/PR:N/UI:N). Measured contents: the CWE ranking
+  with counts and shares (SQL injection 21.8%, out-of-bounds write 8.4%, the injection
+  family ~39%, memory corruption ~24%), the appliance and management-plane product
+  clusters where the density lives, the anatomy of the 471 perfect 10.0s (SSRF, memory
+  bounds, improper authentication, XXE lead; 2026 is the spike year with 121), and
+  eleven archetype recipes with real exemplar CVEs from the dataset - SQL injection in
+  modern ORMs, the router-CGI command injection pattern, unrestricted upload chains,
+  the auth/missing-auth family, path traversal, deserialization including framework
+  and ML variants, code injection and sandbox escape, SSRF port-validation gaps, XXE,
+  and hard-coded credentials as the payout-per-line champion.
+
+### Changed
+
+- Tests: 84; references: 33.
+
 ## [2.4.0] - 2026-12-22
 
 ### Added

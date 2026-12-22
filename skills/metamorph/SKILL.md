@@ -3,7 +3,7 @@ name: metamorph
 description: Use when hunting, proving, or weaponizing an unknown vulnerability on an authorized target; maps the target to known CVEs, harvests and dissects public PoCs, reconstructs root cause from patches, forges a novel exploit, and rules it out as a brand-new CVE with a duplicate-proof dossier.
 license: Apache-2.0
 metadata:
-  version: "2.4.0"
+  version: "2.5.0"
   domain: offensive-security
   loop: METAMORPH
 ---
@@ -212,6 +212,7 @@ Load only what the stage needs.
 | APT-grade offense against the sentinel stack: defense recon, threshold seams, deception-infra attack, phasing | `references/apt-sentinel-offense.md` |
 | Commercial defense market feature taxonomy mapped to agent-side mimics | `references/commercial-parity.md` |
 | The critical recipe: one playbook for the highest-payout exploit chains | `references/critical-recipe.md` |
+| CVE crown jewels: the measured anatomy of 29,538 unauth-remote criticals | `references/cve-crown-jewels.md` |
 | Artifact schemas | `docs/dossier-format.md` (repo) |
 | Dossier scaffolds | `assets/templates/` |
 

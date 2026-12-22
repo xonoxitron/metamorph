@@ -694,6 +694,14 @@ class CriticalRecipeTests(unittest.TestCase):
                        "recipe 5", "recipe 6", "recipe 7"):
             self.assertIn(recipe, text)
 
+    def test_cve_crown_jewels_reference(self):
+        text = (REPO / "skills" / "metamorph" / "references" /
+                "cve-crown-jewels.md").read_text(encoding="utf-8").lower()
+        for phrase in ("29,538", "30,990", "cwe-89", "cwe-787", "cwe-434",
+                       "cwe-502", "cwe-918", "cwe-798", "9.8", "perfect 10",
+                       "management-plane", "juniper", "manageengine", "vmware"):
+            self.assertIn(phrase, text)
+
 
 class TrapTests(unittest.TestCase):
     @classmethod
