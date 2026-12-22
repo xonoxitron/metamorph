@@ -3,6 +3,17 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [2.3.1] - 2026-12-22
+
+### Changed
+
+- Documentation refresh: new `docs/agent-defense.md` operator guide covering the full
+  trap / trap-bypass / stealth / exposure / pow loop with schemas, exit codes, and
+  examples; `docs/sentinel-watch.md` documents the per-repo `enabled` pause flag and
+  the paused-upstream-plus-live-gate wiring; `docs/runtime.md` cross-links the
+  agent-defense loop; README repository map and playbook table brought current
+  (31 references, 82 tests, full CLI verb list, six new playbook rows).
+
 ## [2.3.0] - 2026-12-22
 
 ### Added

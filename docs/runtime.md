@@ -223,3 +223,11 @@ GitHub Action or cron entry can run it weekly. The config and CI recipes are in
 
 Those remain operator and agent work. The runtime makes progress visible and gates
 unchallengeable; it does not pretend to think.
+
+---
+
+## Related: the agent-defense loop
+
+The state machine above gates the campaign's offense. The defensive-counter layer that
+runs alongside it - `trap`, `trap-bypass`, `stealth`, `exposure`, `pow`, and the
+sentinel drift watch - is documented in [`docs/agent-defense.md`](agent-defense.md).
