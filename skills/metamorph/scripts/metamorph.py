@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
@@ -1733,6 +1733,8 @@ STEALTH_INVARIANTS = (
     "visits beat one long session",
     "a new identity epoch means a new hypothesis, a re-sampled chain, and a quiet "
     "gap; never rotate mid-verdict",
+    "phases run recon-then-action with separate exposure ceilings; a phase pauses "
+    "when its ceiling is crossed",
 )
 
 STEALTH_WINDOW_BUDGET = 5
@@ -1800,7 +1802,8 @@ def _max_const_run(values):
 
 def build_stealth_plan(d, seed=None, persona=None):
     """Plan a stealth session over the dossier targets: shuffled chain,
-    jittered cadence, coherent persona, playbook invariants."""
+    jittered cadence, coherent persona, playbook invariants, and the APT-style
+    phase split (recon below-shadow, action bounded)."""
     urls = target_urls(d)
     if not urls:
         return None
@@ -1852,6 +1855,17 @@ def build_stealth_plan(d, seed=None, persona=None):
                          "space epochs and never rotate mid-verdict",
         },
         "behavior_chain": steps,
+        "phases": [
+            {"phase": "recon",
+             "kinds": ["trap-scan"],
+             "exposure_ceiling": "below-shadow",
+             "rule": "one scan sample per target; no engagement, no risk fires"},
+            {"phase": "action",
+             "kinds": ["engage-bounded"],
+             "exposure_ceiling": "shadow-zone",
+             "rule": "bounded engagement inside the window budget; any "
+                     "high-severity exposure risk pauses the phase"},
+        ],
         "invariants": list(STEALTH_INVARIANTS),
         "verdict": "stealth-ready" if ready else "rejected",
         "reasons": reasons,

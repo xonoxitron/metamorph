@@ -3,6 +3,27 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [2.2.0] - 2026-12-22
+
+### Added
+
+- APT-grade offense playbook: new reference `apt-sentinel-offense.md` treats the
+  sentinel stack as the first target - defense-stack recon and mapping, decision-loop
+  seam exploitation (window fragmentation, cooldown shadows, threshold-band
+  calibration between epochs, decision-telemetry leakage, anomaly asymmetry),
+  LLM-honeypot and decoy-service differentials, cache-shape intelligence, bounded
+  feedback-poisoning under explicit exercise rules, log-pipeline probing, long-dwell
+  campaign operations (phase separation, infrastructure rotation,
+  living-off-the-land, patience economics, attribution hygiene), and a kill-chain
+  mapping from APT patterns to agent-campaign equivalents.
+- Stealth plans gain a phase model: recon phase (trap-scan only, below-shadow
+  ceiling) and action phase (bounded engagement, shadow-zone ceiling) with a new
+  invariant that a phase pauses when its ceiling is crossed.
+
+### Changed
+
+- Tests: 77; references: 30.
+
 ## [2.1.0] - 2026-12-22
 
 ### Added

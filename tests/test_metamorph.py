@@ -593,6 +593,32 @@ class ExposureTests(unittest.TestCase):
                        "cgnat", "web-bot-auth", "descriptor pinning",
                        "authorized"):
             self.assertIn(phrase, text)
+        self.assertIn("apt-sentinel-offense.md", text)
+
+    def test_stealth_plan_carries_phase_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "target-map.json").write_text(json.dumps({
+                "targets": [{"url": "https://alpha.example"}]}),
+                encoding="utf-8")
+            plan = mm.build_stealth_plan(str(d), seed=6)
+        phases = {p["phase"]: p for p in plan["phases"]}
+        self.assertEqual(set(phases), {"recon", "action"})
+        self.assertEqual(phases["recon"]["kinds"], ["trap-scan"])
+        self.assertEqual(phases["recon"]["exposure_ceiling"], "below-shadow")
+        self.assertEqual(phases["action"]["exposure_ceiling"], "shadow-zone")
+        self.assertTrue(any("exposure ceilings" in inv
+                            for inv in plan["invariants"]))
+
+    def test_apt_sentinel_offense_reference(self):
+        text = (REPO / "skills" / "metamorph" / "references" /
+                "apt-sentinel-offense.md").read_text(encoding="utf-8").lower()
+        for phrase in ("defense map", "cooldown shadow", "threshold band",
+                       "decision-telemetry leakage", "anomaly asymmetry",
+                       "feedback poisoning", "cache-shape intelligence",
+                       "phase separation", "attribution hygiene",
+                       "living-off-the-land", "kill-chain", "authorized"):
+            self.assertIn(phrase, text)
 
 
 class TrapTests(unittest.TestCase):

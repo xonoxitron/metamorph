@@ -171,3 +171,8 @@ all; prefer it whenever the operator offers an agent channel.
 
 The measure of success is boring: sessions that produce no verdicts, no challenge
 pages, and no metric deltas while the work gets done.
+
+When the engagement calls for offense against the sentinel stack itself - defense
+mapping, threshold inference, deception-infrastructure exploitation, feedback
+poisoning under exercise rules, and kill-chain phasing - escalate to the APT-grade
+playbook in `references/apt-sentinel-offense.md`.
