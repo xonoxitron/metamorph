@@ -165,9 +165,9 @@ agent:
 | novelty (28, summary) | allow revisits; a session that only mints new paths scores as a crawler |
 
 `exposure --log session.jsonl` computes a human-readable float mirror of these semantics
-over a captured session (raw inter-event seconds `dt_s` and 19 summary keys rather than
-the wire classifier's fixed-point `log2` encoding and acceleration deltas, plus `auth_ratio`
-tracking explicit `Authorization` / query-string credentials while the classifier's
-`auth_or_origin` also scores `Origin` = 1) and lists every risk that fires with its fix.
-`exposure --plan stealth-plan.json` runs the same audit over the planned chain before the
-first packet leaves.
+over a captured session (raw inter-event seconds `dt_s` and 20 summary keys — `events`
+plus 19 ratio/cadence/coherence metrics — rather than the wire classifier's fixed-point
+`log2` encoding and acceleration deltas, plus `auth_ratio` tracking explicit `Authorization`
+/ query-string credentials while the classifier's `auth_or_origin` also scores `Origin` = 1)
+and lists every risk that fires with its fix. `exposure --plan stealth-plan.json` runs the
+same audit over the planned chain before the first packet leaves.

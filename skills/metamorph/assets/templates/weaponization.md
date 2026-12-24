@@ -15,10 +15,8 @@
 
 | Vector | Chosen? | Justification | Observable to defenders |
 |---|---|---|---|
-| Pre-existing access | REPLACE | REPLACE | REPLACE |
-| Web/API exploit | REPLACE | REPLACE | REPLACE |
-| Document / archive | REPLACE | REPLACE | REPLACE |
-| Supply chain / update | REPLACE | REPLACE | REPLACE |
+| Primary vector (e.g. Web/API, Pre-existing access, Supply chain) | REPLACE | REPLACE | REPLACE |
+| Fallback vector (or N/A) | REPLACE | REPLACE | REPLACE |
 
 ## Loader chain
 
@@ -29,15 +27,12 @@
 
 ## Evasion validation
 
+> Add target-relevant rows (e.g. Windows AMSI/ETW, Linux eBPF/auditd, macOS EndpointSecurity) and mark untested controls explicitly.
+
 | Control | Target build | Result | Evidence |
 |---|---|---|---|
-| AV | REPLACE | REPLACE | REPLACE |
-| EDR (userland hooks) | REPLACE | REPLACE | REPLACE |
-| AMSI (if Windows) | REPLACE | REPLACE | REPLACE |
-| ETW (if Windows) | REPLACE | REPLACE | REPLACE |
-| NDR / egress filter | REPLACE | REPLACE | REPLACE |
-
-Untested controls are listed explicitly as untested.
+| Host EDR / AV (or container/kernel sensor) | REPLACE | REPLACE | REPLACE |
+| NDR / WAF / egress filter | REPLACE | REPLACE | REPLACE |
 
 ## C2
 
@@ -56,16 +51,12 @@ Untested controls are listed explicitly as untested.
 
 ## ATT&CK map
 
+> Add rows for every tactic exercised by the engagement (Initial Access, Persistence, Defense Evasion, Credential Access, Lateral Movement, C2, etc.).
+
 | Tactic | Technique ID | Implementation |
 |---|---|---|
-| Initial Access | REPLACE | REPLACE |
-| Execution | REPLACE | REPLACE |
-| Persistence | REPLACE | REPLACE |
-| Privilege Escalation | REPLACE | REPLACE |
-| Defense Evasion | REPLACE | REPLACE |
-| Credential Access | REPLACE | REPLACE |
-| Lateral Movement | REPLACE | REPLACE |
-| C2 | REPLACE | REPLACE |
+| Initial Access / Execution | REPLACE | REPLACE |
+| Privilege Escalation / Defense Evasion | REPLACE | REPLACE |
 
 ## Burn list
 

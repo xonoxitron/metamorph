@@ -70,15 +70,15 @@ For each KEV entry, generate neighbors along five axes:
 ### Concrete queries
 
 ```bash
-# KEV entries for a vendor or product
-python3 skills/metamorph/scripts/metamorph.py kev --vendor Ivanti
-python3 skills/metamorph/scripts/metamorph.py kev --product "Connect Secure"
+# KEV entries for a vendor or product (or `python3 scripts/metamorph.py kev ...` in standalone skill dirs)
+metamorph kev --vendor Ivanti
+metamorph kev --product "Connect Secure"
 
 # related KEV entries around one CVE
-python3 skills/metamorph/scripts/metamorph.py kev --related CVE-2024-3400
+metamorph kev --related CVE-2024-3400
 
 # pre-auth RCE entries with ransomware use
-python3 skills/metamorph/scripts/metamorph.py kev --ransomware --limit 50
+metamorph kev --ransomware --limit 50
 ```
 
 Then for each hit:

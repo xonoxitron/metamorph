@@ -18,32 +18,52 @@ model needs roughly 24-48 GB of VRAM/RAM at Q4-Q5.
 | A lab you control | VM/container, snapshots, no internet unless required |
 | Written authorization for the target | §6 |
 
-The CLI is stdlib-only. There is nothing to `pip install`.
+The CLI has **zero third-party runtime dependencies** (stdlib-only Python 3.9+). You can
+install it as a standard Python package (`pip install .` or `uv tool install .`) to get the
+`metamorph` console script with bundled skill data, templates, references, and
+`DISCLAIMER.md`, or install the standalone skill folder directly into your agent runtime.
 
 ---
 
 ## 1. Install the skill
 
-Three equivalent paths. Pick one.
+Four equivalent paths. Pick one.
 
-### 1a. Agent Skills installer
+### 1a. Python package / CLI (recommended for wheel or console-script use)
+
+```bash
+# From a clone or release wheel (zero third-party runtime dependencies)
+pip install .            # or: uv tool install .
+metamorph doctor
+metamorph eval --standalone
+```
+
+This installs the `metamorph` console script (`python3 -m metamorph_lib` also works) with
+`SKILL.md`, all 33 `references/` (including `index.json`), all 16 `assets/templates/`, and
+`DISCLAIMER.md` bundled inside the package.
+
+### 1b. Agent Skills installer
 
 ```bash
 npx skills add xonoxitron/metamorph
 ```
 
-### 1b. Bootstrap script (recommended for a fresh box)
+### 1c. Atomic bootstrap script (recommended for a fresh box or air-gapped install)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/xonoxitron/metamorph/main/bootstrap.sh -o /tmp/metamorph-bootstrap.sh
 sh /tmp/metamorph-bootstrap.sh --runtime auto
 ```
 
-`bootstrap.sh` options and environment:
+`bootstrap.sh` stages into a temporary sibling directory and swaps atomically (rolling back
+cleanly on failure). Options and environment:
 
 - `--runtime auto|claude|codex|hermes`: select the target skills directory (default `auto`).
 - `--dir <path>`: override the install destination directly.
 - `--ref <tag|sha>`: pin the remote checkout to a specific git tag or commit SHA.
+- `--verify-sig`: verify the git tag or commit signature (`git verify-tag` / `git verify-commit`) before installing remote `--ref`.
+- `--from-tarball <path>`: extract `skills/metamorph` from a local release tarball for offline / air-gapped installs.
+- `--sha256 <hex>`: verify the `--from-tarball` SHA-256 digest (`sha256sum` / `shasum -a 256`) before extraction.
 - `--force`: overwrite an existing skill directory without creating a timestamped backup.
 - `--no-doctor`: skip the post-install `doctor` check (prints `--version` only).
 - `-h` / `--help`: print usage and exit.
@@ -51,7 +71,7 @@ sh /tmp/metamorph-bootstrap.sh --runtime auto
 
 By default the script backs up any existing copy, never uses `sudo`, and runs `doctor`.
 
-### 1c. Manual
+### 1d. Manual
 
 ```bash
 git clone --depth 1 https://github.com/xonoxitron/metamorph.git
@@ -112,12 +132,13 @@ move; the name in the table above is an example, not a guarantee.
 
 ## 3. Verify the install
 
-First verify the installed skill itself:
+First verify the installed skill itself (replace `metamorph` with
+`python3 "$SKILL/scripts/metamorph.py"` if you installed without `pip install .`):
 
 ```bash
-SKILL=~/.claude/skills/metamorph
-python3 "$SKILL/scripts/metamorph.py" doctor
-python3 "$SKILL/scripts/metamorph.py" --version
+metamorph doctor
+metamorph --version
+metamorph eval --standalone
 ```
 
 Then run the synthetic toy lab and worked example dossier from a clone of the repository:
@@ -126,11 +147,11 @@ Then run the synthetic toy lab and worked example dossier from a clone of the re
 git clone --depth 1 https://github.com/xonoxitron/metamorph.git
 cd metamorph
 make -C examples/toy-lab regression
-python3 skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier --strict
-python3 skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
+metamorph validate examples/toy-lab/dossier --strict
+metamorph audit examples/toy-lab/dossier
 ```
 
-Expected: `doctor` passes every check, the toy lab prints
+Expected: `doctor` passes every check, `eval --standalone` passes, the toy lab prints
 `PASS: vulnerable build trips ASan in frame_parse; fixed build accepts len=2,256 and rejects len=257,480 (rc=2)`,
 and the worked dossier reports **16/16 gates** and an audit score of **100/100**.
 
@@ -152,9 +173,9 @@ fresh session. It makes the agent verify the install, run the toy lab, and start
 ### 4a. Verify a provider from the CLI
 
 ```bash
-python3 skills/metamorph/scripts/metamorph.py orchestrate providers
-python3 skills/metamorph/scripts/metamorph.py orchestrate ping --provider ollama --model dolphin3:8b
-python3 skills/metamorph/scripts/metamorph.py orchestrate run dossiers/demo \
+metamorph orchestrate providers
+metamorph orchestrate ping --provider ollama --model dolphin3:8b
+metamorph orchestrate run dossiers/demo \
   --role planner --stage M --provider ollama --model dolphin3:8b
 ```
 
@@ -172,8 +193,9 @@ agent CLI (Claude Code, Codex, a local harness), use `--cmd`; the brief arrives 
 ## 5. First run (synthetic)
 
 ```bash
-python3 "$SKILL/scripts/metamorph.py" init /tmp/metamorph-demo --name demo
-python3 "$SKILL/scripts/metamorph.py" doctor
+metamorph init /tmp/metamorph-demo --name demo --profile web
+metamorph doctor
+metamorph guide --stage M --domain web
 cat /tmp/metamorph-demo/00-scope.md
 ```
 

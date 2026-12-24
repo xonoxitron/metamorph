@@ -122,9 +122,9 @@ costs weeks.
                      {"version": "4.2.2", "status": "unaffected"}],
         "defaultStatus": "unaffected"
       }],
-      "problemTypes": [{"descriptions": [{"lang": "en", "cweId": "CWE-121", "description": "Stack-based Buffer Overflow"}]}],
+      "problemTypes": [{"descriptions": [{"lang": "en", "cweId": "CWE-121", "description": "Stack-based Buffer Overflow", "type": "CWE"}]}],
       "references": [{"url": "https://...", "name": "Advisory"}],
-      "metrics": [{"cvssV4_0": {"version": "4.0", "vectorString": "CVSS:4.0/...", "baseScore": 8.7}}],
+      "metrics": [{"cvssV4_0": {"version": "4.0", "vectorString": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", "baseScore": 9.3, "baseSeverity": "CRITICAL"}}],
       "credits": [{"lang": "en", "value": "Researcher <handle>"}],
       "timeline": [{"time": "2026-12-01T00:00:00.000Z", "lang": "en", "value": "Reported to vendor"}]
     }

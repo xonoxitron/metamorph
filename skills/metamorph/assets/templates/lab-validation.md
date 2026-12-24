@@ -42,13 +42,13 @@ REPLACE (raw excerpt)
 
 ## Reliability
 
-- Rung: REPLACE (0 crash | 1 controlled crash | 2 primitive | 3 execution | 4 payload | 5 reliable)
+- Rung: REPLACE (integer 0-5 only, e.g. `3`: 0 crash | 1 controlled crash | 2 primitive | 3 execution | 4 payload | 5 reliable)
 
 | Run | Result | Failure mode | Notes |
 |---|---|---|---|
 | 1 | REPLACE |  |  |
 
-- Success rate: REPLACE (X/N, N >= 20)
+- Success rate: REPLACE (strict format `X/N` with N >= 20, e.g. `20/20`)
 - Failure modes: REPLACE
 - Environment assumptions: REPLACE
 

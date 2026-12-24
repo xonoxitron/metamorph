@@ -37,9 +37,10 @@ metamorph trap https://target.example --out dossiers/acme/trap-report.json
 ```
 
 Report schema: `metamorph/trap-report@1` (url, origin, score, verdict, findings,
-robots, probes, pages). Exit 1 with `--fail-on-trap` on a non-low verdict. Pass
-`--block-private` to `trap`, `trap-bypass`, or `preflight` to refuse private/loopback
-IP destinations when scanning public targets.
+robots, probes, pages — raw page bodies are hashed/excerpted rather than dumped verbatim).
+Exit 1 with `--fail-on-trap` on a non-low verdict. Pass `--block-private` to `trap`,
+`trap-bypass`, or `preflight` to refuse private/loopback IP destinations when scanning
+public targets. `preflight` also supports `--json`, `--out <path>`, and `--no-write`.
 
 The preflight pass (`orchestrate agent|swarm|run`) runs the same scan against every
 target URL in `target-map.json` before the loop starts, writes
@@ -89,7 +90,7 @@ The PoW entry is executable, not just prose: `pow` (below) is the solver.
 
 ```bash
 metamorph stealth dossiers/acme --seed 42        # plan, writes stealth-plan.json
-metamorph stealth dossiers/acme --check          # re-validate; fails metronomic chains
+metamorph stealth dossiers/acme --check --json   # re-validate; fails metronomic chains
 ```
 
 Plan schema: `metamorph/stealth-plan@1` (persona, limits, entropy, window_budget,
@@ -126,19 +127,30 @@ severity/detail/fix). Exit 1 on high-exposure unless `--allow-high`.
 Proof-of-work interstitials are the designed machine-friendly path: solve honestly,
 replay the cookie with the same fingerprint.
 
+**Difficulty units (Anubis hex nibbles vs. bit count):** Real Anubis gates
+(`TecharoHQ/anubis`) specify `rules.difficulty` in **leading hexadecimal zero characters**
+(`difficulty * 4` leading zero bits — so `difficulty: 4` requires 16 zero bits and
+`difficulty: 5` requires 20 zero bits). For SemVer compatibility, `metamorph pow` defaults
+to `--difficulty-unit bits` in `v3.x`; pass **`--anubis`** (alias for
+`--difficulty-unit hex`) whenever solving real Anubis challenges so the solver targets
+`difficulty * 4` leading zero bits.
+
 ```bash
-# solve from an interstitial challenge JSON (or pass - to read stdin)
-metamorph pow --from-file challenge.json --out solution.json
-# solve inline (default --nonce-format is decimal starting at 0; use hex if required)
-metamorph pow --challenge "<randomData>" --difficulty 5 --nonce-format decimal
-# verify a solution
-metamorph pow --challenge "<randomData>" --difficulty 5 --nonce <nonce> --verify
+# solve a real Anubis interstitial challenge JSON (hex-nibble difficulty; pass - for stdin)
+metamorph pow --from-file challenge.json --anubis --out solution.json
+# solve inline with Anubis hex-nibble difficulty (5 hex zeros = 20 zero bits)
+metamorph pow --challenge "<randomData>" --difficulty 5 --difficulty-unit hex --workers 4
+# solve inline with raw bit difficulty (v3.x default --difficulty-unit bits)
+metamorph pow --challenge "<randomData>" --difficulty 20 --nonce-format decimal
+# verify a solution (honors --json and --anubis / --difficulty-unit)
+metamorph pow --challenge "<randomData>" --difficulty 5 --anubis --nonce <nonce> --verify --json
 ```
 
-Solution schema: `metamorph/pow-solution@1` (challenge, difficulty, nonce, digest,
-attempts, elapsed_ms). Submit a plausible elapsed time and keep the client clock sane -
-gates validate both (see `references/agent-defense-intel.md` for the current
-challenge-algorithm matrix: fast, hashx, metarefresh, and the WebAssembly tiers).
+Solution schema: `metamorph/pow-solution@1` (challenge, difficulty, difficulty_unit,
+difficulty_bits, nonce, digest, attempts, elapsed_ms). Submit a plausible elapsed time and
+keep the client clock sane — gates validate both (see `references/agent-defense-intel.md`
+for the current challenge-algorithm matrix: fast, hashx, metarefresh, and the WebAssembly
+tiers).
 
 ## 6. The proof
 

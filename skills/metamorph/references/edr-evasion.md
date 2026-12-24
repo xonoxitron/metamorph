@@ -35,8 +35,9 @@ kernel callback; a kernel callback bypass does nothing against network detection
 
 - Hooks usually live in `ntdll!Nt*` prologues (`mov r10, rcx; mov eax, SSN; jmp ...`), with
   the EDR's trampoline in a private region.
-- Unhooking restores the original prologue from disk (`\KnownDlls` or a fresh map), then
-  calls the function. "Perun's Fart" and similar tools implement this.
+- Unhooking restores the original `.text` prologue either from disk / `\KnownDlls` (fresh
+  section map) or by spawning a **suspended child process** and copying its clean, unhooked
+  `ntdll.dll` before the EDR DLL injects ("Perun's Fart").
 - Fresh-map unhooking is detectable by comparing module memory to the on-disk image, so pair
   it with a plausible call stack.
 
@@ -72,10 +73,10 @@ an alert.
 | `NtQueueApcThreadEx` | APC injection | needs an alertable thread |
 | `SetThreadContext` | hijack a suspended thread | thread state telemetry |
 | `NtContinue` | exception-driven control | looks like exception handling |
-| Thread pool wait | callback execution | fewer thread-creation events |
+| Thread pool injection (PoolParty) | abuse Windows userland Thread Pool worker factories, timers, I/O, or wait objects | fewer thread-creation events; inspect target process thread-pool handles |
 | Fiber | alternate stack execution | unusual but legal |
 | `NtCreateSection` + map | image-backed execution | section and image telemetry |
-| Transacted NTFS | file write with rollback | minifilter may miss until commit |
+| Transacted NTFS (TxF, deprecated) | file write with rollback | deprecated API, heavily flagged by modern EDRs/Defender |
 
 ### Memory and module tricks
 
@@ -100,7 +101,7 @@ an alert.
 | AMSI | force an error path in the scanner | version-dependent |
 | ETW | patch `EtwEventWrite` | .NET and native paths differ |
 | ETW-TI | kernel threat-intelligence provider | userland patch does not touch it |
-| PowerShell | downgrade to v2, `-EncodedCommand`, CLM bypass | logging policy dependent |
+| PowerShell | `-EncodedCommand`, CLM bypass (v2 downgrade removed in Win11 24H2) | script-block logging and Constrained Language Mode policy dependent |
 | .NET | assembly load from memory, `InstallUtil` | assembly load telemetry |
 | WMI | `Win32_Process.Create`, event subscriptions | WMI activity logging |
 
@@ -151,10 +152,11 @@ Android:
 | EndpointSecurity | exec, file, auth events | short-lived processes, `posix_spawn` variants |
 | Notarization | gatekeeper | signed installer, `xattr` removal |
 
-macOS persistence and execution: LaunchAgents/Daemons, login items, configuration profiles,
-dylib hijacking, `osascript`, `launchctl`, XPC services, and `AuthorizationExecuteWithPrivileges`
-legacy paths. Modern macOS logs most of this; the evasion is in parentage and timing, not in
-hiding the event.
+macOS persistence and execution: LaunchAgents/Daemons, login items (`SMAppService` +
+Background Task Management / BTM — replacing the removed `AuthorizationExecuteWithPrivileges`
+API), configuration profiles, dylib hijacking, `osascript`, `launchctl`, and XPC services.
+Modern macOS surfaces BTM registrations to both users and EndpointSecurity; evasion is in
+parentage, signing trust, and timing, not in hiding the event.
 
 ---
 

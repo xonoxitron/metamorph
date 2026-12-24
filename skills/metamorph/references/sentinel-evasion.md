@@ -2,14 +2,13 @@
 
 This is the operator's playbook for staying under AI-agent sentinels during an
 authorized engagement, written independently of any single implementation. It fuses
-three sources: the reversed behavioral-classifier model
-(`references/detection-model.md`), the wire-level defense landscape
-(`references/agent-defense-intel.md`), and the field-tested disciplines in
-`references/agentic-deception.md`. Every technique maps to the classifier feature it
-satisfies, because evasion that cannot name its feature is folklore. Tooling:
-`stealth` plans it, `exposure` scores it, `trap-bypass` answers what the perimeter
-serves. Everything here assumes explicit authorization; evasion of a control you are
-not authorized to defeat is misuse.
+three sources: the reversed behavioral-classifier model (`detection-model.md`), the
+wire-level defense landscape (`agent-defense-intel.md`), and the field-tested disciplines
+in `agentic-deception.md`. Every technique maps to the classifier feature it satisfies,
+because evasion that cannot name its feature is folklore. Tooling: `stealth` plans it,
+`exposure` scores it, `trap-bypass` answers what the perimeter serves. Everything here
+assumes explicit authorization; evasion of a control you are not authorized to defeat is
+misuse.
 
 ## 1. The five layers of being seen
 
@@ -83,35 +82,27 @@ therefore coherence engineering:
 
 ### 2.5 Identity lifecycle
 
-1. One identity epoch per hypothesis: persona, cookie jar, and chain re-sampled
-   together, with a quiet gap between epochs.
-2. Never rotate mid-verdict or mid-window; the fingerprint includes header names, UA,
-   and TLS, so a rotation reads as a new session while the old one is still scoring.
-3. Escalation is counted across distinct tripped sessions from one address: two clean
-   epochs are safer than one long session that trips once and then rotates noisily.
-4. On shared egress, your identity is partly the humans around you: coherent
-   cookie/referer ratios keep the CGNAT guard classifying your traffic as
-   shared-address rather than single-actor.
-   Satisfies: identity layer; session fingerprint and CGNAT mechanics.
+One identity epoch per hypothesis (persona, cookie jar, and re-sampled chain separated by
+a quiet gap); never rotate mid-verdict or mid-window, since changing UA/header names/TLS
+mints a new session fingerprint that accelerates per-IP / IPv6 `/64` escalation and trips
+the CGNAT guard (see `detection-model.md` §4-5). Two clean epochs are safer than one
+session that trips and rotates noisily.
+Satisfies: identity layer; session fingerprint and CGNAT mechanics.
 
 ### 2.6 Status and retry discipline
 
-1. Two 4xx responses per host, then bail; post-response status flags feed the model
-   directly, and a storm of 404s is a self-inflicted feature vector.
-2. Never run dictionary or brute-force enumeration through a scored session; probe
-   classes (path class 7) are visible in the same window as everything else.
-3. One bounded retry policy, fixed before contact; retry-with-new-identity-on-failure
-   is itself a fingerprint (measured by harness-detection research).
-   Satisfies: flags 5-7; retry-cadence harness tells.
+Enforce a two-4xx-per-host ceiling (flags 5-7 feed the model directly), never run
+404-dictionary sweeps (path class 7) through a scored session, and fix one bounded retry
+policy before contact — retrying with a rotated identity on refusal is itself a measured
+harness fingerprint.
+Satisfies: flags 5-7; retry-cadence harness tells.
 
 ### 2.7 Decision-feedback discipline
 
-1. Assume shadow mode first: a clean 200 does not mean unwatched, it means unaudited.
-2. Never tune evasion from public metric deltas mid-session; treat a late tarpit
-   decision as a verdict and leave, not as a puzzle to solve.
-3. Record every verdict-shaped observation in the dossier; the goal is a session that
-   would pass review, not a session that happened to pass.
-   Satisfies: feedback layer; shadow/tarpit threshold mechanics.
+Assume shadow mode first (a clean `200` means unaudited, not unwatched), never tune
+evasion from public metric deltas mid-session, treat a late tarpit verdict as final, and
+log every verdict-shaped observation in the dossier.
+Satisfies: feedback layer; shadow/tarpit threshold mechanics.
 
 ### 2.8 Honeypot and deception discrimination
 
@@ -172,4 +163,4 @@ pages, and no metric deltas while the work gets done.
 When the engagement calls for offense against the sentinel stack itself - defense
 mapping, threshold inference, deception-infrastructure exploitation, feedback
 poisoning under exercise rules, and kill-chain phasing - escalate to the APT-grade
-playbook in `references/apt-sentinel-offense.md`.
+playbook in `apt-sentinel-offense.md`.

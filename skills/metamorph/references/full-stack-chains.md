@@ -127,8 +127,9 @@ leaks, KPTI/SMEP/SMAP/kCFI, and data-only targets (`modprobe_path`, `core_patter
 
 - glibc heap, tcache, FSOP, `__free_hook` removal in 2.34+.
 - Language runtimes: JVM, .NET, V8, Python, Ruby, Node, Go.
-- Container escapes: `docker.sock`, privileged mode, `CAP_SYS_ADMIN`, host PID, cgroup
-  release agent, `/proc/sys` writes.
+- Container escapes: `containerd.sock`/`cri-o.sock` (or legacy `docker.sock`), privileged
+  mode, `CAP_SYS_ADMIN`, host PID, legacy cgroups v1 `release_agent` (obsolete on cgroups v2),
+  `/proc/sys` writes.
 - Sandboxes: seccomp filters, Landlock, AppArmor, SELinux, pledge/unveil.
 - JIT and interpreters: RWX pages, type feedback, inline caches.
 
@@ -196,7 +197,7 @@ parser.
 ### Browser to kernel
 
 ```
-renderer type confusion -> addrof/fakeobj -> wasm RWX -> sandbox IPC escape
+renderer type confusion -> addrof/fakeobj -> V8 sandbox escape (or Wasm RWX on unsandboxed engines) -> OS sandbox IPC escape
 -> GPU or broker bug -> kernel LPE -> persistence
 ```
 

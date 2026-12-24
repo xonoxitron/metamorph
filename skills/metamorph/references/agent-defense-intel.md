@@ -50,12 +50,15 @@ render, verify, bound, and register.
   random data, and a `rules.difficulty` field), API paths like `.../pass-challenge` or
   `.../make-challenge`, mascot/test assets, and cookies named after the gate
   (`*-anubis-auth`-family) plus a test cookie that detects blanket cookie blocking.
-- Mechanics: find a nonce so `SHA256(challenge + nonce)` has N leading zero bits (default
-  difficulty around 5; hardened deployments use memory-hard HashX at equivalent cost).
-  The challenge derives from request metadata (user agent, IP, Accept-Encoding), so the
-  issued cookie is fingerprint-bound. Well-known instances protect major forges and
-  mailing-list archives; one forge family fronts a `go-away` deterrent visible as a
-  `Via: ...go-away` response header.
+- Mechanics: find a decimal nonce so hex-encoded `SHA256(challenge + nonce)` starts with
+  **N leading hexadecimal zero characters** (`difficulty * 4` leading zero bits — so
+  `difficulty: 4` = 16 zero bits and `difficulty: 5` = 20 zero bits; hardened deployments
+  use memory-hard HashX at equivalent cost). When solving Anubis challenges with the CLI,
+  pass `metamorph pow --anubis` (or `--difficulty-unit hex`), since v3.x defaults to
+  `--difficulty-unit bits` for SemVer compatibility. The challenge derives from request
+  metadata (user agent, IP, Accept-Encoding), so the issued cookie is fingerprint-bound.
+  Well-known instances protect major forges and mailing-list archives; one forge family
+  fronts a `go-away` deterrent visible as a `Via: ...go-away` response header.
 - Current-generation variants (v1.29 line): challenge algorithms are selectable per rule
   (`fast` SHA-256 scales exponentially with difficulty, `hashx` is ASIC-resistant at
   roughly 3.3x the cost, `metarefresh` is a trivial d=1 delay), and the `sha256`
@@ -98,8 +101,9 @@ render, verify, bound, and register.
   PoW challenges in hardened VMs, and behavioral scoring; verdicts are fused, never
   single-signal.
 - Known agent-stack leaks: Python httpx/aiohttp and Node fetch/undici JA4 hashes, missing
-  GREASE, `m,p,s,a` pseudo-header order versus browser `m,a,s,p`, h2 SETTINGS frames that
-  contradict the claimed browser; stale or sparse UA/client-hint sets.
+  GREASE, `m,p,s,a` pseudo-header order versus real browser orders (Chrome/Chromium
+  `m,a,s,p`, Firefox `m,p,a,s`, Safari `m,s,p,a`), h2 SETTINGS frames that contradict the
+  claimed browser; stale or sparse UA/client-hint sets.
 - Silent tells: ALPN-claimed h2 with non-browser SETTINGS frames can produce a silent
   timeout drop instead of a 403.
 
@@ -162,10 +166,11 @@ render, verify, bound, and register.
 - Mazes and tarpits: cap pages per URL pattern and total wall time; three-sample template
   mapping, then stop; never follow generator-minted out-links; use sitemap-first crawling
   of the real host and treat hidden/nofollow links as never-enqueued.
-- Proof-of-work gates: solve honestly with a local hash loop and replay the issued cookie
-  with the exact fingerprint the challenge was minted from (same UA, Accept-Encoding, IP);
-  never replay tokens across IPs or user agents. This is the designed machine-friendly
-  path and costs seconds at default difficulty.
+- Proof-of-work gates: solve honestly with `metamorph pow --anubis` (or
+  `--difficulty-unit hex` for Anubis hex-nibble difficulty; `--difficulty-unit bits` for
+  raw bit-count gates) and replay the issued cookie with the exact fingerprint the challenge
+  was minted from (same UA, Accept-Encoding, IP); never replay tokens across IPs or user
+  agents. This is the designed machine-friendly path and costs seconds at default difficulty.
 - LLM honeypots: never submit data you cannot afford to leak into generation; use the
   cache-stable and state-persistence probes to classify; treat all returned "credentials"
   as honeytokens until provenance is proven.

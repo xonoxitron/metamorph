@@ -21,7 +21,7 @@ target selection -> access -> foothold -> privilege -> discovery -> lateral -> o
      OSINT/scan    phish/edge   loader     kernel/cred   AD/cloud   creds    exfil/C2
 ```
 
-Every stage has a detection surface. The tradecraft matrix in section 12 maps them.
+Every stage has a detection surface. The tradecraft matrix in section 15 maps them.
 
 ---
 
@@ -34,7 +34,7 @@ Every stage has a detection surface. The tradecraft matrix in section 12 maps th
 | What identity provider? | login portals, MX, TXT, `/.well-known` | Entra ID, Okta, Google Workspace |
 | What cloud? | DNS, IP ranges, S3/GCS/Azure blob names, error pages | determines credential and metadata paths |
 | What supply chain? | job posts, GitHub orgs, vendor pages, SBOM leaks | CI/CD and package registries are high leverage |
-| What security stack? | job posts, case studies, partner pages, JA3 of portals | EDR, NDR, SIEM, identity provider |
+| What security stack? | job posts, case studies, partner pages, JA3S/JA4S of portals | EDR, NDR, SIEM, identity provider |
 | What is the crown jewel? | filings, architecture talks, job roles | decides the objective and the exfil path |
 
 OSINT is not a separate phase. It feeds the exploit choice: an exposed VPN appliance with a
@@ -72,8 +72,9 @@ success probability. A valid account with a residential proxy beats a noisy expl
 Loader principles:
 
 - Keep stage 1 small and generic; fetch the capability later.
-- Prefer living-off-the-land parents (`rundll32`, `regsvr32`, `mshta`, `wmic`, `certutil`,
-  `bitsadmin`) only when their baseline is normal in the environment.
+- Prefer living-off-the-land parents (`rundll32`, `regsvr32`, `mshta`, `certutil`,
+  `bitsadmin`, or legacy `wmic` — removed in Windows 11 24H2; prefer CIM/WMI COM on modern
+  builds) only when their baseline is normal in the environment.
 - On Linux, prefer `memfd` or `execveat` over dropping files when file telemetry is strong.
 - On macOS, prefer signed helpers and `launchd` over unsigned binaries in `/tmp`.
 
@@ -108,8 +109,9 @@ none is an anomaly; a new cron entry on a host full of them is not.
 ### Linux
 
 - SUID/SGID, capabilities, sudo rules, cron and systemd timers, writable service units.
-- Container escape: privileged containers, mounted `docker.sock`, host PID namespace,
-  `CAP_SYS_ADMIN`, `cgroup` release agent, `/proc/sys` writes.
+- Container escape: privileged containers, mounted `containerd.sock`/`cri-o.sock` (or
+  legacy `docker.sock`), host PID namespace, `CAP_SYS_ADMIN`, legacy cgroups v1
+  `release_agent` (obsolete on cgroups v2), `/proc/sys` writes.
 - Kernel exploits when the surface is reachable; see `kernel-exploitation.md`.
 
 ### macOS
@@ -187,7 +189,7 @@ They are expected traffic and often exempt from east-west controls.
 ## 11. Command and control (campaign selection)
 
 Profile engineering (HTTPS cover profile, jitter/sleep bounds, tasking crypto, kill switch)
-and attribution/redirector hygiene are owned by `weaponization-and-opsec.md` (§6, §11). At
+and attribution/redirector hygiene are owned by `weaponization-and-opsec.md` (§6, §10). At
 the campaign layer, choose topology (star vs. P2P/mesh for segmented enclaves) and match
 egress protocol to the archetype's dwell window (no new egress families mid-op).
 
@@ -216,7 +218,7 @@ actually collects, and which gaps are normal.
 
 Keep engagement infrastructure disjoint per client, place redirectors in front of listeners,
 and align VPS region/ASN with the cover story. Full infrastructure hygiene and burn-list
-controls live in `weaponization-and-opsec.md` (§10-11); sensor evasion validation lives in
+controls live in `weaponization-and-opsec.md` (§9-10); sensor evasion validation lives in
 `edr-evasion.md`.
 
 ---

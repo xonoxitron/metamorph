@@ -8,6 +8,8 @@
 
 ## Search log (mandatory: >= 6 logged queries across >= 3 distinct sources)
 
+> Add rows for additional sources (Distro trackers, GitHub code, Commit history, oss-security / seclists) as needed.
+
 | # | Source | Query | Timestamp (UTC) | Hits | Notes |
 |---|---|---|---|---|---|
 | 1 | CVE.org | REPLACE | REPLACE | REPLACE | REPLACE |
@@ -15,11 +17,7 @@
 | 3 | OSV | REPLACE | REPLACE | REPLACE | REPLACE |
 | 4 | GHSA | REPLACE | REPLACE | REPLACE | REPLACE |
 | 5 | Vendor PSIRT | REPLACE | REPLACE | REPLACE | REPLACE |
-| 6 | Distro trackers | REPLACE | REPLACE | REPLACE | REPLACE |
-| 7 | Exploit-DB / Sploitus | REPLACE | REPLACE | REPLACE | REPLACE |
-| 8 | GitHub code | REPLACE | REPLACE | REPLACE | REPLACE |
-| 9 | Commit history | REPLACE | REPLACE | REPLACE | REPLACE |
-| 10 | oss-security / seclists | REPLACE | REPLACE | REPLACE | REPLACE |
+| 6 | Exploit-DB / Commit history | REPLACE | REPLACE | REPLACE | REPLACE |
 
 Coverage gaps (blocked sources, missing corpora): REPLACE.
 

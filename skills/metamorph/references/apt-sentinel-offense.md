@@ -5,10 +5,9 @@ telemetry, and its own operational tempo. This reference treats the defense as t
 first target: map it, model its decision loop, exploit its mechanics, and run the
 campaign with the patience and compartmentation of a long-dwell operation. Everything
 here assumes an authorized engagement with a defined scope; a technique applied to a
-control you are not authorized to defeat is misuse. Pair with
-`references/sentinel-evasion.md` (coherence engineering) and
-`references/detection-model.md` (the reversed feature model) - this document is the
-offense that sits on top of them.
+control you are not authorized to defeat is misuse. Pair with `sentinel-evasion.md`
+(coherence engineering) and `detection-model.md` (the reversed feature model) - this
+document is the offense that sits on top of them.
 
 ## 1. Recon the defense like a target
 
@@ -57,10 +56,9 @@ With the reversed model as the map, the seams are mechanical:
   benign centroid (familiar path shapes, ordinary method mix) rather than merely
   "under the risk ceiling". `exposure` reports the per-feature picture; aim for the
   centroid, not the boundary.
-- **Decision-telemetry leakage**: where verdict reasons are exposed, they carry the
-  predicted class and confidence to two decimals. That converts a black box into a
-  labeled oracle: one epoch of honest traffic plus a metrics read tells you which
-  side of 0.75 and 0.92 you walked.
+- **Decision-telemetry leakage**: where verdict reasons expose class and confidence to
+  two decimals, one epoch of honest traffic plus a metrics read converts the black box
+  into a labeled oracle against the shadow/tarpit thresholds (`detection-model.md` §4).
 
 ## 3. Attack the deception infrastructure
 
@@ -93,30 +91,16 @@ The deception layer is live software with its own bugs and its own model:
 
 ## 4. Run the campaign like a long-dwell operation
 
-- **Phase separation**: recon, staging, and action are different planes with
-  different exposure ceilings. Recon rides below the shadow gate (few events, human
-  cadence, zero risk fires); staging builds and validates the persona and chain
-  offline; action spends the accumulated legitimacy in bounded windows. The stealth
-  plan's phases encode the split with per-phase exposure ceilings.
-- **Infrastructure rotation**: separate egress for recon and action planes;
-  identities never share credentials, cookies, or canary contacts across planes.
-  Reputation is an asset: warm an egress with boring traffic before it carries the
-  valuable requests.
-- **Living-off-the-land for agents**: prefer the target's own public surfaces -
-  sitemaps, real feeds, documented APIs, rendered pages - over synthesized crawls.
-  Traffic that a mobile browser could plausibly produce is traffic the classifier
-  was not trained to punish.
-- **Patience economics**: an APT budgets dwell time; an agent campaign budgets
-  tokens and verdict windows. The cheapest request that answers the hypothesis is
-  the only one that should be sent; every additional request buys classifier
-  evidence, not information.
-- **Attribution hygiene**: never reuse a canary-touched credential, a challenged
-  cookie, or a tripped session identity in a later phase. Per-engagement tooling
-  versions, per-epoch personas, and a written burn list keep phases unlinkable.
-- **Assume correlation**: HTTP, gate, decoy, DLP, and kernel events are linked by
-  canonical identity. One canary touch plus later credential reuse is one campaign
-  graph. Design phases so the graph the defender reconstructs is the one you chose
-  to show.
+- **Phase separation & egress hygiene**: split recon (below-shadow ceiling), staging
+  (offline persona/chain validation), and action (bounded windows) across separate egress
+  planes with zero shared cookies, credentials, or canary contacts; warm action egress
+  with ordinary traffic before valuable requests (`stealth` phases encode per-phase
+  exposure ceilings).
+- **Living-off-the-land & patience economics**: prefer real sitemaps, feeds, and rendered
+  pages over synthetic crawls; send only the cheapest request that answers the hypothesis.
+- **Attribution & correlation discipline**: assume HTTP, gate, decoy, DLP, and kernel
+  events join by canonical identity; never reuse a canary-touched credential, challenged
+  cookie, or tripped identity across phases, and keep per-epoch personas plus a burn list.
 
 ## 5. Kill-chain mapping for agent campaigns
 

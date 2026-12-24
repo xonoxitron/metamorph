@@ -5,9 +5,59 @@ SemVer.
 
 ## [Unreleased]
 
+### Added
+
+- Machine-readable playbook routing index `skills/metamorph/references/index.json`
+  (`metamorph/reference-index@1`) indexing all 33 reference playbooks (`file`, `title`,
+  `group`, `stages`, `domains`, exact `words`, `summary`, `load_when`, `cli_commands`) for
+  `metamorph guide`.
+- Step-by-step `v2.x -> v3.x` upgrade guide in [`docs/migration-v3.md`](docs/migration-v3.md).
+
+### Changed
+
+- Hardened `skills/metamorph/assets/templates/cve-request.json` with mandatory CVE JSON 5.1
+  `"baseSeverity": "REPLACE"` inside `cvssV4_0` and `"type": "CWE"` in `problemTypes`, and
+  trimmed `novelty-dossier.md`, `weaponization.md`, and `lab-validation.md` template friction
+  while preserving the untouched-`init` invariant (`1/16` gates, `0/100` audit).
+- Eliminated standalone-install repo-only path leaks in `SKILL.md` (bundled `DISCLAIMER.md`,
+  `distill <skill-dir> --check`, `eval --standalone`), `references/agentic-deception.md`, and
+  `references/kev-driven-hunting.md`.
+- Restructured `README.md` for Quick-Start-first onboarding (`pip install .` / `uv tool
+  install .` + atomic `bootstrap.sh`), collapsed agent-defense overview into a crisp summary,
+  removed the duplicate 33-playbook catalog, and documented new CLI flags (`guide`,
+  `init --profile`, `validate --explain`, `completion`, `--anubis` / `--difficulty-unit`,
+  `--out`/`--no-write`, `--json`, `-q`/`-v`, `--max-cost-usd`, `eval --standalone`).
+- Updated `docs/agent-defense.md`, `docs/dossier-format.md`, `docs/bootstrap.md`,
+  `docs/runtime.md`, `SKILL.md`, and `CONTRIBUTING.md` to document Anubis hex-nibble vs bit
+  PoW difficulty units, read-only `evolve` defaults, exact strict gate contracts, and
+  standalone/wheel workflows.
+
+### Fixed
+
+- Corrected verified technical errata and cross-file duplication across playbooks:
+  `kernel-exploitation.md` (`pipe_buffer` 0x28 64-bit size, `CONFIG_RANDOM_KMALLOC_CACHES` /
+  `CONFIG_SLAB_BUCKETS`, Windows Segment Heap/`IORING`/`WNF` replacing PoolParty
+  misattribution), `exploit-archetypes.md` (modern V8 Sandbox vs Wasm RWX, Win11 24H2
+  `NtQuerySystemInformation` restriction, `vm.unprivileged_userfaultfd=0`),
+  `full-stack-chains.md` (cgroups v2, V8 Sandbox), `cve-crown-jewels.md` (CVSS 9.1 vs 9.8 vs
+  10.0 `S:C`, 2024 NVD backlog), `edr-evasion.md` (Perun's Fart suspended child process,
+  PoolParty userland thread-pool injection, Win11 24H2 PowerShell v2 removal, macOS
+  `SMAppService`/BTM), `cloud-and-identity.md` (ECS `$AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`,
+  EKS Pod Identity, K8s `containerd.sock`, DBSC/Passkeys/CAE), `exploit-development.md`
+  (Full RELRO `.fini_array`, glibc 2.34 hook removal + `PTR_MANGLE`, ARM64e `xpaci` strip vs
+  `pacia` forge), `vulnerability-intel.md` (`deps.dev/v3`, Exploit-DB GitLab, Packet Storm
+  `.news`, deduplicated §9 query families), `apt-tradecraft.md` (§15 ref, `JA3S`/`JA4S`,
+  Win11 24H2 `wmic` removal), `weaponization-and-opsec.md` (fixed skipped `## 8.` numbering),
+  `detection-model.md` (20 summary keys), `critical-recipe.md` (attribution & sibling link),
+  `methodology.md` (deduplicated `target-map.json` schema), `novelty-and-cve.md` (CVE 5.1
+  `baseSeverity` example), `agent-defense-intel.md` (Anubis hex-nibble PoW, browser H2
+  pseudo-header orders), and trimmed Agent Defense cluster overlap.
+
 ## [3.0.0] - 2026-12-24
 
 ### Breaking Changes
+
+> Full step-by-step upgrade instructions: [`docs/migration-v3.md`](docs/migration-v3.md).
 
 - `orchestrate run`: removed `--advance` and enabled stage auto-advance by default when stage
   gates pass; pass `--no-advance` to leave stage state unchanged.

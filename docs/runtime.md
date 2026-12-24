@@ -61,8 +61,9 @@ Inputs:
 - `--extensions c,h,py`: restrict file types. Defaults cover common source extensions.
 - `--max-files`: bound the scan.
 
-Output: `variant-candidates.json` in the dossier, with the pattern, every match (file, line,
-snippet), per-pattern counts, the scanned file count, and a timestamp.
+Output: `variant-candidates.json` in the dossier (or `--out <path>`, or `--no-write` for a
+read-only scan), with the pattern, every match (file, line, snippet), per-pattern counts,
+the scanned file count, and a timestamp.
 
 Discipline:
 
@@ -93,8 +94,10 @@ The engine finds candidates. The operator decides whether they are bugs.
 | campaign smoke | 15 | `init` / `next` / `status` state-machine smoke succeeds |
 
 The score is weighted, the default minimum is 90/100, and `--json` emits a machine-readable
-report. This is the foundation for model evaluation: the same interface can later accept a
-model endpoint and a benchmark suite, but the current checks are deterministic and offline.
+report. In wheel or standalone skill installs where `tests/` and `examples/toy-lab/` are
+absent, pass `metamorph eval --standalone` (also auto-detected) to score the standalone
+checks (`doctor`, `cli version`, `init`/`validate`/`audit` smoke, and standalone `distill`
+reference hygiene).
 
 `eval` is not a substitute for `validate`. It evaluates the harness, not a target.
 
@@ -102,17 +105,22 @@ model endpoint and a benchmark suite, but the current checks are deterministic a
 
 ## 4. Typical operator loop
 
+Run via `metamorph <cmd>` when installed (`pip install .` / `uv tool install .`), or
+equivalently `python3 skills/metamorph/scripts/metamorph.py <cmd>` / `python3 -m metamorph_lib <cmd>`:
+
 ```bash
-python3 skills/metamorph/scripts/metamorph.py init dossiers/acme --name acme
-python3 skills/metamorph/scripts/metamorph.py status dossiers/acme
+metamorph init dossiers/acme --name acme --profile web
+metamorph guide --stage M --domain web
+metamorph status dossiers/acme
 # fill 00-scope.md and target-map.json
-python3 skills/metamorph/scripts/metamorph.py next dossiers/acme
-python3 skills/metamorph/scripts/metamorph.py run dossiers/acme
+metamorph next dossiers/acme
+metamorph run dossiers/acme
 # repeat stage by stage, or use --all once the artifacts are complete
-python3 skills/metamorph/scripts/metamorph.py variant dossiers/acme --path ./src
-python3 skills/metamorph/scripts/metamorph.py validate dossiers/acme --strict
-python3 skills/metamorph/scripts/metamorph.py audit dossiers/acme
-python3 skills/metamorph/scripts/metamorph.py eval
+metamorph variant dossiers/acme --path ./src
+metamorph validate dossiers/acme --strict
+metamorph validate dossiers/acme --explain cvss   # inspect any gate's contract & snippet
+metamorph audit dossiers/acme
+metamorph eval
 ```
 
 ---
@@ -123,9 +131,11 @@ python3 skills/metamorph/scripts/metamorph.py eval
 
 `chain.json` turns the chain of thought into a checkable graph. Each link records layer,
 boundary, primitive, consumer, mitigations and their status, detection, reliability, and an
-optional fallback. Edges must reference real links and cannot cycle. `metamorph chain` writes
-`chain-report.json` and exits non-zero on an unhandled mitigation, a missing consumer, a
-cycle, or a reliability product below the threshold. Strict validation includes this gate.
+optional fallback. Edges must reference real links, form a connected graph when multiple
+links exist, and cannot cycle. `metamorph chain` writes `chain-report.json` (pass
+`--out <path>` or `--no-write` for a read-only check) and exits non-zero on an unhandled
+mitigation, a missing consumer, a cycle, a disconnected link, or a reliability product
+below the threshold. Strict validation includes this gate.
 
 ### Hypothesis portfolio
 
@@ -150,14 +160,16 @@ their query and match count automatically, so the next lane does not repeat the 
 
 ## 6. Self-evolution cycle
 
+Both `distill` and `evolve` are **read-only by default** (writing `distill-report.json` or
+`evolution-report.json` only when `--apply` or `--out <path>` is passed).
 `metamorph distill <dossier> --apply` deduplicates memory, archives removed entries, reports
 stale lessons, and flags duplicate hypotheses. `metamorph evolve <dossier> --apply` runs that
-distillation, `verify`, and strict gates, then records the cycle. On the repository,
-`distill . --check` is strictly read-only (writing `distill-report.json` only when `--out` or
-`--apply` is given) and enforces reference line count (`<= 400`), word count (`<= 2,500`),
-and zero cross-file duplicate headings; `evolve .` adds the weighted eval. CI runs the drift
-check, so a growing reference set must justify itself. The full policy is
-`references/self-evolution.md`.
+distillation, `verify`, and strict gates, then records the cycle. On a repository checkout
+or standalone skill directory, `metamorph distill <repo-or-skill-dir> --check` is strictly
+read-only and enforces reference line count (`<= 400`), word count (`<= 2,500`), and zero
+cross-file duplicate headings; `metamorph evolve <path>` adds the weighted `eval` check
+(standalone-aware when outside a repo checkout). CI runs the drift check, so a growing
+reference set must justify itself. The full policy is `references/self-evolution.md`.
 
 ## 7. Failure modes
 
@@ -189,19 +201,39 @@ venice (prefer environment variables or `--api-key-file <path>` over the depreca
 one-shot: it reasons and returns text, but does not edit the dossier. Use `--cmd` or
 `orchestrate agent` for a tool-using loop.
 `orchestrate providers` lists resolved endpoints and key presence; `orchestrate ping` verifies
-one endpoint and model. `orchestrate agent` runs a goal-driven tool loop for one role:
-read, write, search, memory, gates, `trap_scan`, optional shell with `--allow-run`, and
-`finish`. Every step is recorded under `agents/`. `orchestrate swarm` runs those loops
-concurrently across roles with leases and `--rounds`, then applies a strict gate check. The
-full protocol, including fan-out, verifier veto, and anti-patterns, is
-`references/multi-agent.md`.
+one endpoint and model. `orchestrate agent` runs a goal-driven tool loop for one role: read, write, search, memory,
+gates, `trap_scan` (scope-locked to `target-map.json` origins), optional shell with
+`--allow-run`, and `finish`. Every step is recorded under `agents/`. `orchestrate swarm`
+runs those loops concurrently across roles with leases and `--rounds`, then applies a strict
+gate check. Both `agent` and `swarm` enforce per-role `budget_minutes` and optional
+`--max-cost-usd <amount>` spending caps, and treat `00-scope.md` as human-authored
+(protected from agent overwrites). The full protocol, including fan-out, verifier veto, and
+anti-patterns, is `references/multi-agent.md`.
 
-Additional hardening flags across the CLI: `fetch --max-bytes <N>` bounds streamed artifact
-downloads, `--block-private` blocks private/loopback IP destinations on `fetch`, `trap`,
-`trap-bypass`, and `preflight`, and `pow --nonce-format decimal|hex` selects the nonce
-encoding (default `decimal` starting at `0`). The CLI can be invoked directly via
-`python3 skills/metamorph/scripts/metamorph.py`, as a module via `python3 -m metamorph_lib`
-(or `python3 -m metamorph_lib.cli`), or as `metamorph` when installed from `pyproject.toml`.
+Additional CLI capabilities and hardening flags:
+
+- **Playbook routing & ergonomics:** `guide [--stage STAGE] [--domain DOMAIN] [--query TEXT] [--json]`
+  queries `references/index.json` to load only the 1-2 playbooks relevant to the active stage
+  and domain; `init --profile generic|web|binary|kernel|cloud|api` tailors dossier scaffolds
+  and renders supplied `--name`/`--target` manifest variables; `validate <dir> --explain <gate>`
+  prints the exact file, schema/regex checks, and minimal passing snippet for any gate;
+  `completion bash|zsh|fish` emits shell completion scripts.
+- **Output & stream discipline:** Errors always route to `stderr`; `--json` is honored across
+  `validate`, `doctor`, `lint`, `guide`, `stealth --check`, `pow --verify`, `preflight`,
+  `audit`, `verify`, `chain`, `exposure`, and `eval`; `--out <path>` / `--no-write` control
+  report output on `verify`, `chain`, `variant`, and `preflight` (`render` accepts `--out` as
+  an alias for `--output`); global `-q`/`--quiet` and `-v`/`--verbose` control verbosity.
+- **Network & PoW flags:** `fetch --max-bytes <N>` bounds streamed artifact downloads;
+  `--block-private` blocks private/loopback IP destinations on `fetch`, `trap`, `trap-bypass`,
+  and `preflight`; `pow --nonce-format decimal|hex` selects nonce encoding (default `decimal`
+  starting at `0`), `--difficulty-unit bits|hex` (`bits` default in v3.x for SemVer) and
+  `--anubis` (alias for `--difficulty-unit hex`, targeting `difficulty * 4` leading zero bits
+  to match real Anubis gates) control PoW difficulty units, and `--workers <N>` sets solver
+  parallelism.
+
+The CLI can be invoked as `metamorph` when installed via `pyproject.toml`, as a module via
+`python3 -m metamorph_lib` (or `python3 -m metamorph_lib.cli`), or directly via
+`python3 skills/metamorph/scripts/metamorph.py`.
 
 ## 9. Trap scan and counter-deception
 

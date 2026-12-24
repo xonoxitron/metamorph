@@ -102,11 +102,11 @@ endpoint returning admin data; name exactly what the victim loses.
 
 ## 3. Recipe 3 - Parse-and-evaluate to pre-auth RCE
 
-The 1,218-report meta puts five asset types at the top: React/server-component
-frameworks (the React2Shell-class, exploited in the wild within a day of disclosure),
-GitOps and CI controllers (cluster takeover is top-tier), enterprise Java appliances,
-PHP installer states, and AI/ML serving stacks (pickle deserialization, REPL
-endpoints). The recipe:
+Disclosed 2024-2026 critical reports repeatedly put five asset types at the top:
+React/server-component frameworks (the React2Shell-class, exploited in the wild within a
+day of disclosure), GitOps and CI controllers (cluster takeover is top-tier), enterprise
+Java appliances, PHP installer states, and AI/ML serving stacks (pickle deserialization,
+REPL endpoints). The recipe:
 
 1. Fingerprint the evaluation surface: template engine (polyglot probe, then
    arithmetic confirmation per engine), expression language, GraphQL filter arguments
@@ -191,7 +191,7 @@ The newest critical class, and the least-duplicated:
    (notebook RCEs, REPL endpoints, eval re-enablement flags) collapse the distance
    from prompt to shell; the happy-dom-style re-enable pattern shows the shape.
 6. AI-layer bugs are agent-attack-surface bugs: everything in
-   `references/apt-sentinel-offense.md` about probing agent-local services applies
+   `apt-sentinel-offense.md` about probing agent-local services applies
    with the target's own agents as the foothold.
 
 ## 8. Chaining discipline: the payout multiplier

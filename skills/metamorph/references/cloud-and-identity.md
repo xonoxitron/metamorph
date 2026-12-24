@@ -31,7 +31,8 @@ Azure blob names, and CDN origins.
 | Provider | Endpoint | Notes |
 |---|---|---|
 | AWS | `http://169.254.169.254/latest/meta-data/` | IMDSv2 requires a token; IMDSv1 is a one-request win |
-| AWS ECS | `http://169.254.170.2/v2/credentials/` | task role credentials |
+| AWS ECS | `http://169.254.170.2$AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` | task role credentials (requires reading the relative URI from env) |
+| AWS EKS Pod Identity | `http://169.254.170.23/v1/credentials` | requires `Authorization` header with the projected pod identity token |
 | Azure | `http://169.254.169.254/metadata/instance?api-version=...` | requires `Metadata: true` |
 | GCP | `http://metadata.google.internal/computeMetadata/v1/` | requires `Metadata-Flavor: Google` |
 | DigitalOcean | `http://169.254.169.254/metadata/v1/` | simple JSON |
@@ -73,8 +74,8 @@ Enumerate permissions with the identity itself (`sts:GetCallerIdentity`, `iam:Si
 | OAuth consent | illicit consent grant | mailbox and Graph access |
 | Device code phishing | user completes auth on attacker device | tokens and refresh tokens |
 | Token theft | PRT, refresh token, access token | MFA bypass |
-| Azure AD Connect | sync account and `MSOL_` account | on-prem to cloud pivot |
-| Key Vault access policy | secret read | credential material |
+| Azure AD Connect (legacy) | sync account and `MSOL_` account (superseded by Entra Cloud Sync) | on-prem to cloud pivot on legacy hybrid estates |
+| Key Vault RBAC / access policy | secret read (RBAC preferred; access policies legacy) | credential material |
 | Automation account runbook | code execution | persistence |
 
 Entra ID logs: sign-in logs, audit logs, provisioning logs, and `MicrosoftGraphActivityLogs`.
@@ -107,7 +108,7 @@ projects. Data Access logs are the coverage gap to check.
 | Kubelet API | `10250` exec, logs, metrics | often unauthenticated internally |
 | etcd | direct read of secrets | control-plane access |
 | Admission webhook | mutate pods, inject sidecars | cluster persistence |
-| Node access | `hostPath`, privileged pod, `docker.sock` | node and cluster escape |
+| Node access | `hostPath`, privileged pod, `containerd.sock` / `cri-o.sock` (`docker.sock` removed in K8s 1.24) | node and cluster escape |
 | Cloud identity | IRSA, workload identity | pivot to the cloud account |
 | Image registry | tag mutation, unsigned images | supply-chain persistence |
 
@@ -126,8 +127,9 @@ namespaces with permissive network policies.
 - Token replay: access tokens are bearer; refresh tokens are long-lived and often unmonitored.
 - Help-desk reset: social engineering the reset flow beats breaking MFA.
 
-Controls to test: conditional access, token protection, consent policies, app governance,
-and whether refresh tokens are revoked on password change.
+Controls to test: conditional access, token protection (Entra Token Protection), Device
+Bound Session Credentials (DBSC), Passkeys / FIDO2, Continuous Access Evaluation (CAE),
+consent policies, app governance, and whether refresh tokens are revoked on password change.
 
 ---
 

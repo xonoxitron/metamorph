@@ -57,19 +57,11 @@ defended HTTP perimeters.
 
 ### Artifact shape
 
-`target-map.json`:
-
-```json
-{
-  "schema": "metamorph/target-map@1",
-  "target": {"name": "...", "build": "...", "environment": "lab", "evidence": ["sha256:..."]},
-  "components": [{"name": "...", "version": "...", "purl": "...", "cpe": "...", "source": "...", "confidence": "high"}],
-  "surfaces": [{"kind": "http", "base_url": "https://...", "endpoint": "/api/x", "auth": "none", "inputs": ["json.body"], "parser": "...", "reachability": "pre-auth network"}],
-  "invariants": [{"surface": "/api/x", "assumption": "len <= 4096", "evidence": "..."}],
-  "mitigations": {"aslr": true, "pie": true, "canary": true, "nx": true, "relro": "full"},
-  "notes": []
-}
-```
+Record `target`, `components` (`name`, `version`, `purl`/`cpe`, `source`, `confidence`),
+`surfaces` (`kind`, `base_url`, `endpoint`, `auth`, `inputs`, `parser`, `reachability`),
+`invariants`, and `mitigations` in `target-map.json` (`metamorph/target-map@1`). See
+`target-profiling.md` §7 for the full canonical schema and `assets/templates/target-map.json`
+for the scaffold.
 
 ### Decision points
 

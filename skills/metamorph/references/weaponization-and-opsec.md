@@ -61,8 +61,9 @@ Common, well-understood patterns, pick by target OS and EDR maturity:
 - **Reflective loading:** map a payload into memory without touching disk (PE/ELF).
 - **Process injection variants:** APC, thread hijack, `CreateRemoteThread`, `ptrace`,
   `process_vm_writev`, `memfd_create` + `fexecve`.
-- **LOLBins / signed binaries:** `rundll32`, `regsvr32`, `mshta`, `wmic`, `certutil`,
-  `bitsadmin`, `installutil`; on Linux, `ld.so` tricks and interpreter one-liners.
+- **LOLBins / signed binaries:** `rundll32`, `regsvr32`, `mshta`, `certutil`, `bitsadmin`,
+  `installutil` (`wmic` removed in Windows 11 24H2); on Linux, `ld.so` tricks and
+  interpreter one-liners.
 - **Side-loading:** a signed binary loads a DLL/`dylib`/`.so` from a writable directory.
 - **Service/daemon replacement:** swap a rarely-restarted service binary.
 
@@ -109,7 +110,7 @@ client data in the dossier.
 
 ---
 
-## 9. ATT&CK mapping (fill this in for every weapon)
+## 8. ATT&CK mapping (fill this in for every weapon)
 
 | Tactic | Technique (example) | Artifact |
 |---|---|---|
@@ -129,7 +130,7 @@ A weapon without a mapping is a script with ambitions.
 
 ---
 
-## 10. The burn list (mandatory)
+## 9. The burn list (mandatory)
 
 Every weapon ships with an explicit list of what identifies it:
 
@@ -146,7 +147,7 @@ weapon is not ready.
 
 ---
 
-## 11. Infrastructure and attribution hygiene
+## 10. Infrastructure and attribution hygiene
 
 - Separate infrastructure per engagement; never reuse a C2 domain across clients.
 - Domain age and reputation matter; a 3-day-old domain is a beacon in a trench coat.
@@ -160,7 +161,7 @@ importantly for the engagement, it removes **deniability**.
 
 ---
 
-## 12. Weapon readiness checklist
+## 11. Weapon readiness checklist
 
 - [ ] Primitive proven at rung ≥ 2, reliability measured with production mitigations
 - [ ] Delivery vector chosen and justified; footprint documented

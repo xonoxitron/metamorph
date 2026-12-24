@@ -25,7 +25,10 @@ operator run this at 03:00 on an engagement?**
 - Imperative, operator voice. Commands that run. Endpoints that answer.
 - One idea per paragraph; tables over prose for matrices.
 - Every technique names its **detection surface** where relevant.
-- Reference files: markdown, no images unless they carry information.
+- Reference files: markdown, no images unless they carry information. Keep each file
+  `<= 400` lines and `<= 2,500` words with unique headings, and update
+  `skills/metamorph/references/index.json` (`words`, `stages`, `domains`, `load_when`)
+  whenever adding or editing a playbook.
 - No emoji in reference files. README may use badges.
 
 ## CLI changes
@@ -38,17 +41,18 @@ operator run this at 03:00 on an engagement?**
 ## Process
 
 1. Fork, branch (`feat/<topic>`), commit.
-2. Run all checks enforced by CI:
+2. Run all checks enforced by CI (install locally with `pip install -e .` to invoke
+   `metamorph` directly, or use `python3 skills/metamorph/scripts/metamorph.py`):
    - `python -m unittest discover -s tests -v`
    - `python tests/check_repo.py`
-   - `python skills/metamorph/scripts/metamorph.py doctor`
+   - `metamorph doctor`
    - `sh bootstrap.sh --dir /tmp/metamorph-smoke --no-doctor`
    - `make -C examples/toy-lab regression`
-   - `python skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier --strict`
-   - `python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier`
-   - `python skills/metamorph/scripts/metamorph.py verify examples/toy-lab/dossier --no-write`
-   - `python skills/metamorph/scripts/metamorph.py eval --min-score 100`
-   - `python skills/metamorph/scripts/metamorph.py distill . --check`
+   - `metamorph validate examples/toy-lab/dossier --strict`
+   - `metamorph audit examples/toy-lab/dossier`
+   - `metamorph verify examples/toy-lab/dossier --no-write`
+   - `metamorph eval --min-score 100` (or `metamorph eval --standalone` on wheel installs)
+   - `metamorph distill . --check`
    - `ruff check .`, `mypy skills/metamorph/scripts examples/toy-lab tests`, and `shellcheck bootstrap.sh examples/toy-lab/regression.sh examples/toy-lab/dossier/90-regression/run.sh`
 3. Open a PR describing the operator problem it solves.
 

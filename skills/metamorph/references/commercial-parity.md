@@ -43,17 +43,17 @@ scope with the reason.
 |---|---|---|
 | per-request bot score | transparent exposure score + 1-99 bot-score estimate with band | `exposure` |
 | "why was this flagged" investigation view | ranked top signals with severity and weight, every risk with its fix | `exposure` |
-| device/behavioral feature model | the reversed 32-feature proxy-invariant model over session logs | `references/detection-model.md`, `exposure --log` |
+| device/behavioral feature model | the reversed 32-feature proxy-invariant model over session logs | `detection-model.md`, `exposure --log` |
 | behavioral-signal collection | session log schema (ts, method, path, query, headers, status) scored offline | `exposure --log` |
-| JA3/JA4 fingerprint fields | persona coherence gate plus stack-class self-check discipline (echo-endpoint verification recorded in the dossier) | `stealth`, `references/sentinel-evasion.md` |
+| JA3/JA4 fingerprint fields | persona coherence gate plus stack-class self-check discipline (echo-endpoint verification recorded in the dossier) | `stealth`, `sentinel-evasion.md` |
 | known-bot directory (BotBase-style) | UA family classifier with the operator-maintained bot/CLI keyword tables, used both to detect perimeter classification and to pick a persona that reads as the intended family | `detection-model.md` §2.2 / `exposure` `ua_family` |
-| AI traffic behavior classes (Search/Agent/Training) | campaign shaping doctrine: navigate from real search-result referers (organic class), declare and sign agents (Agent class), keep bulk crawls out of Training-shaped all-novel patterns | `references/sentinel-evasion.md` 2.4 |
-| challenge ladder - PoW | honest local solver and verifier for hashcash-style challenges with algorithm and difficulty parsing | `pow` |
-| challenge ladder - CAPTCHA/slider | out of scope: interactive and browser-bound challenges are handled by the scope boundary rule (authorization or the operator's agent channel), not solved | `references/agent-defense-intel.md` |
+| AI traffic behavior classes (Search/Agent/Training) | campaign shaping doctrine: navigate from real search-result referers (organic class), declare and sign agents (Agent class), keep bulk crawls out of Training-shaped all-novel patterns | `sentinel-evasion.md` §2.4 |
+| challenge ladder - PoW | honest local solver and verifier for hashcash-style challenges (`--anubis` / `--difficulty-unit hex` for Anubis hex-nibble difficulty; `--difficulty-unit bits` default in v3.x) | `pow` |
+| challenge ladder - CAPTCHA/slider | out of scope: interactive and browser-bound challenges are handled by the scope boundary rule (authorization or the operator's agent channel), not solved | `agent-defense-intel.md` |
 | deception products (AI Labyrinth, tarpits) | maze/tarpit detection kinds plus the goal-sink and puzzle findings, with bounded-sample counters | `trap`, `trap-bypass` |
-| threat intelligence feeds | sentinel drift watch over public gate codebases plus the wire-signal research corpus | `sentinel-watch`, `references/agent-defense-intel.md` |
-| risk policy thresholds (shadow/tarpit bands) | reversed threshold flow with outlook bands (below-shadow / shadow-zone / tarpit-zone) | `exposure`, `references/detection-model.md` |
-| account-abuse visibility | doctrine: agent logins are visible to the operator; declare the agent or expect the correlation | `references/apt-sentinel-offense.md` |
+| threat intelligence feeds | sentinel drift watch over public gate codebases plus the wire-signal research corpus | `sentinel-watch`, `agent-defense-intel.md` |
+| risk policy thresholds (shadow/tarpit bands) | reversed threshold flow with outlook bands (below-shadow / shadow-zone / tarpit-zone) | `exposure`, `detection-model.md` |
+| account-abuse visibility | doctrine: agent logins are visible to the operator; declare the agent or expect the correlation | `apt-sentinel-offense.md` |
 | attack investigation | after-action exposure diff (planned vs observed features) feeding the next epoch | `exposure --log`, dossier |
 
 ## 3. The known-bot directory, agent-side

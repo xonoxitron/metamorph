@@ -1,7 +1,9 @@
 # Dossier format
 
-A dossier is a self-contained directory produced by `metamorph init` and completed through
-the nine stages. `metamorph validate` enforces the contract; this document explains it.
+A dossier is a self-contained directory produced by `metamorph init` (optionally tailored
+with `--profile generic|web|binary|kernel|cloud|api`) and completed through the nine stages.
+`metamorph validate` enforces the contract (`--explain <gate>` prints the exact requirement
+and minimal passing snippet for any gate); this document explains it.
 
 ## Layout
 
@@ -97,26 +99,27 @@ Stage status values: `pending | in-progress | complete | blocked | skipped` (wit
 | `metamorph/pow-solution@1` | `pow-solution.json` (`pow`) | Proof-of-work challenge nonce, digest, attempts, and elapsed time |
 | `metamorph/sentinel-watch@1` | `sentinel-watch.json` (`sentinel-watch`) | Tracked repositories, baselines, keyword lists, and `enabled` flags |
 | `metamorph/sentinel-watch-report@1` | `sentinel-watch-report.json` (`sentinel-watch --out`) | Security-relevant commit hits, file lists, and diff excerpts |
+| `metamorph/reference-index@1` | `skills/metamorph/references/index.json` (`guide`) | Machine-readable routing catalog for all 33 reference playbooks |
 
 ## Gates
 
 | Gate | Mechanically checked | Fails when |
 |---|---|---|
-| `manifest` | `dossier.json` parses | missing/invalid manifest |
+| `manifest` | `dossier.json` parses; every declared `artifacts[]` entry exists inside the dossier (non-symlink) and matches its SHA-256 | missing/invalid manifest, escaped/missing artifact, or SHA-256 mismatch |
 | `scope` | `00-scope.md` non-template; authorization reference has a value | scaffold text remains |
 | `map` | `target-map.json` parses with ≥1 component | no components |
 | `intel` | `cve-map.json` parses; matches or explicit `no_match`; KEV sweep recorded | empty map or missing KEV |
 | `provenance` | `poc-provenance.json` parses; every artifact has 64-hex sha256 + source | missing hash/source |
 | `rootcause` | `root-cause.md` has a non-template Statement | scaffold text remains |
-| `hypotheses` | `hypotheses.json` has at least one statement | missing or empty |
+| `hypotheses` | `hypotheses.json` (or `hypotheses.jsonl`) has at least one statement | missing or empty |
 | `validation` | `lab-validation.md` records environment, reproducer, reliability | missing sections |
 | `novelty` | `novelty-dossier.md` has ≥6 logged queries across ≥3 distinct sources (≥3 query families as qualitative rubric) and a verdict | short log or placeholders |
-| `disclosure` | `cve-request.json` parses as CVE JSON 5.1 (`dataType`/`dataVersion`); has cveMetadata + affected versions | invalid JSON / missing fields |
-| `harden` (strict) | `detection/` and `90-regression/` contain completed (non-placeholder) files | either empty or still scaffolded |
+| `disclosure` | `cve-request.json` parses as CVE JSON 5.1 (`"dataType": "CVE_RECORD"`, `"dataVersion": "5.1"`) with `cveMetadata.cveId` + `affected`; `disclosure/advisory.md` (when present) is non-empty and free of placeholders | invalid JSON, missing fields, or scaffolded advisory |
+| `harden` (strict) | Both `detection/` and `90-regression/` contain at least one non-empty, non-placeholder file | either directory is empty or contains only scaffold/placeholder files |
 | `weapon` (strict) | `weaponization.md` has a populated burn list and ATT&CK map, no placeholders | missing either or placeholders |
-| `reliability` (strict) | `Success rate: X/N` with N ≥ 20 | N < 20 or absent |
-| `cvss` (strict) | `CVSS:4.0/AV:...` vector present and `baseScore > 0` in `cve-request.json` | absent or zero score |
-| `chain` (strict) | `chain.json` validates: consumers, mitigations, edges, reliability | missing, cycle, unhandled mitigation, low reliability |
+| `reliability` (strict) | `Success rate: X/N` with `N >= 20` and `0 < X <= N` | N < 20, invalid ratio, or absent |
+| `cvss` (strict) | Full 11-metric CVSS 4.0 vector (`AV/AC/AT/PR/UI/VC/VI/VA/SC/SI/SA`), numeric `0 < baseScore <= 10`, and valid `baseSeverity` in `cve-request.json` | malformed vector, score out of `(0, 10]`, or missing `baseSeverity` |
+| `chain` (strict) | `chain.json` validates: consumers, mitigations, connected acyclic edges, finite reliability | missing, cycle, disconnected links, unhandled mitigation, or low reliability |
 | `traps` (strict) | `trap-preflight.json` covers target URLs; no unacknowledged suspicious or likely verdict | missing, uncovered URL, unacknowledged trap |
 
 The non-strict run checks the first ten; `--strict` adds the last six (**16 gates**).
