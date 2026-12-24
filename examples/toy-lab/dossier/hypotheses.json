@@ -25,12 +25,12 @@
       "oracle": {
         "kind": "crash_signature",
         "expected": "ASan stack-buffer-overflow WRITE of size 480 at frame_parse morphd.c:40",
-        "refuted_if": "frame_parse returns -1 for declared_len 480"
+        "refuted_if": "frame_parse returns non-zero for declared_len 480"
       },
       "strategy": "linear stack overwrite",
       "status": "confirmed",
       "evidence": [
-        "dossier/evidence/asan.txt"
+        "evidence/asan.txt"
       ],
       "notes": "Confirmed on the ASan build; offset 306 in main's frame, access at frame + 48.",
       "probability": 0.95,
@@ -69,8 +69,8 @@
       "strategy": "ret2win with one alignment ret",
       "status": "confirmed",
       "evidence": [
-        "dossier/evidence/pwn.txt",
-        "exploit.py"
+        "evidence/pwn.txt",
+        "lab-validation.md"
       ],
       "notes": "Offset derived with a De Bruijn pattern and confirmed in gdb; RET at 0x40101a, win at 0x4011b6.",
       "probability": 0.9,
@@ -107,7 +107,8 @@
       "strategy": "reliability measurement",
       "status": "confirmed",
       "evidence": [
-        "dossier/lab-validation.md"
+        "lab-validation.md",
+        "90-regression/run.sh"
       ],
       "notes": "Measured with stdbuf -o0 to defeat stdout buffering on crash.",
       "probability": 0.9,

@@ -2,7 +2,7 @@
   "schema": "metamorph/dossier@1",
   "name": "toy-morphd",
   "created": "2026-12-20T08:48:36Z",
-  "tool_version": "0.1.0",
+  "tool_version": "2.5.0",
   "target": {
     "name": "morphd (synthetic)",
     "build": "v0.0.1"
@@ -20,13 +20,13 @@
   },
   "artifacts": [
     {
-      "path": "dossier/evidence/asan.txt",
-      "sha256": "cd3fdfb99098709755b40c94d14f26d202690ede0832ce48f11b599839549207",
+      "path": "evidence/asan.txt",
+      "sha256": "e88454d46b95a382943e4cc8d231f7e3e231274fe45a12acb161cc6fc380dbe5",
       "stage": "O",
-      "source": "local run 2026-12-20"
+      "source": "local run 2026-12-24"
     },
     {
-      "path": "dossier/evidence/pwn.txt",
+      "path": "evidence/pwn.txt",
       "sha256": "371d85abc95a0a0091a1fa1ed8b08bcf8856d1fb213ebd9c0cdbf904678db213",
       "stage": "O",
       "source": "local run 2026-12-20"
@@ -41,5 +41,6 @@
     "rung": 3,
     "reliability": "20/20",
     "primitive": "stack oob_write"
-  }
+  },
+  "history": []
 }

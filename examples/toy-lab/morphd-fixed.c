@@ -1,11 +1,11 @@
 /*
- * morphd: synthetic target for the METAMORPH example dossier.
+ * morphd-fixed: patched synthetic target for the METAMORPH example dossier.
  *
- * NOT a real product. This is a deliberately vulnerable frame parser used to
- * demonstrate the loop end-to-end: root cause, primitive, exploit, novelty sweep.
+ * NOT a real product. This is the fixed variant of the deliberately vulnerable
+ * frame parser used to demonstrate the loop end-to-end and verify regression.
  *
- * The bug: frame_parse() trusts the 16-bit declared length and copies it into a
- * 256-byte stack buffer without checking it.
+ * The fix: frame_parse() enforces out->len <= MAX_FRAME before copying into the
+ * 256-byte stack buffer.
  */
 
 #include <stdint.h>
@@ -33,13 +33,13 @@ int frame_parse(const unsigned char *in, size_t n, struct frame *out)
 
     out->len = (uint16_t)((in[0] << 8) | in[1]);
 
-    /* Only checks that the payload is present, not that it fits. */
+    /* Ensure the input buffer contains the declared payload. */
     if (n - 2 < out->len)
         return -1;
 
     /* FIX: reject frames that cannot fit the destination buffer. */
     if (out->len > MAX_FRAME)
-        return -1;
+        return -2;
 
     memcpy(out->data, in + 2, out->len); /* fixed build */
 
@@ -48,13 +48,19 @@ int frame_parse(const unsigned char *in, size_t n, struct frame *out)
 
 int main(void)
 {
-    static unsigned char buf[1 << 16];
+    static unsigned char buf[(1 << 16) + 2];
     size_t len;
-    struct frame f;
+    struct frame f = {0};
+    int rc;
 
     len = fread(buf, 1, sizeof(buf), stdin);
 
-    if (frame_parse(buf, len, &f) != 0) {
+    rc = frame_parse(buf, len, &f);
+    if (rc == -2) {
+        fprintf(stderr, "parse error: frame length exceeds max (%u)\n", (unsigned)MAX_FRAME);
+        return 2;
+    }
+    if (rc != 0) {
         fprintf(stderr, "parse error\n");
         return 2;
     }

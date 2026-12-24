@@ -8,6 +8,16 @@ __pycache__/
 venv/
 env/
 
+# Packaging / build / test / lint caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
 # Dossiers are engagement data, not repo content
 dossiers/
 quarantine/
@@ -23,6 +33,7 @@ Thumbs.db
 # Build output from the toy lab
 examples/toy-lab/build/
 examples/toy-lab/*.o
+examples/toy-lab/*.dSYM/
 examples/toy-lab/morphd
 examples/toy-lab/morphd-asan
 examples/toy-lab/morphd-nopt
@@ -33,13 +44,20 @@ examples/toy-lab/fixed.out
 examples/toy-lab/core
 examples/toy-lab/*.core
 
-# Cache
+# Cache & root-level generated CLI reports (anchored so examples/ is never hidden)
 .metamorph-cache/
 .cache/
-distill-report.json
-evolution-report.json
-chain-report.json
-verifier-report.json
-variant-candidates.json
-trap-report.json
-trap-preflight.json
+/distill-report.json
+/evolution-report.json
+/chain-report.json
+/verifier-report.json
+/variant-candidates.json
+/trap-report.json
+/trap-preflight.json
+/stealth-plan.json
+/stealth-persona.json
+/exposure-report.json
+/pow-solution.json
+/trap-bypass.json
+/sentinel-watch-report.json
+/memory.archive.jsonl

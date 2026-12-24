@@ -2,7 +2,7 @@
 
 - Dossier: `toy-morphd`
 - Target: `morphd` build `v0.0.1`
-- Rendered: `2026-12-20` (metamorph `0.1.0`)
+- Rendered: `2026-12-20` (metamorph `2.5.0`)
 
 > **SYNTHETIC.** morphd is a demonstration target. This advisory shows the shape of a real
 > disclosure; it is not a public security advisory.
@@ -35,7 +35,7 @@ uses an unchecked attacker-controlled length.
 
 ```diff
 +    if (out->len > MAX_FRAME)
-+        return -1;
++        return -2;
      memcpy(out->data, in + 2, out->len);
 ```
 

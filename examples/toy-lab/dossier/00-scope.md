@@ -18,7 +18,7 @@
 - Owner / operator: repository maintainer
 - Environment (prod / staging / lab clone): lab only
 - Build / version / commit / image digest: source `morphd.c` @ v0.0.1 (ASan BuildId
-  `6cfa16eb0d59a37846f52700f5ccc31f5e238c86`)
+  `3a2c67f906a56543a298c849c61bdd0d77139305`)
 - Network location and access path: stdin, local process
 - Credentials or test accounts provided: none required
 
@@ -51,7 +51,7 @@
 - Host(s), hypervisor/container runtime: Ubuntu, x86_64, local process
 - Network isolation method: no network use (`strace -f -e trace=network` shows none)
 - Snapshots / clean-state procedure: `make clean && make`
-- Evidence storage location: `dossier/evidence/`
+- Evidence storage location: `evidence/`
 
 ## Deviations and amendments
 

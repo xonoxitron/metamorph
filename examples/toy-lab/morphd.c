@@ -44,9 +44,9 @@ int frame_parse(const unsigned char *in, size_t n, struct frame *out)
 
 int main(void)
 {
-    static unsigned char buf[1 << 16];
+    static unsigned char buf[(1 << 16) + 2];
     size_t len;
-    struct frame f;
+    struct frame f = {0};
 
     len = fread(buf, 1, sizeof(buf), stdin);
 

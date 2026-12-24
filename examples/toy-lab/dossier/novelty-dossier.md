@@ -8,7 +8,7 @@
 - Result: novel candidate (SYNTHETIC)
 - Confidence: high
 - Reason: the target is repository-authored, so no public record can exist. The sweep below
-  proves the *method*: eight queries across six sources, class-level prior art documented,
+  proves the *method*: eight queries across eight sources, class-level prior art documented,
   and the closest analogues explained.
 
 ## Search log (mandatory: every query, every source)
@@ -59,4 +59,4 @@ available, so its index was searched via Sploitus only.
 ## What would falsify "novel"
 
 - A public CVE/commit for a product named morphd with the same sink. Check
-  `cveawg.mitre.org/api/cve/<id>` and `github.com/search?q=morphd&type=code`.
+  `cveawg.mitre.org/api/cve/CVE-YYYY-NNNN` and `github.com/search?q=morphd&type=code`.

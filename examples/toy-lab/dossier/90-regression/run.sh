@@ -1,5 +1,6 @@
 #!/bin/sh
-# Regression driver for the synthetic dossier. Runs from the toy-lab directory.
+# Regression driver for the synthetic dossier. Builds and tests from the toy-lab directory.
 set -eu
-cd "$(dirname "$0")/../.."
-exec sh regression.sh
+
+LAB_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+exec make -C "$LAB_DIR" regression

@@ -6,10 +6,10 @@
 
 - Lab definition: `../Makefile` targets `asan`, `nopt`, `pwn`, `regression`
 - Image / VM hash: host build (Ubuntu, x86_64); ASan BuildId
-  `6cfa16eb0d59a37846f52700f5ccc31f5e238c86`
+  `3a2c67f906a56543a298c849c61bdd0d77139305`
 - OS / kernel / libc / compiler: Linux 6.8.0-155-generic, glibc 2.39, gcc 13.2.0
-- Build flags: ASan build `-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1`;
-  weak build `-fno-stack-protector -no-pie -g -O0`
+- Build flags: ASan build `-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1 -ffile-prefix-map=$(CURDIR)=.`;
+  weak build `-fno-stack-protector -no-pie -g -O0 -ffile-prefix-map=$(CURDIR)=.`
 - Mitigations: weak build has no canary and no PIE; NX enabled; CET `endbr64` present but
   the ret2win lands on a valid `endbr64` target; ASLR enabled
 - Network isolation: none used; the target only reads stdin
@@ -21,17 +21,17 @@
 - Exact command: `python3 trigger.py --len 480 --fill A | ./morphd-asan`
 - Input artifact + SHA-256: generated deterministically; `trigger.bin` (482 bytes)
 - Expected observable: ASan stack-buffer-overflow in `frame_parse`
-- Observed (verbatim, `dossier/evidence/asan.txt`):
+- Observed (verbatim, `evidence/asan.txt`):
 
 ```text
-==1003423==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x7e35dae00132
-WRITE of size 480 at 0x7e35dae00132 thread T0
+==2846239==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x79a41e800132
+WRITE of size 480 at 0x79a41e800132 thread T0
     #0 ... in memcpy ...sanitizer_common_interceptors_memintrinsics.inc:115
     #1 ... in memcpy /usr/include/x86_64-linux-gnu/bits/string_fortified.h:29
-    #2 ... in frame_parse /home/matteo/Development/metamorph/examples/toy-lab/morphd.c:40
-    #3 ... in main /home/matteo/Development/metamorph/examples/toy-lab/morphd.c:53
-Address 0x7e35dae00132 is located in stack of thread T0 at offset 306 in frame
-    #0 ... in main ... morphd.c:46
+    #2 ... in frame_parse morphd.c:40
+    #3 ... in main morphd.c:53
+Address 0x79a41e800132 is located in stack of thread T0 at offset 306 in frame
+    #0 ... in main morphd.c:46
   This frame has 1 object(s):
     [48, 306) 'f' (line 49) <== Memory access at offset 306 overflows this variable
 ```
@@ -41,7 +41,7 @@ Address 0x7e35dae00132 is located in stack of thread T0 at offset 306 in frame
 - Class: stack buffer overflow → linear write past `struct frame`
 - Demonstrated control: saved return address overwritten with an attacker-chosen gadget
   (`0x40101a`) followed by `win()` (`0x4011b6`); offset 278 from `frame.data`
-- Registers / heap state (verbatim, `dossier/evidence/pwn.txt`):
+- Registers / heap state (verbatim, `evidence/pwn.txt`):
 
 ```text
 win          = 0x4011b6

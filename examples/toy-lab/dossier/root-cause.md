@@ -10,7 +10,7 @@
 ## Evidence
 
 - Vulnerable build: source `morphd.c` v0.0.1; ASan BuildId
-  `6cfa16eb0d59a37846f52700f5ccc31f5e238c86`
+  `3a2c67f906a56543a298c849c61bdd0d77139305`
 - Fixed build: source `morphd-fixed.c` (same tree, one check added)
 - Fix commit: n/a (synthetic; the patch is shown below and applied in `morphd-fixed.c`)
 - Diff reference: `morphd.c:37-40` vs `morphd-fixed.c:41-44`
@@ -26,7 +26,7 @@
  
 +    /* FIX: reject frames that cannot fit the destination buffer. */
 +    if (out->len > MAX_FRAME)
-+        return -1;
++        return -2;
 +
      memcpy(out->data, in + 2, out->len);
 ```

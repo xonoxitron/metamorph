@@ -7,7 +7,7 @@
 
 - Date: 2026-12-20
 - Stage: M (Map, Model)
-- Target build: morphd v0.0.1, ASan BuildId 6cfa16eb0d59a37846f52700f5ccc31f5e238c86
+- Target build: morphd v0.0.1, ASan BuildId 3a2c67f906a56543a298c849c61bdd0d77139305
 - Lenses applied: trust inversion, prevention inversion, error path
 - Timebox: 30 minutes
 

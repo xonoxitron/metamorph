@@ -7,7 +7,7 @@
 | 2026-12-20 | ASan root cause captured | `evidence/asan.txt` |
 | 2026-12-20 | Primitive demonstrated (ret2win) | `evidence/pwn.txt` |
 | 2026-12-20 | Reliability measured 20/20 | `lab-validation.md` |
-| 2026-12-20 | Novelty sweep logged (8 queries, 6 sources) | `novelty-dossier.md` |
+| 2026-12-20 | Novelty sweep logged (8 queries, 8 sources) | `novelty-dossier.md` |
 | 2026-12-20 | CVE 5.1 example drafted | `cve-request.json` |
 | 2026-12-20 | Fix applied; regression green | `90-regression/run.sh` |
 
