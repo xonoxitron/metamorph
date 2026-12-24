@@ -60,9 +60,9 @@ python3 skills/metamorph/scripts/metamorph.py trap-bypass \
 ```
 
 Exit code 0 on `--fail-on-uncovered` means every detected finding kind had a bypass
-entry. The fixture corpus in `tests/test_metamorph.py` asserts the same invariant
-offline, including the maze-generator, bot-gate, signed-agent, tool-poisoning, and
-type-mismatch classes observed in the wild.
+entry. The fixture corpus in `tests/test_traps.py` (part of the modular `tests/`
+suite) asserts the same invariant offline, including the maze-generator, bot-gate,
+signed-agent, tool-poisoning, and type-mismatch classes observed in the wild.
 
 ## Scope notes
 

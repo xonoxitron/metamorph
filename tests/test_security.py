@@ -796,11 +796,13 @@ class FilesystemRedactionAndRedosTests(_HermeticTestCase):
         # redact_secrets covers all secret types + extra_secrets.
         pem_hdr = "-----BEGIN " + "RSA PRIVATE KEY-----"
         pem_ftr = "-----END " + "RSA PRIVATE KEY-----"
+        sk_proj = "sk-proj-" + "xyz123456789012"
+        slack_tok = "xoxb-" + "123456789012"
         raw_secret = (
             f"Authorization: Bearer tok_1234567890abcdef "
             f"Basic dXNlcjpwYXNzMTIzNDU= x-api-key: mysecret1234 "
-            f"sk-ant-abc1234567890 sk-proj-xyz123456789012 "
-            f"ghp_{'A' * 20} github_pat_{'B' * 20} AKIA{'0' * 16} xoxb-123456789012 "
+            f"sk-ant-abc1234567890 {sk_proj} "
+            f"ghp_{'A' * 20} github_pat_{'B' * 20} AKIA{'0' * 16} {slack_tok} "
             f"https://alice:hunter2@api.example/v1?api_key=sekret99&ok=1 "
             f"{pem_hdr}\nabc\n{pem_ftr} custom_secret_val"
         )
@@ -821,6 +823,15 @@ class FilesystemRedactionAndRedosTests(_HermeticTestCase):
         ):
             self.assertNotIn(leak, scrubbed)
         self.assertIn("[REDACTED_PRIVATE_KEY]", scrubbed)
+
+        # Repeated file_lock acquisitions never grow the lockfile beyond a single byte.
+        lock_target = tmp / "locked-state.json"
+        for _ in range(5):
+            with io_utils.file_lock(lock_target):
+                pass
+        lock_file = lock_target.parent / f".{lock_target.name}.lock"
+        self.assertTrue(lock_file.is_file())
+        self.assertLessEqual(lock_file.stat().st_size, 1)
 
         # OriginHttpPool bucket overflow closes excess idle connections.
         closed_flags: list[bool] = []

@@ -147,10 +147,10 @@ metamorph pow --challenge "<randomData>" --difficulty 5 --anubis --nonce <nonce>
 ```
 
 Solution schema: `metamorph/pow-solution@1` (challenge, difficulty, difficulty_unit,
-difficulty_bits, nonce, digest, attempts, elapsed_ms). Submit a plausible elapsed time and
-keep the client clock sane — gates validate both (see `references/agent-defense-intel.md`
-for the current challenge-algorithm matrix: fast, hashx, metarefresh, and the WebAssembly
-tiers).
+raw_difficulty, nonce_format, nonce, digest, attempts, elapsed_ms). Submit a plausible
+elapsed time and keep the client clock sane — gates validate both (see
+`references/agent-defense-intel.md` for the current challenge-algorithm matrix: fast,
+hashx, metarefresh, and the WebAssembly tiers).
 
 ## 6. The proof
 

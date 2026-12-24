@@ -144,6 +144,18 @@ class CheckRepoTests(unittest.TestCase):
         )
         self.assertEqual(cr.check_skill(root), [])
 
+        # CRLF checkout normalization in _RepoCache.read_text() and _RepoCache.is_binary().
+        skill.write_bytes(
+            b"---\r\nname: metamorph\r\ndescription: test skill\r\n---\r\n\r\n"
+            b"| A | B |\r\n|---|---|\r\n| 1 | See references/alpha.md |\r\n"
+        )
+        cache_read = cr._RepoCache(root)
+        self.assertEqual(cr.check_skill(root, cache_read), [])
+        self.assertEqual(cr.check_tables(root, cache_read), [])
+        cache_bin = cr._RepoCache(root)
+        self.assertFalse(cache_bin.is_binary(skill))
+        self.assertEqual(cr.check_skill(root, cache_bin), [])
+
     def test_check_reference_index_parity_h1_titles_and_schema(self) -> None:
         # Real repo index passes cleanly.
         self.assertEqual(cr.check_reference_index(cr.ROOT), [])
@@ -278,7 +290,8 @@ class CheckRepoTests(unittest.TestCase):
             "#!/bin/sh\nif [ 1 = 1 ]; then\n  echo oops\n", encoding="utf-8"
         )
         errs = cr.check_assets(root)
-        self.assertTrue(any("bad.sh fails shell syntax check" in e for e in errs))
+        if cr.shutil.which("sh") is not None or sys.platform != "win32":
+            self.assertTrue(any("bad.sh fails shell syntax check" in e for e in errs))
         self.assertTrue(any(f"at least {cr.MIN_REFERENCES}" in e for e in errs))
         self.assertTrue(any("docs/migration-v3.md" in e for e in errs))
 
@@ -351,6 +364,16 @@ class CheckRepoTests(unittest.TestCase):
         (root / "pyproject.toml").write_text('version = "1.2.1"\n', encoding="utf-8")
         errs_pyp = cr.check_versions(root)
         self.assertTrue(any("version mismatch" in e and "pyproject" in e for e in errs_pyp))
+
+        # Also catches metamorph_lib/cli.py version drift when present.
+        (root / "pyproject.toml").write_text('version = "1.2.3"\n', encoding="utf-8")
+        lib_cli = root / "skills" / "metamorph" / "scripts" / "metamorph_lib" / "cli.py"
+        lib_cli.write_text('VERSION = "1.2.0"\n', encoding="utf-8")
+        errs_cli = cr.check_versions(root)
+        self.assertTrue(any("version mismatch" in e and "lib_cli" in e for e in errs_cli))
+
+        lib_cli.write_text('VERSION = "1.2.3"\n', encoding="utf-8")
+        self.assertEqual(cr.check_versions(root), [])
 
 
 if __name__ == "__main__":

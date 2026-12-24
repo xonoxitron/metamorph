@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-3.0.0-black.svg" alt="Version">
+  <img src="https://img.shields.io/badge/version-3.1.0-black.svg" alt="Version">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
   <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
@@ -404,7 +404,8 @@ Zero third-party runtime dependencies. Python 3.9+. Network responses cached und
 
 ## Quality bar
 
-- **Comprehensive stdlib unittest suite**, network mocked, every gate tested to fail closed.
+- **140 stdlib unittests** (96.1% line / 93% branch coverage), network mocked, every gate
+  tested to fail closed.
 - **16 strict gates** on the example dossier, plus `audit` at **100/100**.
 - **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
   table integrity, relative links & heading anchors, secret/PII scan, version consistency.
@@ -447,7 +448,7 @@ metamorph audit examples/toy-lab/dossier
 │   └── dossier-format.md         # artifact contract, schemas, and 16 gates
 ├── bootstrap.sh                  # atomic skill installer (tarball/SHA-256/sig verification)
 ├── assets/                       # logo.png, logo-1024.png, banner.svg
-├── tests/                        # stdlib unittest suite + repo/secret/link checks
+├── tests/                        # 140 stdlib unittests + repo/secret/link checks
 └── .github/workflows/            # CI (Linux/macOS/Windows/wheel) + release workflow
 ```
 

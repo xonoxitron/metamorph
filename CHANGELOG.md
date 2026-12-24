@@ -5,32 +5,70 @@ SemVer.
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-24
+
+### Security
+
+- DNS-pinned HTTP/HTTPS connections (`PinnedHTTPConnection` / `PinnedHTTPSConnection`) blocking
+  DNS-rebinding pivots, hardened TLS 1.2+ SSL context (`CERT_REQUIRED`, `check_hostname`),
+  disabled ambient `HTTP_PROXY`/`HTTPS_PROXY` inheritance, and expanded SSRF protections across
+  IPv4/IPv6 transition encodings (`6to4`, `Teredo`, `NAT64`, IPv4-compatible, CGNAT RFC 6598,
+  Alibaba IMDS `100.100.100.200`, AWS IPv6 IMDS `fd00:ec2::254`, scoped `%zone` addresses, and
+  URL embedded userinfo).
+- Strict environment allowlist (`SAFE_ENV_ALLOWLIST` with Windows profile/system support) for
+  sandboxed shell execution, indirect prompt-injection (IPI) framing on untrusted tool/web
+  content, and `--max-cost-usd` spend caps in `orchestrate agent` and `orchestrate swarm`.
+- Atomic `bootstrap.sh` staging/rollback installs with `--ref <tag|sha>`, `--verify-sig`,
+  `--from-tarball`, `--sha256` digest verification, and bundled `DISCLAIMER.md`.
+
 ### Added
 
 - Machine-readable playbook routing index `skills/metamorph/references/index.json`
   (`metamorph/reference-index@1`) indexing all 33 reference playbooks (`file`, `title`,
-  `group`, `stages`, `domains`, exact `words`, `summary`, `load_when`, `cli_commands`) for
-  `metamorph guide`.
-- Step-by-step `v2.x -> v3.x` upgrade guide in [`docs/migration-v3.md`](docs/migration-v3.md).
+  `group`, `stages`, `domains`, exact `words`, `summary`, `load_when`, `cli_commands`) and
+  `metamorph guide [--stage S] [--domain D] [--query Q] [--json]`.
+- CLI ergonomic additions: `init --profile generic|web|binary|kernel|cloud|api`,
+  `validate --explain <gate>`, `completion bash|zsh|fish`, global `-q`/`-v` flags,
+  `pow --anubis` / `--difficulty-unit bits|hex`, `eval --standalone` auto-detection for
+  wheel/skill installs, and consistent `--out`/`--no-write` flags on `chain`, `variant`,
+  `preflight`, `distill`, and `evolve`.
+- Typed domain models (`metamorph_lib/models.py`), `RetryPolicy`, `CircuitBreaker`, and
+  Hatchling Apache-2.0 wheel/sdist packaging bundling `SKILL.md`, `DISCLAIMER.md`, all 16
+  templates, and all 33 references + `index.json` under `metamorph_lib/_skill_data/`.
+- Step-by-step `v2.x -> v3.x` upgrade guide in [`docs/migration-v3.md`](docs/migration-v3.md),
+  `examples/toy-lab/README.md`, `.pre-commit-config.yaml`, `.gitattributes`,
+  `.github/dependabot.yml`, `.github/workflows/release.yml`, and expanded GitHub Actions CI
+  (`windows`, `wheel` venv + `pip --target` smoke tests, and `>= 90%` branch-coverage gate).
+- Modularized test suite (`tests/test_dossier.py`, `test_security.py`, `test_traps.py`,
+  `test_stealth.py`, `test_orchestrate.py`, `test_intel_maintenance.py`,
+  `test_fuzz_properties.py`, `test_check_repo.py`, `_helpers.py`) with property/fuzz tests.
+
+### Performance
+
+- Lazy subcommand parser registration and lightweight `metamorph_lib/traps_gate.py` fast path
+  keeping cold startup and Stage M gate evaluation free of heavy HTTP/HTML parser imports.
+- Single-pass `_RepoCache` in `tests/check_repo.py` (one `git ls-files` spawn with cached
+  text/binary/slug lookups), reverse-block JSONL tailing, and bounded DNS/HTTP caching.
 
 ### Changed
 
 - Hardened `skills/metamorph/assets/templates/cve-request.json` with mandatory CVE JSON 5.1
-  `"baseSeverity": "REPLACE"` inside `cvssV4_0` and `"type": "CWE"` in `problemTypes`, and
-  trimmed `novelty-dossier.md`, `weaponization.md`, and `lab-validation.md` template friction
-  while preserving the untouched-`init` invariant (`1/16` gates, `0/100` audit).
+  `"baseSeverity": "REPLACE"` inside `cvssV4_0` and `"type": "CWE"` in `problemTypes`, trimmed
+  `novelty-dossier.md`, `weaponization.md`, and `lab-validation.md` template friction while
+  preserving the untouched-`init` invariant (`1/16` gates, `0/100` audit), and moved
+  `examples/toy-lab/dossier/advisory.md` to `disclosure/advisory.md`.
 - Eliminated standalone-install repo-only path leaks in `SKILL.md` (bundled `DISCLAIMER.md`,
   `distill <skill-dir> --check`, `eval --standalone`), `references/agentic-deception.md`, and
   `references/kev-driven-hunting.md`.
 - Restructured `README.md` for Quick-Start-first onboarding (`pip install .` / `uv tool
   install .` + atomic `bootstrap.sh`), collapsed agent-defense overview into a crisp summary,
-  removed the duplicate 33-playbook catalog, and documented new CLI flags (`guide`,
-  `init --profile`, `validate --explain`, `completion`, `--anubis` / `--difficulty-unit`,
-  `--out`/`--no-write`, `--json`, `-q`/`-v`, `--max-cost-usd`, `eval --standalone`).
-- Updated `docs/agent-defense.md`, `docs/dossier-format.md`, `docs/bootstrap.md`,
-  `docs/runtime.md`, `SKILL.md`, and `CONTRIBUTING.md` to document Anubis hex-nibble vs bit
-  PoW difficulty units, read-only `evolve` defaults, exact strict gate contracts, and
-  standalone/wheel workflows.
+  removed the duplicate 33-playbook catalog, and aligned `docs/agent-defense.md`,
+  `docs/agent-defense-benchmarks.md`, `docs/dossier-format.md`, `docs/bootstrap.md`,
+  `docs/runtime.md`, `SKILL.md`, and `CONTRIBUTING.md`.
+- Expanded `examples/toy-lab/regression.sh` boundary verification (`len=0,1,2,256`, truncated
+  frames, `len=257,480,65535`) and hardened `tests/check_repo.py` to enforce
+  `references/index.json` parity and `metamorph_lib/cli.py` version consistency.
+- Tests: 140 (96.1% line / 93% branch coverage); references: 33.
 
 ### Fixed
 
@@ -52,6 +90,14 @@ SemVer.
   `methodology.md` (deduplicated `target-map.json` schema), `novelty-and-cve.md` (CVE 5.1
   `baseSeverity` example), `agent-defense-intel.md` (Anubis hex-nibble PoW, browser H2
   pseudo-header orders), and trimmed Agent Defense cluster overlap.
+- Resolved Windows CI and runtime bugs: CRLF normalization in `tests/check_repo.py`
+  `_RepoCache`, cross-platform shell test commands in `tests/test_orchestrate.py`, conditional
+  `sh -n` gating in `tests/test_check_repo.py`, Windows `file_lock` seek/init-byte and
+  `normcase` lock handling, Windows non-POSIX `shlex.split` outer-quote stripping, POSIX
+  `.as_posix()` relative paths in JSON artifacts, and empty `METAMORPH_CACHE=""` fallback.
+- Closed `urllib.error.HTTPError` sockets across HTTP error paths (`ResourceWarning` fix) and
+  split synthetic test secret literals in `tests/test_security.py` so `check_secrets` stays
+  clean on all platforms.
 
 ## [3.0.0] - 2026-12-24
 

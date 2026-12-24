@@ -173,7 +173,7 @@ class _RepoCache:
         is_bin = b"\x00" in head or head.startswith(b"\x7fELF")
         self._binary[path] = is_bin
         if not is_bin:
-            self._text[path] = raw.decode("utf-8", errors="replace")
+            self._text[path] = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
         return is_bin
 
     def read_text(self, path: Path) -> str | None:
@@ -190,7 +190,7 @@ class _RepoCache:
             or b"\x00" in head
             or head.startswith(b"\x7fELF")
         )
-        cached = raw.decode("utf-8", errors="replace")
+        cached = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
         self._text[path] = cached
         return cached
 
@@ -632,7 +632,19 @@ def check_versions(root: Path = ROOT, cache: _RepoCache | None = None) -> list[s
     ]
     cfg_path = root / "skills" / "metamorph" / "scripts" / "metamorph_lib" / "config.py"
     if cfg_path.is_file():
-        sources.append(("config", cfg_path, r'^VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"', re.M))
+        sources.append(
+            ("config", cfg_path, r'^VERSION(?:\s*:\s*str)?\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', re.M)
+        )
+    lib_cli_path = root / "skills" / "metamorph" / "scripts" / "metamorph_lib" / "cli.py"
+    if lib_cli_path.is_file():
+        sources.append(
+            (
+                "lib_cli",
+                lib_cli_path,
+                r'^VERSION(?:\s*:\s*str)?\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"',
+                re.M,
+            )
+        )
     pyproject_path = root / "pyproject.toml"
     if pyproject_path.is_file():
         sources.append(("pyproject", pyproject_path, r'^version = "([0-9]+\.[0-9]+\.[0-9]+)"', re.M))

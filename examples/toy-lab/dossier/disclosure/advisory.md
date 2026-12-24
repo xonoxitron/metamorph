@@ -2,7 +2,7 @@
 
 - Dossier: `toy-morphd`
 - Target: `morphd` build `v0.0.1`
-- Rendered: `2026-12-20` (metamorph `3.0.0`)
+- Rendered: `2026-12-20` (metamorph `3.1.0`)
 
 > **SYNTHETIC.** morphd is a demonstration target. This advisory shows the shape of a real
 > disclosure; it is not a public security advisory.

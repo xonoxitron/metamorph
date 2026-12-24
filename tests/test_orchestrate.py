@@ -8,6 +8,7 @@ import http.server
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -644,6 +645,11 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         self.assertIsNone(state["roles"]["planner"]["lease_until"])
 
         # Executes with cwd=str(d) and respects --no-advance.
+        marker_cmd = (
+            f'call "{sys.executable}" -B -c "open(\'cwd-marker.txt\', \'w\').close()"'
+            if os.name == "nt"
+            else f'{shlex.quote(sys.executable)} -B -c "open(\'cwd-marker.txt\', \'w\').close()"'
+        )
         self.assertEqual(
             self.run_cli(
                 [
@@ -655,7 +661,7 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
                     "--stage",
                     "M",
                     "--cmd",
-                    "touch cwd-marker.txt",
+                    marker_cmd,
                     "--shell",
                     "--no-advance",
                 ]
@@ -663,6 +669,12 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
             0,
         )
         self.assertTrue((d / "cwd-marker.txt").exists())
+        agent_rows = [
+            json.loads(ln)
+            for ln in (d / "agents.jsonl").read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ]
+        self.assertNotIn("\\", agent_rows[-1]["log"])
         self.assertNotEqual(
             json.loads((d / "dossier.json").read_text(encoding="utf-8")).get("stages", {}).get("M"),
             "complete",
@@ -1141,7 +1153,10 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         env_cmd = (
             "env"
             if os.name != "nt"
-            else f'{sys.executable} -B -c "import os; print(chr(10).join(f\'{{k}}={{v}}\' for k,v in os.environ.items()))"'
+            else (
+                f'call "{sys.executable}" -B -c '
+                "\"import os; print(chr(10).join(f'{k}={v}' for k,v in os.environ.items()))\""
+            )
         )
         with mock.patch.dict(
             os.environ,
@@ -1317,7 +1332,11 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         brief = mm.role_brief(d, "planner", "M")
         self.assertIn("RECENT MEMORY:", brief)
         self.assertIn("RECENT HANDOFFS:", brief)
-        noop_cmd = "true" if os.name != "nt" else f"{sys.executable} -B -c pass"
+        noop_cmd = (
+            subprocess.list2cmdline([sys.executable, "-B", "-c", "pass"])
+            if os.name == "nt"
+            else "true"
+        )
         self.assertEqual(
             self.run_cli(
                 [

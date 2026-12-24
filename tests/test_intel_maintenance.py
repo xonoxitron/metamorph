@@ -63,6 +63,7 @@ class FetchTests(_HermeticTestCase):
         self.assertNotIn("secret99", prov["source_url"])
         self.assertNotIn("leak123", prov["final_url"])
         self.assertEqual(prov["http_status"], 200)
+        self.assertNotIn("\\", prov["path"])
         self.assertEqual((prov_files[0].parent / "artifact").read_bytes(), payload)
 
     def test_fetch_flags_malicious_artifact(self) -> None:
@@ -265,6 +266,12 @@ class VariantTests(_HermeticTestCase):
         single = mm.find_variants(a_c, ["danger_copy"])
         self.assertEqual(len(single["matches"]), 1)
         self.assertEqual(single["matches"][0]["file"], "a.c")
+
+        nested = mm.find_variants(tmp / "build", ["danger_copy"])
+        self.assertEqual(len(nested["matches"]), 3)
+        for hit in nested["matches"]:
+            self.assertTrue(hit["file"].startswith("src/"))
+            self.assertNotIn("\\", hit["file"])
 
     def test_variant_cli_extensions_out_and_nowrite(self) -> None:
         tmp = self.make_tmp_dir()

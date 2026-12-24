@@ -152,7 +152,7 @@ metamorph audit examples/toy-lab/dossier
 ```
 
 Expected: `doctor` passes every check, `eval --standalone` passes, the toy lab prints
-`PASS: vulnerable build trips ASan in frame_parse; fixed build accepts len=2,256 and rejects len=257,480 (rc=2)`,
+`PASS: vulnerable build trips ASan in frame_parse; fixed build accepts len=0,1,2,256 and rejects truncated and len=257,480,65535 (rc=2)`,
 and the worked dossier reports **16/16 gates** and an audit score of **100/100**.
 
 ---
