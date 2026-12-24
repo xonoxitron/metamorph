@@ -221,25 +221,25 @@ class CheckRepoTests(unittest.TestCase):
         root = self._tmp()
         (root / "skills" / "metamorph" / "scripts").mkdir(parents=True)
         (root / "skills" / "metamorph" / "scripts" / "metamorph.py").write_text(
-            'VERSION = "2.5.0"\n', encoding="utf-8"
+            'VERSION = "1.2.3"\n', encoding="utf-8"
         )
         (root / "skills" / "metamorph" / "SKILL.md").write_text(
-            '  version: "2.4.0"\n', encoding="utf-8"
+            '  version: "1.2.2"\n', encoding="utf-8"
         )
-        (root / "CHANGELOG.md").write_text("## [2.5.0]\n", encoding="utf-8")
-        (root / "README.md").write_text("version-2.5.0-black.svg\n", encoding="utf-8")
+        (root / "CHANGELOG.md").write_text("## [1.2.3]\n", encoding="utf-8")
+        (root / "README.md").write_text("version-1.2.3-black.svg\n", encoding="utf-8")
         errs = cr.check_versions(root)
         self.assertTrue(any("version mismatch" in e for e in errs))
 
         # Also catches pyproject.toml / metamorph_lib/config.py drift when present.
         (root / "skills" / "metamorph" / "SKILL.md").write_text(
-            '  version: "2.5.0"\n', encoding="utf-8"
+            '  version: "1.2.3"\n', encoding="utf-8"
         )
         (root / "skills" / "metamorph" / "scripts" / "metamorph_lib").mkdir(parents=True)
         (root / "skills" / "metamorph" / "scripts" / "metamorph_lib" / "config.py").write_text(
-            'VERSION = "2.5.0"\n', encoding="utf-8"
+            'VERSION = "1.2.3"\n', encoding="utf-8"
         )
-        (root / "pyproject.toml").write_text('version = "2.4.9"\n', encoding="utf-8")
+        (root / "pyproject.toml").write_text('version = "1.2.1"\n', encoding="utf-8")
         errs_pyp = cr.check_versions(root)
         self.assertTrue(any("version mismatch" in e and "pyproject" in e for e in errs_pyp))
 

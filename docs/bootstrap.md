@@ -131,8 +131,8 @@ python3 skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 ```
 
 Expected: `doctor` passes every check, the toy lab prints
-`PASS: vulnerable build crashes; fixed build rejects the frame (rc=2)`, and the worked
-dossier reports **16/16 gates** and an audit score of **100/100**.
+`PASS: vulnerable build trips ASan in frame_parse; fixed build accepts len=2,256 and rejects len=257,480 (rc=2)`,
+and the worked dossier reports **16/16 gates** and an audit score of **100/100**.
 
 ---
 

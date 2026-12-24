@@ -5,11 +5,122 @@ SemVer.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-24
+
+### Breaking Changes
+
+- `orchestrate run`: removed `--advance` and enabled stage auto-advance by default when stage
+  gates pass; pass `--no-advance` to leave stage state unchanged.
+- `fetch` quarantine schema split: per-fetch `quarantine/<dir>/provenance.json` now emits
+  `metamorph/poc-artifact@1` (distinct from the dossier-level `metamorph/poc-provenance@1`
+  index).
+- `pow` default nonce encoding changed from hex (starting at `1`) to Anubis-compatible decimal
+  (starting at `0`); pass `--nonce-format hex` for legacy hex solving.
+- `init` directory layout: `detection.md` and `advisory.md` are now scaffolded under
+  `detection/detection.md` and `disclosure/advisory.md` instead of the dossier root.
+- `distill` is read-only by default and in `--check` mode (writes `distill-report.json` only
+  when `--out` or `--apply` is specified).
+- Strict fail-closed gate and schema enforcement: `disclosure` requires CVE JSON 5.1
+  `"dataType": "CVE_RECORD"` and `"dataVersion": "5.1"`; `cvss` requires numeric
+  `0 < baseScore <= 10`; `manifest` verifies SHA-256 digests and containment of declared
+  artifacts; `chain` rejects disconnected multi-link graphs, null fields, and non-finite or
+  out-of-range reliability; `novelty` and `weapon` require filled Markdown table rows (with
+  per-table header resets); `sentinel-watch` enforces hex commit SHAs; `stealth --check`
+  rejects empty `behavior_chain`; `verify` vetoes blank/whitespace `evidence` entries; fresh
+  `init` dossiers pass only `manifest` (1/16) and score `0/100` on `audit`.
+
+### Security
+
+- Sandboxed `execute_tool` for agent and swarm loops: governance denylist protecting
+  `00-scope.md`, `dossier.json`, `orchestration.json`, `trap-preflight.json`, `memory.jsonl`,
+  `memory.archive.jsonl`, `agents.jsonl`, `handoffs.jsonl`, `verifier-report.json`, `*.lock`,
+  and `agents/*`; symlink-component containment hardened for unresolved symlinked roots
+  (including macOS `/var` -> `/private/var`); secret environment variable scrubbing before
+  shell execution; bounded stdout/stderr tail draining and POSIX process-group timeout kills
+  (`start_new_session` + `os.killpg`) preventing orphan grandchild processes.
+- Unified HTTP client with `SafeRedirectHandler`: restricts schemes to `http`/`https`
+  (blocking `file://` and non-HTTP redirects), blocks cloud metadata endpoints and
+  public-to-private SSRF pivots while permitting authorized private-network/RFC1918 lab
+  redirects, strips credentials on cross-origin redirects, disables POST redirects, refuses
+  plaintext credentials over non-loopback HTTP, adds `--block-private` to `fetch`, `trap`,
+  `trap-bypass`, and `preflight`, and enforces exact-size gzip-bomb-safe bounded streaming
+  (`fetch --max-bytes`).
+- Eliminated three ReDoS vectors (`lint_text` base64 scanning, `TrapParser` HTML scanning,
+  and multi-pattern regex prefilter compilation with inline-flag fallback) plus an
+  `HTMLParser` O(N^2) guard.
+- Hardened `render` against path traversal and added JSON string escaping for `.json`
+  templates; rejected `..` and malformed repo segments in `_repo_ok`; enforced strict
+  `CVE-YYYY-NNNN+` validation in `query`; added `--api-key-file` (deprecating `--api-key` to
+  keep secrets out of process listings) and SHA-256 atomic TTL cache entries.
+- State and concurrency hardening: atomic `os.replace` writes, cross-process advisory
+  `file_lock` with bounded `_WeakLock` eviction, refusal to overwrite corrupt `dossier.json`
+  manifests, and `try`/`finally` lease cleanup wrapping `preflight_traps` and
+  `orchestrate run` (executed with `cwd=dossier`).
+
+### Added
+
+- Modular, 100%-typed (`mypy`-clean, `ruff`-clean) Python 3.9+ stdlib package
+  `skills/metamorph/scripts/metamorph_lib/` (`config`, `io_utils`, `dossier`, `intel`,
+  `traps`, `stealth`, `providers`, `orchestrate`, `maintenance`, `cli`, `__main__`) behind a
+  76-LOC executable launcher and PEP 562 lazy mock-compatible facade in
+  `skills/metamorph/scripts/metamorph.py`.
+- `pyproject.toml` packaging with `metamorph` console script, `python -m metamorph_lib` /
+  `python -m metamorph_lib.cli` execution, and wheel `data-files` bundling `SKILL.md`,
+  `assets/templates/`, and `references/` with automatic checkout/wheel root resolution.
+- New CLI flags: `verify --no-write` and `verify --out <path>` (mutually exclusive),
+  `orchestrate run --no-advance`, `orchestrate handoff --open-questions`,
+  `fetch --max-bytes`, `pow --nonce-format decimal|hex`, `sentinel-watch --init --force`, and
+  `--block-private` on `fetch`, `trap`, `trap-bypass`, and `preflight`.
+- Hardened `tests/check_repo.py` (`git ls-files` tracking, Markdown heading/anchor link
+  validation, `pyproject.toml`/`config.py` version parity, `TEMPLATE_FILES` sync, dossier
+  artifact SHA-256 verification, expanded secret/PII scanners) plus `tests/test_check_repo.py`.
+- Expanded GitHub Actions CI matrix (Python 3.9-3.13 on Linux plus macOS) running `ruff`,
+  `mypy`, `shellcheck`, `sh -n`, `bootstrap.sh` end-to-end checks, `verify --no-write`/`--out`,
+  `eval --min-score 100`, `distill . --check`, and toy-lab regression.
+
+### Performance
+
+- **8.9x faster cold startup** (`--version` median `202.0 ms` -> `22.7 ms` via fast-path
+  launcher and lazy subcommand/module imports).
+- **120x faster `lint_text`** on large base64 payloads (`6,159 ms` -> `51.3 ms` median on
+  1.65 MiB / 8k hits).
+- **2.85x faster `pow_solve`** (`243k H/s` -> `691k H/s` median at `diff=16`, plus responsive
+  multiprocessing cancellation and accurate `attempts`/`elapsed_ms` reporting at `diff >= 18`).
+- **3.27x faster `exposure_features`** (`260.0 ms` -> `79.6 ms` on 2k requests via O(N)
+  sliding-window statistics).
+- HTTP/1.1 keep-alive connection pooling (`OriginHttpPool`), shared `DossierContext` caching,
+  pruned `os.walk`, concurrent `ThreadPoolExecutor` trap probes and eval checks, and GitHub
+  `/compare/` + ETag + gzip support in `sentinel-watch`.
+
 ### Changed
 
-- Hardening pass across CLI engine, templates, documentation parity, and reference
-  deduplication (placeholder invariants, CVE JSON 5.1 fields, `metamorph/poc-artifact@1`
-  quarantine schema split, canonical novelty rule, and cross-reference density).
+- Surgical playbook deduplication and hygiene across all 33 references: `agentic-deception.md`
+  reduced by 62% (`399L / 6,376W` -> `233L / 2,423W`), total corpus trimmed to
+  `6,600L / 49,012W` (-7.6% words) with 0 overlong files (>400 lines), 0 over-word-budget
+  files (>2,500 words), 0 cross-file duplicate headings, and 0 orphaned references.
+- Hardened `bootstrap.sh` (strict POSIX `sh`, ancestor/descendant self-install guards,
+  `--dir=` parsing, backup/`--force`, `-B` bytecode-free `doctor`) and `examples/toy-lab/`
+  (`__attribute__((noinline))` on `frame_parse` for Apple Clang ASan, boundary checks in
+  `regression.sh`, temp-dir isolation in `eval` to keep working trees clean).
+- Aligned templates, `README.md`, `CONTRIBUTING.md`, `PLAN.md`, `docs/bootstrap.md`,
+  `docs/runtime.md`, `docs/dossier-format.md`, `docs/agent-defense.md`, and
+  `docs/sentinel-watch.md` with the 3.0.0 contract and CI commands.
+- Tests: 119 (91.3% statement coverage); references: 33.
+
+### Fixed
+
+- Fixed `OriginHttpPool` failing to reuse keep-alive connections on bounded non-truncated
+  reads (`truncate=True`), while ensuring truncated streams are never returned to the pool.
+- Fixed `_read_stream_bounded` falsely raising `ResponseTooLargeError` on exact-size gzip
+  payloads when trailing gzip footer bytes remained unread.
+- Fixed `hypotheses` gate and `audit` ignoring populated `hypotheses.jsonl` when `init`'s
+  scaffold `hypotheses.json` still existed.
+- Fixed `sentinel-watch --init --force` and `--apply` carrying stale ETags across baseline
+  resets and advances.
+- Fixed `eval` toy-lab summary output being masked by GNU `make -C` directory-leave lines and
+  leaving compiled binaries inside `examples/toy-lab/`.
+- Fixed `stealth` chain generation to achieve 100% entropy-check pass rate, plus `TrapParser`
+  HTML5/CSS handling, early unreachable-origin bailout, and PoW finding deduplication.
 
 ## [2.5.0] - 2026-12-22
 

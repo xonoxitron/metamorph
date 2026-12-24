@@ -46,10 +46,10 @@ operator run this at 03:00 on an engagement?**
    - `make -C examples/toy-lab regression`
    - `python skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier --strict`
    - `python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier`
-   - `python skills/metamorph/scripts/metamorph.py verify examples/toy-lab/dossier`
+   - `python skills/metamorph/scripts/metamorph.py verify examples/toy-lab/dossier --no-write`
    - `python skills/metamorph/scripts/metamorph.py eval --min-score 100`
    - `python skills/metamorph/scripts/metamorph.py distill . --check`
-   - `ruff check`, `mypy`, and `shellcheck bootstrap.sh examples/toy-lab/regression.sh examples/toy-lab/dossier/90-regression/run.sh`
+   - `ruff check .`, `mypy skills/metamorph/scripts examples/toy-lab tests`, and `shellcheck bootstrap.sh examples/toy-lab/regression.sh examples/toy-lab/dossier/90-regression/run.sh`
 3. Open a PR describing the operator problem it solves.
 
 ## Security

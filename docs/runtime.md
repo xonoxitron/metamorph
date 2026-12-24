@@ -197,8 +197,11 @@ full protocol, including fan-out, verifier veto, and anti-patterns, is
 `references/multi-agent.md`.
 
 Additional hardening flags across the CLI: `fetch --max-bytes <N>` bounds streamed artifact
-downloads, and `pow --nonce-format decimal|hex` selects the nonce encoding (default `decimal`
-starting at `0`).
+downloads, `--block-private` blocks private/loopback IP destinations on `fetch`, `trap`,
+`trap-bypass`, and `preflight`, and `pow --nonce-format decimal|hex` selects the nonce
+encoding (default `decimal` starting at `0`). The CLI can be invoked directly via
+`python3 skills/metamorph/scripts/metamorph.py`, as a module via `python3 -m metamorph_lib`
+(or `python3 -m metamorph_lib.cli`), or as `metamorph` when installed from `pyproject.toml`.
 
 ## 9. Trap scan and counter-deception
 

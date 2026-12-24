@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NoReturn, TypedDict
 
-VERSION = "2.5.0"
+VERSION = "3.0.0"
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "metamorph.py"
 
 

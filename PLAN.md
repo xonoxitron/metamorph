@@ -1,10 +1,10 @@
 # METAMORPH: Offensive Implementation Plan (v2)
 
-> **Archived:** Historical v0.1.0 design plan, superseded by v2.5.0
+> **Archived:** Historical v0.1.0 design plan, superseded by v3.0.0
 > [`docs/runtime.md`](docs/runtime.md) and [`docs/dossier-format.md`](docs/dossier-format.md).
 > Retained for design history; see `README.md` and `SKILL.md` for the active contract.
 
-- **Status:** Archived historical v0.1.0 build plan (superseded by v2.5.0)
+- **Status:** Archived historical v0.1.0 build plan (superseded by v3.0.0)
 - **Repository:** `xonoxitron/metamorph` (public)
 - **License:** Apache-2.0
 - **Default branch:** `main`

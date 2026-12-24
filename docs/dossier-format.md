@@ -51,7 +51,7 @@ dossiers/<slug>/
   "schema": "metamorph/dossier@1",
   "name": "acme-gw",
   "created": "2026-12-20T10:00:00Z",
-  "tool_version": "2.5.0",
+  "tool_version": "3.0.0",
   "target": {"name": "Acme Gateway", "build": "4.2.1"},
   "stages": {
     "M": "complete",

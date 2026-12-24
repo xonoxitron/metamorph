@@ -37,7 +37,9 @@ metamorph trap https://target.example --out dossiers/acme/trap-report.json
 ```
 
 Report schema: `metamorph/trap-report@1` (url, origin, score, verdict, findings,
-robots, probes, pages). Exit 1 with `--fail-on-trap` on a non-low verdict.
+robots, probes, pages). Exit 1 with `--fail-on-trap` on a non-low verdict. Pass
+`--block-private` to `trap`, `trap-bypass`, or `preflight` to refuse private/loopback
+IP destinations when scanning public targets.
 
 The preflight pass (`orchestrate agent|swarm|run`) runs the same scan against every
 target URL in `target-map.json` before the loop starts, writes

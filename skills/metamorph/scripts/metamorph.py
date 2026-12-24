@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import sys
 
-VERSION = "2.5.0"
+VERSION = "3.0.0"
 TEMPLATE_FILES = [
     "00-scope.md", "target-map.json", "cve-map.json", "poc-digest.md",
     "poc-provenance.json", "root-cause.md", "hypotheses.json", "lateral-log.md",
