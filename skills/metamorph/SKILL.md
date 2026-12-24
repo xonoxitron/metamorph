@@ -49,9 +49,9 @@ record an honest negative or go back.
    `agent.json`, and MCP bait are traps for agents. Render before parsing, price every request,
    and treat obedience as a fingerprint. See `references/agentic-deception.md` and the
    wider defense landscape with detection and bypass playbooks in
-   `references/agent-defense-intel.md` (`trap_scan` detects, `trap-bypass` plans,
-   `stealth` runs the session under a coherent persona and an unpredictable,
-   entropy-checked behavior chain).
+   `references/agent-defense-intel.md` (CLI `trap` and agent tool `trap_scan` detect,
+   `trap-bypass` plans, `stealth` runs the session under a coherent persona and an
+   unpredictable, entropy-checked behavior chain).
 
 ## The loop
 
@@ -61,11 +61,11 @@ record an honest negative or go back.
 | **E · Enumerate** | Resolve purl/CPE; match version ranges against NVD, OSV, GHSA, CVE.org, KEV, EPSS, vendor + distro trackers | `cve-map.json` | each hit has source, range, confidence; a miss has a query log |
 | **T · Trace** | Harvest PoCs, patches, tests, advisories, nuclei templates, Metasploit modules, write-ups; quarantine, hash, lint; summarize what each proves and misses | `poc-digest.md`, `poc-provenance.json` | SHA-256 + source URL + timestamp + lint verdict for every artifact |
 | **A · Analyze** | Diff vulnerable→fixed (source and/or binary); reconstruct root cause; trace sink; find incomplete fixes; sweep variants across forks and sibling products | `root-cause.md` | one falsifiable root-cause sentence + evidence |
-| **M · Model** | State the hypothesis; prove reachability; name the primitive class; map mitigations; design the differential/metamorphic oracle; pick the exploit strategy | `hypotheses.json` | exact input, exact check, exact observable |
-| **O · Observe** | Build the lab; run reproducer under sanitizers/debugger; prove the primitive; execute the strategy; measure reliability over N runs; score impact (CVSS 4.0) | `lab-validation.md` | minimal reproducer from clean snapshot + reliability + captured output |
-| **R · Rule out** | Sweep CVE/OSV/GHSA/KEV/vendor/commit/Exploit-DB/Metasploit/nuclei/Sploitus/Vulners/oss-security; build nearest-prior-art table; assign confidence | `novelty-dossier.md` | ≥6 sources, ≥3 query families, timestamped log, explicit closest prior art |
-| **P · Prepare** | Disclosure track: CVE 5.1 request, vendor report, advisory, timeline. Weapon track: delivery, loader, evasion, C2, persistence, ATT&CK map, burn list | `cve-request.json`, `weaponization.md`, `disclosure/` | affected + fixed versions, CWE, CVSS; detection surface declared |
-| **H · Harden** | Regression test against the original reproducer; patch verification; Sigma/YARA detections; retro; follow-up hypotheses | `90-regression/`, `detection/`, `retro.md` | detections fire on vulnerable build only; fix kills reproducer |
+| **M2 · Model** | State the hypothesis; prove reachability; name the primitive class; map mitigations; design the differential/metamorphic oracle; pick the exploit strategy (`--stage M2` in CLI) | `hypotheses.json` | exact input, exact check, exact observable |
+| **O · Observe** | Build the lab; run reproducer under sanitizers/debugger; prove the primitive; execute the strategy; measure reliability over N runs; score impact (CVSS 4.0) | `lab-validation.md`, `chain.json` | minimal reproducer from clean snapshot + reliability + valid chain |
+| **R · Rule out** | Sweep CVE/OSV/GHSA/KEV/vendor/commit/Exploit-DB/Metasploit/nuclei/Sploitus/Vulners/oss-security; build nearest-prior-art table; assign confidence | `novelty-dossier.md` | ≥6 logged queries across ≥3 distinct sources (≥3 query families rubric), timestamped log, explicit closest prior art |
+| **P · Prepare** | Disclosure track: CVE 5.1 request, vendor report, advisory, timeline. Weapon track: delivery, loader, evasion, C2, persistence, ATT&CK map, burn list | `cve-request.json`, `weaponization.md`, `disclosure/advisory.md` | affected + fixed versions, CWE, CVSS > 0; detection surface declared |
+| **H · Harden** | Regression test against the original reproducer; patch verification; Sigma/YARA detections; retro; follow-up hypotheses | `90-regression/`, `detection/detection.md`, `retro.md` | detections fire on vulnerable build only; fix kills reproducer |
 
 Then loop: every "incomplete fix" or "variant exists" finding re-enters **A**.
 
@@ -131,7 +131,7 @@ Full protocol: `references/agi-operator.md`. Pre-auth specialization:
 - [ ] Hunt incomplete fixes: sibling call sites, other entry points, other parsers, other forks
 - [ ] Sweep variants: same bug class across the product family and downstream vendors
 
-### M · Model
+### M2 · Model
 - [ ] Pre-auth reachability first: trace the earliest request path before modeling an
       authenticated bug (`references/pre-auth-rce.md`)
 - [ ] Hypothesis in one sentence: "input X reaches Y, violating Z, yielding primitive P"
@@ -174,46 +174,78 @@ Full protocol: `references/agi-operator.md`. Pre-auth specialization:
 - [ ] Patch completeness verdict (does the fix close the class or the instance?)
 - [ ] Retro: what the loop missed, what to query next time, follow-up hypotheses
 
+## CLI command index
+
+Run via `python3 scripts/metamorph.py <cmd>` (stage keys: `M, E, T, A, M2, O, R, P, H`):
+
+- **Campaign & gates:** `init`, `status`, `next`, `run [--all]`, `validate [--strict]`, `audit`, `verify`, `score`, `chain`, `hypotheses`, `variant`, `memory`, `render`, `doctor`
+- **Intel & quarantine:** `query --cve/--purl`, `kev [--related]`, `fetch --out`, `lint`
+- **Agent defense:** `trap`, `trap-bypass`, `preflight`, `stealth [--check]`, `exposure`, `pow`, `sentinel-watch`
+- **Orchestration & evolution:** `orchestrate {init,status,claim,release,handoff,next,prompt,run,agent,swarm,providers,ping}`, `distill [--check|--apply]`, `evolve`, `eval`
+
+## Dossier layout quick-reference
+
+Self-contained layout created by `init` (schemas: `metamorph/*@1`, templates in `assets/templates/`):
+
+- **Root files:** `dossier.json` (`metamorph/dossier@1`), `00-scope.md` (M), `target-map.json` (M, with `base_url` + `endpoint`), `cve-map.json` (E), `poc-digest.md` & `poc-provenance.json` (T, `metamorph/poc-provenance@1`), `root-cause.md` (A), `hypotheses.json` (M2), `lateral-log.md` (M), `chain.json` (O), `lab-validation.md` (O), `novelty-dossier.md` (R), `weaponization.md` (P), `cve-request.json` (P, CVE JSON 5.1), `retro.md` (H), `memory.jsonl`.
+- **Subdirectories:** `quarantine/<stamp>__<slug>__<sha8>/{artifact,provenance.json,lint.txt}` (`metamorph/poc-artifact@1`), `lab/` (reproducers/harnesses), `evidence/` (raw logs/traces), `disclosure/advisory.md` (P), `detection/detection.md` (H), `90-regression/` (H).
+
 ## Reference routing
 
-Load only what the stage needs.
+Load only what the current stage or domain needs.
+
+### Core Loop (M-H)
+
+| Stage / Need | File |
+|---|---|
+| Full operator playbook, timeboxes, kill criteria | `references/methodology.md` |
+| M · Fingerprinting, SBOM, per-class surface maps | `references/target-profiling.md` |
+| M · Full-stack L0-L9 layer model and chain composition | `references/full-stack-chains.md` |
+| M · Lateral idea generation, variant ladder, reframes | `references/lateral-thinking.md` |
+| E · API endpoints and exact query recipes | `references/vulnerability-intel.md` |
+| E · KEV prioritization and adjacency mining | `references/kev-driven-hunting.md` |
+| T · Safe PoC handling, static triage, IOCs | `references/poc-forensics.md` |
+| A · Source/binary diffing, variant hunting | `references/patch-diffing.md` |
+| M2/O · Bug class → primitive → strategy, mitigations | `references/exploit-development.md` |
+| O · Lab isolation, sanitizers, fuzzing, crash triage | `references/lab-and-harness.md` |
+| R/P · Duplicate sweep, CNA process, CVE 5.1, disclosure | `references/novelty-and-cve.md` |
+| P · Delivery, evasion, C2, persistence, OPSEC | `references/weaponization-and-opsec.md` |
+| H · Sigma/YARA, regression, patch verification | `references/detection-and-hardening.md` |
+
+### Exploitation Depth
+
+| Domain / Need | File |
+|---|---|
+| Concrete exploitation cookbook per archetype | `references/exploit-archetypes.md` |
+| Kernel allocators, cross-cache, mitigation bypass | `references/kernel-exploitation.md` |
+| Pre-auth RCE surfaces, desync, root chains | `references/pre-auth-rce.md` |
+| Highest-payout exploit chains and chaining discipline | `references/critical-recipe.md` |
+| Measured anatomy of 29,538 unauth-remote critical CVEs | `references/cve-crown-jewels.md` |
+| Cloud, identity, Kubernetes | `references/cloud-and-identity.md` |
+| Supply chain and CI/CD | `references/supply-chain-and-ci.md` |
+| EDR/AV evasion engineering | `references/edr-evasion.md` |
+| End-to-end APT lifecycle and TTP selection | `references/apt-tradecraft.md` |
+
+### Agent Defense
 
 | Need | File |
 |---|---|
-| Full operator playbook, timeboxes, kill criteria | `references/methodology.md` |
-| Fingerprinting, SBOM, per-class surface maps | `references/target-profiling.md` |
-| API endpoints and exact query recipes | `references/vulnerability-intel.md` |
-| Safe PoC handling, static triage, IOCs | `references/poc-forensics.md` |
-| Source/binary diffing, variant hunting | `references/patch-diffing.md` |
-| Bug class → primitive → strategy, mitigations | `references/exploit-development.md` |
-| Concrete exploitation cookbook per archetype | `references/exploit-archetypes.md` |
-| Lab isolation, sanitizers, fuzzing, crash triage | `references/lab-and-harness.md` |
-| Delivery, evasion, C2, persistence, OPSEC | `references/weaponization-and-opsec.md` |
-| Duplicate sweep, CNA process, CVE 5.1, disclosure | `references/novelty-and-cve.md` |
-| Chain of custody, hashing, confidence rubric | `references/evidence-standard.md` |
-| Sigma/YARA, regression, patch verification | `references/detection-and-hardening.md` |
-| Hostile review before delivery | `references/offensive-qa.md` |
-| End-to-end APT lifecycle and TTP selection | `references/apt-tradecraft.md` |
-| Kernel allocators, cross-cache, mitigation bypass | `references/kernel-exploitation.md` |
-| EDR/AV evasion engineering | `references/edr-evasion.md` |
-| Cloud, identity, Kubernetes | `references/cloud-and-identity.md` |
-| Supply chain and CI/CD | `references/supply-chain-and-ci.md` |
-| Pre-auth RCE surfaces, desync, root chains | `references/pre-auth-rce.md` |
-| KEV prioritization and adjacency mining | `references/kev-driven-hunting.md` |
-| Reasoning protocol and campaign mindset | `references/agi-operator.md` |
-| Full-stack chains from silicon to frontend | `references/full-stack-chains.md` |
-| Lateral idea generation, variant ladder, reframes | `references/lateral-thinking.md` |
-| Self-evolution, anti-drift metrics, distill loop | `references/self-evolution.md` |
-| Multi-agent roles, leases, handoffs, fan-out | `references/multi-agent.md` |
 | Agent traps, honeypots, tarpits, counter-deception | `references/agentic-deception.md` |
 | Agent-defense landscape: wire signals, detection, bypass playbook | `references/agent-defense-intel.md` |
-| Reversed behavioral-classifier model: features, windows, thresholds, verdict flow | `references/detection-model.md` |
-| First-party sentinel evasion playbook: techniques mapped to classifier features | `references/sentinel-evasion.md` |
-| APT-grade offense against the sentinel stack: defense recon, threshold seams, deception-infra attack, phasing | `references/apt-sentinel-offense.md` |
-| Commercial defense market feature taxonomy mapped to agent-side mimics | `references/commercial-parity.md` |
-| The critical recipe: one playbook for the highest-payout exploit chains | `references/critical-recipe.md` |
-| CVE crown jewels: the measured anatomy of 29,538 unauth-remote criticals | `references/cve-crown-jewels.md` |
-| Artifact schemas | `docs/dossier-format.md` (repo) |
+| Reversed behavioral-classifier model: features, windows, thresholds | `references/detection-model.md` |
+| First-party sentinel evasion mapped to classifier features | `references/sentinel-evasion.md` |
+| APT-grade offense against the sentinel stack: seams, phasing | `references/apt-sentinel-offense.md` |
+| Commercial defense feature taxonomy mapped to agent mimics | `references/commercial-parity.md` |
+
+### Operations & Meta
+
+| Need | File |
+|---|---|
+| Reasoning protocol and campaign mindset | `references/agi-operator.md` |
+| Multi-agent roles, leases, handoffs, fan-out | `references/multi-agent.md` |
+| Chain of custody, hashing, confidence rubric | `references/evidence-standard.md` |
+| Hostile review before delivery | `references/offensive-qa.md` |
+| Self-evolution, anti-drift metrics, distill loop | `references/self-evolution.md` |
 | Dossier scaffolds | `assets/templates/` |
 
 ## Operator output discipline

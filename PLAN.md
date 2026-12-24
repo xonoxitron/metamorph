@@ -1,6 +1,10 @@
 # METAMORPH: Offensive Implementation Plan (v2)
 
-- **Status:** v1 reviewed and rejected as too defensive; v2 is the build contract
+> **Archived:** Historical v0.1.0 design plan, superseded by v2.5.0
+> [`docs/runtime.md`](docs/runtime.md) and [`docs/dossier-format.md`](docs/dossier-format.md).
+> Retained for design history; see `README.md` and `SKILL.md` for the active contract.
+
+- **Status:** Archived historical v0.1.0 build plan (superseded by v2.5.0)
 - **Repository:** `xonoxitron/metamorph` (public)
 - **License:** Apache-2.0
 - **Default branch:** `main`
@@ -20,7 +24,7 @@
 | 2 | No exploit-development stage | "Validated" meant "it crashed" | Explicit primitive → strategy → weapon ladder (crash → control → arbitrary R/W → code execution → post-exploitation) |
 | 3 | No weaponization or OPSEC layer | Nothing about loaders, evasion, C2, persistence, attribution | `references/weaponization-and-opsec.md`, APT-grade, ATT&CK-mapped |
 | 4 | PoC handling was "fetch and hash" | Public PoCs are themselves attack surface (npm postinstall, `curl \| bash`, miner payloads) | Quarantine + static triage + IOC extraction + rebuild-from-source rule; **never execute a fetched PoC on the host** |
-| 5 | Novelty gate was one paragraph | "Novel" could be claimed without a corpus or a search log | Hard gate: ≥6 sources, ≥3 query families, nearest-prior-art table, timestamped search log, confidence rubric |
+| 5 | Novelty gate was one paragraph | "Novel" could be claimed without a corpus or a search log | Hard gate: ≥6 logged queries across ≥3 distinct sources (≥3 query families as qualitative rubric), nearest-prior-art table, timestamped search log, confidence rubric |
 | 6 | Tone was vendor-neutral and safe | Not built for the operator who writes the CVE | Doctrine-first, adversary-mindset language, explicit "assume the patch is incomplete" stance |
 | 7 | No target-class depth | Web-only thinking | Per-class playbooks: kernel/hypervisor, browser/JS engine, embedded/firmware, mobile, cloud/SaaS, supply chain, protocol/parser, web/API |
 | 8 | CLI was a scaffold | No enforcement | `validate` enforces stage gates mechanically; `lint` scans fetched PoCs for weaponized payload patterns |
@@ -60,7 +64,7 @@ A stage that cannot pass its gate blocks every downstream claim.
 | **A · Analyze** | Source and binary diff of vulnerable→fixed; root-cause reconstruction; sink trace; incomplete-fix detection; variant sweep across forks and sibling products | `root-cause.md` | Root cause stated as a falsifiable sentence with file/line or offset evidence |
 | **M · Model** | Hypothesis with expected behavior, reachability proof, primitive class, mitigation map, metamorphic/differential oracle, exploit strategy | `hypotheses.json` | Hypothesis names the exact check, input, and observable |
 | **O · Observe** | Isolated lab; sanitizer/debugger runs; primitive proof; strategy execution; reliability measured over N runs; impact and CVSS 4.0 | `lab-validation.md` | Reproducer is minimal, deterministic or statistically characterized, and reruns from a clean snapshot |
-| **R · Rule out** | Duplicate sweep: CVE/OSV/GHSA/KEV/vendor advisories/commits/Exploit-DB/Metasploit/nuclei/Sploitus/Vulners/oss-security + nearest-prior-art analysis | `novelty-dossier.md` | ≥6 sources, ≥3 query families, timestamped log, explicit closest prior art |
+| **R · Rule out** | Duplicate sweep: CVE/OSV/GHSA/KEV/vendor advisories/commits/Exploit-DB/Metasploit/nuclei/Sploitus/Vulners/oss-security + nearest-prior-art analysis | `novelty-dossier.md` | ≥6 logged queries across ≥3 distinct sources (≥3 query families as qualitative rubric), timestamped log, explicit closest prior art |
 | **P · Prepare** | Two tracks: (a) weaponization package, delivery, loader, evasion, C2, persistence, ATT&CK mapping, OPSEC burn list; (b) CVE request in CVE 5.1 JSON + vendor report + advisory + timeline | `weaponization.md`, `cve-request.json`, `disclosure/` | Weapon package declares its detection surface; CVE request has affected/fixed versions and CWEs |
 | **H · Harden** | Regression tests, Sigma/YARA detections, patch verification, retro, follow-up hypotheses | `90-regression/`, `detection/`, `retro.md` | Fix verified against the original reproducer; detections fire on vulnerable build only |
 

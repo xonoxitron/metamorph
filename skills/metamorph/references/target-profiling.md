@@ -64,13 +64,13 @@ match them mechanically. Manual advisory reading is required.
 - object lifetimes: refcounts, RCU, workqueues, timers
 - hypervisor: VM exits, MMIO/PIO handlers, device emulation (virtio, e1000, NVMe)
 
-### Browser / JS engine
+### Browser / JS Engine Surfaces
 - JIT tiers and type feedback, `ArrayBuffer`/`DataView` backing stores
 - DOM bindings, IPC to broker/GPU, sandbox boundaries
 - parser surfaces: HTML, CSS, fonts, images, media containers, PDF
 - cross-origin and site-isolation edges
 
-### Embedded / firmware / OT
+### Embedded / Firmware / OT Surfaces
 - web UI on the device, update/restore paths, config import
 - protocol stacks: Modbus, DNP3, BACnet, PROFINET, OPC UA, MQTT
 - NVRAM/config parsers, bootloader env, recovery partitions
@@ -150,16 +150,42 @@ re-run Stage E without touching the target:
 
 ```json
 {
-  "target": {"name": "acme-gw", "build": "4.2.1+r12", "evidence": ["sha256:...", "header:Server"]},
+  "schema": "metamorph/target-map@1",
+  "target": {
+    "name": "acme-gw",
+    "build": "4.2.1+r12",
+    "environment": "lab",
+    "evidence": ["sha256:...", "header:Server"]
+  },
   "components": [
-    {"name": "acme-gw", "version": "4.2.1", "purl": "pkg:generic/acme-gw@4.2.1", "cpe": "cpe:2.3:a:acme:gateway:4.2.1:*:*:*:*:*:*:*", "source": "web-ui /about"}
+    {
+      "name": "acme-gw",
+      "version": "4.2.1",
+      "purl": "pkg:generic/acme-gw@4.2.1",
+      "cpe": "cpe:2.3:a:acme:gateway:4.2.1:*:*:*:*:*:*:*",
+      "source": "web-ui /about",
+      "confidence": "high"
+    }
   ],
   "surfaces": [
-    {"kind": "http", "endpoint": "/api/import", "auth": "none", "inputs": ["multipart.file"], "parser": "hand-rolled TLV"}
+    {
+      "kind": "http",
+      "base_url": "https://acme-gw.lab",
+      "endpoint": "/api/import",
+      "auth": "none",
+      "inputs": ["multipart.file"],
+      "parser": "hand-rolled TLV",
+      "reachability": "pre-auth network"
+    }
   ],
   "invariants": [
-    {"surface": "/api/import", "assumption": "declared_len <= 256", "evidence": "parser.c:104-112 (from source 4.2.1)"}
+    {
+      "surface": "/api/import",
+      "assumption": "declared_len <= 256",
+      "evidence": "parser.c:104-112 (from source 4.2.1)"
+    }
   ],
-  "mitigations": {"aslr": true, "pie": true, "canary": true, "nx": true, "relro": "full", "cet": false}
+  "mitigations": {"aslr": true, "pie": true, "canary": true, "nx": true, "relro": "full", "cet": false},
+  "notes": []
 }
 ```

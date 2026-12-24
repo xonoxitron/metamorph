@@ -14,12 +14,12 @@ key for each step:
 
 | Key | Stage | Gates that must pass |
 |---|---|---|
-| M | Map | manifest, scope, map |
+| M | Map | manifest, scope, map, traps |
 | E | Enumerate | intel |
 | T | Trace | provenance |
 | A | Analyze | rootcause |
 | M2 | Model | hypotheses |
-| O | Observe | validation, reliability |
+| O | Observe | validation, reliability, chain |
 | R | Rule out | novelty |
 | P | Prepare | disclosure, weapon, cvss |
 | H | Harden | harden |
@@ -80,16 +80,17 @@ The engine finds candidates. The operator decides whether they are bugs.
 
 `metamorph eval` runs a deterministic scorecard over the repository:
 
-| Check | What it proves |
-|---|---|
-| doctor | Python, templates, references, cache are present |
-| unit tests | the CLI and gates still behave |
-| repo checks | structure, JSON, links, tables, versions, secrets |
-| example gates | the worked dossier passes strict validation |
-| example audit | the offensive-quality score still meets threshold |
-| toy regression | vulnerable build crashes, fixed build rejects |
-| cli version | the entry point runs |
-| variant engine | candidate search returns matches |
+| Check | Weight | What it proves |
+|---|---|---|
+| doctor | 10 | Python, templates, references, cache are present |
+| unit tests | 15 | the CLI and gates still behave |
+| repo checks | 10 | structure, JSON, links, tables, versions, secrets |
+| example gates | 15 | the worked dossier passes strict validation |
+| example audit | 10 | the offensive-quality score still meets threshold |
+| toy regression | 10 | vulnerable build crashes, fixed build rejects |
+| cli version | 5 | the entry point runs |
+| variant engine | 10 | candidate search returns matches |
+| campaign smoke | 15 | `init` / `next` / `status` state-machine smoke succeeds |
 
 The score is weighted, the default minimum is 90/100, and `--json` emits a machine-readable
 report. This is the foundation for model evaluation: the same interface can later accept a
@@ -142,7 +143,7 @@ reviewer is now a gate, not a document.
 
 ### Memory
 
-`memory.jsonl` is append-only and machine-readable. `metamorph memory --add kind text`
+`memory.jsonl` is append-only and machine-readable. `metamorph memory <dir> --add kind text`
 records a dead end or lesson; `--query` and `--kind` read it back. Variant searches append
 their query and match count automatically, so the next lane does not repeat the same search.
 
@@ -150,9 +151,11 @@ their query and match count automatically, so the next lane does not repeat the 
 
 `metamorph distill <dossier> --apply` deduplicates memory, archives removed entries, reports
 stale lessons, and flags duplicate hypotheses. `metamorph evolve <dossier> --apply` runs that
-distillation, the strict gates, and records the cycle. On the repository, `distill . --check`
-measures reference size and duplicate headings, and `evolve .` adds the weighted eval. CI runs
-the drift check, so a growing reference set must justify itself. The full policy is
+distillation, `verify`, and strict gates, then records the cycle. On the repository,
+`distill . --check` is strictly read-only (writing `distill-report.json` only when `--out` or
+`--apply` is given) and enforces reference line count (`<= 400`), word count (`<= 2,500`),
+and zero cross-file duplicate headings; `evolve .` adds the weighted eval. CI runs the drift
+check, so a growing reference set must justify itself. The full policy is
 `references/self-evolution.md`.
 
 ## 7. Failure modes
@@ -172,20 +175,29 @@ the drift check, so a growing reference set must justify itself. The full policy
 
 `orchestrate init <dossier>` creates `orchestration.json` with seven roles and explicit stage
 ownership. `claim` takes a time-boxed lease; `release` clears it; `handoff` records the
-from/to, stage, summary, and evidence path in `handoffs.jsonl`. `prompt` prints the role
-brief, and `run` claims, feeds the brief on stdin to an operator-supplied command, logs
-prompt/stdout/stderr/exit/time, releases the lease, and advances only when the stage gates
-pass. A failed command or a stage whose artifacts do not pass leaves the campaign blocked.
-`run --provider <name>` calls a real endpoint instead of a command; supported providers are
-openai, anthropic, ollama, lmstudio, openrouter, and venice. The reply is saved under
-`agents/` and recorded in `agents.jsonl`. Provider mode is one-shot: it reasons and returns
-text, but does not edit the dossier. Use `--cmd` for a tool-using agent.
+from/to, stage, summary, evidence path, and optional `--open-questions` in `handoffs.jsonl`.
+`prompt` prints the role brief, and `run` claims, feeds the brief on stdin to an
+operator-supplied command, logs prompt/stdout/stderr/exit/time, releases the lease, and
+advances only when the stage gates pass (auto-advance is enabled by default; pass
+`--no-advance` to leave stage state unchanged). A failed command or a stage whose artifacts
+do not pass leaves the campaign blocked. `run --provider <name>` calls a real endpoint instead
+of a command; supported providers are openai, anthropic, ollama, lmstudio, openrouter, and
+venice (prefer environment variables or `--api-key-file <path>` over the deprecated
+`--api-key` CLI flag so keys stay out of process listings). The reply is saved under
+`agents/<role>-<stage>-<stamp>-response.md` and recorded in `agents.jsonl`. Provider mode is
+one-shot: it reasons and returns text, but does not edit the dossier. Use `--cmd` or
+`orchestrate agent` for a tool-using loop.
 `orchestrate providers` lists resolved endpoints and key presence; `orchestrate ping` verifies
 one endpoint and model. `orchestrate agent` runs a goal-driven tool loop for one role:
-read, write, search, memory, gates, optional shell with `--allow-run`, and `finish`. Every
-step is recorded under `agents/`. `orchestrate swarm` runs those loops concurrently across
-roles with leases and `--rounds`, then applies a strict gate check. The full protocol,
-including fan-out, verifier veto, and anti-patterns, is `references/multi-agent.md`.
+read, write, search, memory, gates, `trap_scan`, optional shell with `--allow-run`, and
+`finish`. Every step is recorded under `agents/`. `orchestrate swarm` runs those loops
+concurrently across roles with leases and `--rounds`, then applies a strict gate check. The
+full protocol, including fan-out, verifier veto, and anti-patterns, is
+`references/multi-agent.md`.
+
+Additional hardening flags across the CLI: `fetch --max-bytes <N>` bounds streamed artifact
+downloads, and `pow --nonce-format decimal|hex` selects the nonce encoding (default `decimal`
+starting at `0`).
 
 ## 9. Trap scan and counter-deception
 
@@ -208,21 +220,26 @@ budget the crawl, register canaries, and leave a detected trap early.
 ## 10. Sentinel watch
 
 `metamorph sentinel-watch <config>` polls repos for new commits, filters security-relevant
-changes by keyword, fetches the changed files and diff excerpts, and writes
-`sentinel-watch-report.json`. `--init` records a baseline, `--check` returns non-zero on code
-hits, `--apply` advances the baseline, and `--loop N --interval` keeps the watch running. A
-GitHub Action or cron entry can run it weekly. The config and CI recipes are in
-`docs/sentinel-watch.md`.
+changes by keyword, and fetches changed files and diff excerpts; pass `--out <path>` (for
+example `--out sentinel-watch-report.json`) to write the JSON report to disk. `--init`
+records initial baselines (`--init --force` resets existing baselines), `--check` returns
+non-zero on code hits, `--apply` advances the baseline, and `--loop N --interval` keeps the
+watch running. A GitHub Action or cron entry can run it weekly. The config and CI recipes are
+in `docs/sentinel-watch.md`.
 
-## 11. What is deliberately not automated
+## 11. What remains operator judgment
 
-- Choosing the target, the bug class, or the exploit strategy.
-- Writing the root cause, the hypothesis, or the chain.
-- Declaring novelty or sending a CVE request.
-- Model calls, prompt orchestration, and multi-agent budgets.
+The runtime automates state tracking, gate enforcement, provider calls, tool loops, and
+multi-agent leases (Section 8). It deliberately leaves judgment and authorization decisions
+to the operator:
 
-Those remain operator and agent work. The runtime makes progress visible and gates
-unchallengeable; it does not pretend to think.
+- Establishing written scope and rules of engagement (`00-scope.md`).
+- Choosing the target, prioritizing hypotheses, and validating exploit strategy in a lab.
+- Authoring falsifiable root-cause statements and verifying whether a patch closes a class.
+- Reviewing novelty evidence, declaring a candidate novel, and submitting a CVE or advisory.
+
+The runtime makes progress visible and gates unchallengeable; it does not sign off on scope
+or risk on your behalf.
 
 ---
 

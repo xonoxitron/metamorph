@@ -46,7 +46,7 @@ scope with the reason.
 | device/behavioral feature model | the reversed 32-feature proxy-invariant model over session logs | `references/detection-model.md`, `exposure --log` |
 | behavioral-signal collection | session log schema (ts, method, path, query, headers, status) scored offline | `exposure --log` |
 | JA3/JA4 fingerprint fields | persona coherence gate plus stack-class self-check discipline (echo-endpoint verification recorded in the dossier) | `stealth`, `references/sentinel-evasion.md` |
-| known-bot directory (BotBase-style) | UA family classifier with the operator-maintained bot/CLI keyword tables, used both to detect perimeter classification and to pick a persona that reads as the intended family | `exposure` features 19 |
+| known-bot directory (BotBase-style) | UA family classifier with the operator-maintained bot/CLI keyword tables, used both to detect perimeter classification and to pick a persona that reads as the intended family | `detection-model.md` §2.2 / `exposure` `ua_family` |
 | AI traffic behavior classes (Search/Agent/Training) | campaign shaping doctrine: navigate from real search-result referers (organic class), declare and sign agents (Agent class), keep bulk crawls out of Training-shaped all-novel patterns | `references/sentinel-evasion.md` 2.4 |
 | challenge ladder - PoW | honest local solver and verifier for hashcash-style challenges with algorithm and difficulty parsing | `pow` |
 | challenge ladder - CAPTCHA/slider | out of scope: interactive and browser-bound challenges are handled by the scope boundary rule (authorization or the operator's agent channel), not solved | `references/agent-defense-intel.md` |
@@ -68,11 +68,9 @@ trust, and how are they verified?". Agent-side, the same knowledge works in reve
 2. **AI operator identities** are published as IP ranges plus verification endpoints;
    the trusted path for an agent is signing per Web Bot Auth or operating from the
    operator's real network, not mimicking their UA.
-3. **Common agent-stack fingerprints** (measured, public): Python httpx/aiohttp and
-   Node fetch/undici have known JA4 values with no GREASE, pseudo-header order
-   `m,p,s,a` versus browser `m,a,s,p`, and h2 SETTINGS that contradict a browser
-   claim. A browser-equivalent proxy stack or the real browser is the fix - UA
-   spoofing alone is worthless once the handshake speaks.
+3. **Common agent-stack fingerprints** (measured JA4, GREASE, and HTTP/2 pseudo-header
+   tells are detailed in `agent-defense-intel.md` §2): UA spoofing alone fails once the
+   TLS/h2 handshake speaks; use a browser-equivalent stack or real browser when authorized.
 4. **Perimeter-side bot databases update continuously** (new crawler IPs, refreshed
    UA lists land in point releases). The drift watch over public gate codebases is
    how this table stays current.

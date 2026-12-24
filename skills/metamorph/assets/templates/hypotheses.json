@@ -3,7 +3,8 @@
   "hypotheses": [
     {
       "id": "H-001",
-      "statement": "Input X reaches Y, violating invariant Z, yielding primitive P",
+      "target": "REPLACE",
+      "statement": "REPLACE: input X reaches Y, violating invariant Z, yielding primitive P",
       "surface": "REPLACE",
       "input": "REPLACE (exact bytes / request)",
       "reachability": {
@@ -11,7 +12,7 @@
         "network": "REPLACE",
         "preconditions": []
       },
-      "primitive": "info_leak|oob_read|oob_write|uaf|double_free|type_confusion|race|arbitrary_free|logic_bypass|injection|deserialization|path_traversal|ssrf",
+      "primitive": "REPLACE (info_leak|oob_read|oob_write|uaf|double_free|type_confusion|race|arbitrary_free|logic_bypass|injection|deserialization|path_traversal|ssrf)",
       "mitigations": {
         "aslr": null,
         "canary": null,
@@ -27,12 +28,12 @@
         "expected": "REPLACE",
         "refuted_if": "REPLACE"
       },
-      "strategy": "stack_rop|heap_groom|spray|info_leak_chain|race_widen|authz_state|gadget_chain|REPLACE",
+      "strategy": "REPLACE (stack_rop|heap_groom|spray|info_leak_chain|race_widen|authz_state|gadget_chain)",
       "probability": 0.5,
       "impact": 3,
       "reliability": 0.5,
       "cost_hours": 4,
-      "status": "open|confirmed|refuted|parked",
+      "status": "open",
       "evidence": [],
       "notes": ""
     }

@@ -71,36 +71,16 @@ processes, `memfd` execution, unusual `LD_PRELOAD`). Record which one you chose 
 
 ---
 
-## 5. Defense evasion: what you are actually up against
+## 5. Defense evasion validation
 
-### Windows
-- **AMSI**: scan buffer patches, `AmsiScanBuffer` patching, CLM bypass.
-- **ETW**: `.NET` ETW patching, `EtwEventWrite` hooks.
-- **Userland EDR hooks**: direct/indirect syscalls (`Hell's Gate`, `Halo's Gate`,
-  `FreshyCalls`), unhooking, syscall stubs in fresh memory.
-- **Memory scanners**: sleep obfuscation (encrypt beacon in memory while idle), module
-  stomping, `VirtualProtect` flipping to `PAGE_NOACCESS`.
-- **Call stacks**: spoofed return addresses so thread stacks look legitimate.
-
-### Linux
-- **Auditd/eBPF**: `bpf`-based EDR sees syscalls; minimize unusual syscall sequences,
-  `memfd` + exec is well-known.
-- **File integrity**: `fanotify`/`inotify`; prefer memory-only stages.
-- **LD_PRELOAD / `ld.so.preload`**: loud, but often unmonitored on appliances.
-
-### macOS
-- **Endpoint Security framework**: every exec/file event is visible; notarization and
-  hardened runtime constrain loading.
-- **TCC**: Full Disk Access prompts are a detection; plan the permission path.
-- **dylib hijacking**: still viable on many third-party apps.
-
-### Network
-- **NDR/Zeek**: beacon jitter, JA3/JA4 fingerprints, DNS entropy, TLS SNI mismatches.
-- Egress allow-lists are the real control; assume only 443/53 works, and only to approved
-  destinations.
+Canonical sensor-evasion engineering (Windows AMSI/ETW/userland hooks/direct-indirect
+syscalls/call-stack spoofing/sleep obfuscation, Linux eBPF/auditd/`fanotify`, macOS
+EndpointSecurity/TCC/dylib hijacking, and the detonation validation matrix) lives in
+`edr-evasion.md`. At Stage P, also check NDR/Zeek egress constraints (JA3/JA4, SNI, DNS
+entropy, 443/53 allow-lists).
 
 **The only honest evasion metric:** detonate against the same EDR/AV build the client runs,
-and record the verdict. Everything else is hope.
+and record the verdict in `weaponization.md`. Everything else is hope.
 
 ---
 
@@ -120,33 +100,12 @@ default profile is a signature with a version number.
 
 ---
 
-## 7. Persistence (by OS, by noise)
+## 7. Persistence and post-exploitation handoff
 
-| OS | Mechanism | Noise |
-|---|---|---|
-| Windows | Scheduled task, service, WMI subscription, Run key, COM hijack, DLL side-load | task/service = medium; COM hijack = low |
-| Linux | systemd unit, cron, `ld.so.preload`, PAM module, shell profile, `~/.config/autostart` | systemd = medium; PAM = low |
-| macOS | LaunchAgent/Daemon, login item, configuration profile, dylib hijack | LaunchAgent = loud on modern macOS |
-| Network | impaired/implanted appliance, route injection, DNS record | very low, very persistent |
-| Firmware | modified image, bootkit | lowest, highest blast radius |
-
-Prefer the mechanism the environment already uses. A new scheduled task on a box with none
-is an anomaly; a new cron entry on a box full of them is not.
-
----
-
-## 8. Credential access and lateral movement (context)
-
-- Windows: LSASS dump (`comsvcs.dll`, `procdump`), DPAPI, Kerberos tickets, `LSA secrets`,
-  browser credential stores.
-- Linux: `~/.ssh`, `shadow` (if root), cloud instance metadata, CI tokens, `git` credentials,
-  container registry auth.
-- macOS: Keychain (`security dump-keychain`), TCC databases, browser cookies.
-- Lateral: SMB/WinRM/RDP/SSH, pass-the-hash/ticket, `PsExec`-class service creation, Ansible/
-  CI runners as pivot points.
-
-Record the credential path in the dossier only as context for impact, never store real
-secrets.
+Full per-OS persistence, credential-access, and lateral-movement TTP tables live in
+`apt-tradecraft.md` (§5, §7, §9). At Stage P, record only the chosen mechanism, its removal
+command, and its verification date in `weaponization.md`; never store real credentials or
+client data in the dossier.
 
 ---
 

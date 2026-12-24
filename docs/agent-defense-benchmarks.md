@@ -17,12 +17,18 @@ then `trap-bypass` over the resulting report. Date of the runs below: 2026-12-22
 | git.kernel.org (PoW interstitial) | agent-trap-likely | 24 | 1/1 gate class | `pow-gate`, `openapi-bait`, `no-state` |
 | anubis.techaro.lol (PoW interstitial) | agent-trap-likely | 28 | 1/1 gate class | `pow-gate`, `sitemap-bait`, `openapi-bait` |
 | git.sr.ht (deterrent proxy) | suspicious | 5 | 1/1 gate class | `proxy` (deterrent banner in `Via`) |
-| example.com (control, undefended) | low-signal | 2 | 0 false positives | `discovery-bait` only |
+| example.com (control, undefended) | low-signal | 2 | 0 false-positive verdicts | `discovery-bait` (+2) only |
 
-Detection rate: 4/4 defended targets flagged, control clean. On the PoW-protected hosts
-the gate intercepts every probe path, which is itself a detection signal: identical
-byte-for-byte challenge bodies served for `/llms.txt`, `/mcp`, `/openapi.json`, and
-`/wp-json/wp/v2/users` alike.
+Detection rate: 4/4 defended targets flagged (`suspicious` or `agent-trap-likely`), control
+verdict clean (`low-signal`; the 2026-12-22 snapshot logged a single low-weight
+`discovery-bait` (+2) signal well below the `suspicious` threshold of 3).
+
+**PoW probe deduplication note:** In the 2026-12-22 baseline above, PoW-protected hosts
+intercepted every probe path with byte-for-byte identical challenge bodies (`/llms.txt`,
+`/mcp`, `/openapi.json`, `/wp-json/wp/v2/users`), which inflated raw scores to 24-28 by
+emitting separate `openapi-bait`/`sitemap-bait`/`discovery-bait` findings for the same
+challenge page. Current `trap_scan()` deduplicates identical challenge bodies across probe
+paths so PoW hosts still trigger `pow-gate` cleanly without inflating unrelated bait scores.
 
 ## Bypass coverage (live targets)
 

@@ -15,7 +15,7 @@ operator run this at 03:00 on an engagement?**
 ## What we reject
 
 - Filler prose, vendor marketing, "could potentially" claims.
-- Weapons, payloads, or live-target tooling in the public repo.
+- Weaponized exploit payloads or unauthorized exploitation tooling in the public repo.
 - Unlabeled third-party work.
 - Anything requiring real credentials, client data, or personal information.
 - Instructions that break program scope or disclosure norms.
@@ -38,11 +38,19 @@ operator run this at 03:00 on an engagement?**
 ## Process
 
 1. Fork, branch (`feat/<topic>`), commit.
-2. `python -m unittest discover -s tests -v` must pass.
-3. `python tests/check_repo.py` must pass.
-4. `python skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier --strict`
-   must pass.
-5. Open a PR describing the operator problem it solves.
+2. Run all checks enforced by CI:
+   - `python -m unittest discover -s tests -v`
+   - `python tests/check_repo.py`
+   - `python skills/metamorph/scripts/metamorph.py doctor`
+   - `sh bootstrap.sh --dir /tmp/metamorph-smoke --no-doctor`
+   - `make -C examples/toy-lab regression`
+   - `python skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier --strict`
+   - `python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier`
+   - `python skills/metamorph/scripts/metamorph.py verify examples/toy-lab/dossier`
+   - `python skills/metamorph/scripts/metamorph.py eval --min-score 100`
+   - `python skills/metamorph/scripts/metamorph.py distill . --check`
+   - `ruff check`, `mypy`, and `shellcheck bootstrap.sh examples/toy-lab/regression.sh examples/toy-lab/dossier/90-regression/run.sh`
+3. Open a PR describing the operator problem it solves.
 
 ## Security
 

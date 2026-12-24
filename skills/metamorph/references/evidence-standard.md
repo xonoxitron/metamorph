@@ -23,14 +23,16 @@ Every claim in every artifact is tagged with its tier. "Exploitable" without E1 
 
 - SHA-256 for every fetched artifact, build output, firmware image, and PoC.
 - Record the hash **at fetch time**, in the same transaction as the download.
-- Artifact naming: `YYYY-MM-DDTHHMMSSZ__<slug>__<sha256-prefix>/`
+- Artifact naming: `YYYY-MM-DDTHHMMSSZ__<slug>__<sha256[:8]>/` (8-char hex prefix)
 - Never edit an artifact. Derived files go in `derived/` with their own hashes.
+- Per-fetch `quarantine/<dir>/provenance.json` uses schema `metamorph/poc-artifact@1`;
+  dossier-root `poc-provenance.json` indexes all artifacts under `metamorph/poc-provenance@1`.
 - The dossier's `dossier.json` carries a manifest: artifact → hash → source → stage.
 
 ```json
 {"artifacts": [
-  {"path": "quarantine/2026-12-20T101500Z__acme-poc__a1b2c3/artifact",
-   "sha256": "9f2c...e1", "source": "https://...", "stage": "T",
+  {"path": "quarantine/2026-12-20T101500Z__acme-poc__a1b2c3d4/artifact",
+   "sha256": "a1b2c3d4...e1", "source": "https://...", "stage": "T",
    "fetched_at": "2026-12-20T10:15:00Z"}
 ]}
 ```
@@ -108,14 +110,14 @@ An honest negative saves the next operator a week.
 
 ```
 dossiers/<slug>/
-├── dossier.json
-├── 00-scope.md … novelty-dossier.md
-├── quarantine/                 # Stage T artifacts (immutable)
-├── builds/                     # vulnerable/fixed binaries + hashes
-├── lab/                        # compose file, harness, run scripts
+├── dossier.json                # manifest (metamorph/dossier@1)
+├── 00-scope.md … retro.md      # stage artifacts (M through H)
+├── quarantine/                 # Stage T artifacts (immutable: artifact, provenance.json, lint.txt)
+├── lab/                        # compose file, harness, reproducers, build scripts
 ├── evidence/                   # captured outputs, backtraces, pcaps
-├── disclosure/                 # reports, timeline, CVE JSON
-└── 90-regression/              # tests + detections
+├── disclosure/                 # advisory.md, vendor reports, timeline
+├── detection/                  # detection.md, Sigma / YARA rules (separate from regression)
+└── 90-regression/              # automated regression tests
 ```
 
 One directory, self-contained, tar-able for review. The manifest is the index; nothing

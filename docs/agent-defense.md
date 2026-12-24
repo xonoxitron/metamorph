@@ -97,11 +97,15 @@ use.
 
 ## 4. Score the session: `exposure`
 
-`metamorph exposure` computes classifier-style features - the same proxy-invariant
-per-request semantics (method/path/query classes, header coherence, UA families,
-cadence and burst statistics, novelty ratios) documented in
-`references/detection-model.md` - over a captured session or over the stealth plan,
-then reports every risk with its fix.
+`metamorph exposure` computes human-readable float mirrors of the classifier's
+proxy-invariant per-request semantics (method/path/query classes, header coherence, UA
+families, cadence and burst statistics over raw inter-event seconds `dt_s`, and novelty
+ratios) documented in `references/detection-model.md`, over a captured session or over the
+stealth plan, then reports every risk with its fix. Unlike the wire classifier's fixed-point
+`log2` interval encoding, `exposure` reports raw seconds and summary ratios directly for
+operator inspection; its `auth_ratio` tracks explicit `Authorization` or query-string
+credential usage, whereas the classifier's `auth_or_origin` flag also counts `Origin`
+headers.
 
 ```bash
 # audit a planned chain before contact
@@ -121,12 +125,12 @@ Proof-of-work interstitials are the designed machine-friendly path: solve honest
 replay the cookie with the same fingerprint.
 
 ```bash
-# solve from an interstitial challenge JSON
+# solve from an interstitial challenge JSON (or pass - to read stdin)
 metamorph pow --from-file challenge.json --out solution.json
-# solve inline
-metamorph pow --challenge "<randomData>" --difficulty 5
+# solve inline (default --nonce-format is decimal starting at 0; use hex if required)
+metamorph pow --challenge "<randomData>" --difficulty 5 --nonce-format decimal
 # verify a solution
-metamorph pow --challenge "<randomData>" --difficulty 5 --nonce <hex> --verify
+metamorph pow --challenge "<randomData>" --difficulty 5 --nonce <nonce> --verify
 ```
 
 Solution schema: `metamorph/pow-solution@1` (challenge, difficulty, nonce, digest,

@@ -5,42 +5,41 @@
 
 ## Session
 
-- Date:
-- Stage:
-- Target build:
-- Lenses applied:
-- Timebox:
+- Date: REPLACE
+- Stage: REPLACE
+- Target build: REPLACE
+- Lenses applied: REPLACE
+- Timebox: REPLACE
 
 ## Ideas
 
-| # | Lens | Prompt or provocation | Idea | Oracle | EV inputs (P, impact, reliability, cost) | Verdict |
+| # | Lens | Prompt or provocation | Idea | Oracle | EV inputs (P, impact, reliability, cost_hours) | Verdict |
 |---|---|---|---|---|---|---|
-| 1 |  |  |  |  |  | open |
-| 2 |  |  |  |  |  | killed |
+| 1 | REPLACE | REPLACE | REPLACE | REPLACE | REPLACE | open |
 
 ## Variant ladder
 
-- Original issue:
-- Exact-match query and result:
-- Generalization steps (one element at a time):
-- Stop point and noise ratio:
-- Candidates triaged:
+- Original issue: REPLACE
+- Exact-match query and result: REPLACE
+- Generalization steps (one element at a time): REPLACE
+- Stop point and noise ratio: REPLACE
+- Candidates triaged: REPLACE
 
 ## Inversions
 
-- Perfect fix:
-- Three ways it is incomplete:
-- Defender's best detection:
-- Why the exploit would fail:
+- Perfect fix: REPLACE
+- Three ways it is incomplete: REPLACE
+- Defender's best detection: REPLACE
+- Why the exploit would fail: REPLACE
 
 ## Promoted hypotheses
 
 | Hypothesis ID | Idea | Score | Next test |
 |---|---|---|---|
-|  |  |  |  |
+| REPLACE | REPLACE | REPLACE | REPLACE |
 
 ## Killed ideas and why
 
 | Idea | Kill reason | Reusable lesson |
 |---|---|---|
-|  |  |  |
+| REPLACE | REPLACE | REPLACE |

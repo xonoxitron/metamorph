@@ -38,21 +38,21 @@ rule REPLACE
 
 | Build / config | Matches? | Why | Distinguisher |
 |---|---|---|---|
-|  |  |  |  |
+| REPLACE | REPLACE | REPLACE | REPLACE |
 
 ## Patch verification
 
 | Question | Answer |
 |---|---|
-| Fix validates at the sink |  |
-| All callers covered |  |
-| Same invariant elsewhere |  |
-| Sibling parsers share the bug |  |
-| Regression test class-complete |  |
-| Residual risk |  |
+| Fix validates at the sink | REPLACE |
+| All callers covered | REPLACE |
+| Same invariant elsewhere | REPLACE |
+| Sibling parsers share the bug | REPLACE |
+| Regression test class-complete | REPLACE |
+| Residual risk | REPLACE |
 
 ## Regression test
 
 - Path: `90-regression/REPLACE`
-- Fails on vulnerable build: `<evidence>`
-- Passes on fixed build: `<evidence>`
+- Fails on vulnerable build: REPLACE
+- Passes on fixed build: REPLACE

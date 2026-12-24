@@ -186,9 +186,9 @@ flowchart LR
 | **E · Enumerate** | Which known CVEs land here? | `cve-map.json` | source, range, confidence per match; KEV sweep recorded |
 | **T · Trace** | What did public PoCs prove, and skip? | `poc-digest.md`, `poc-provenance.json` | SHA-256, URL, timestamp, lint |
 | **A · Analyze** | What is the root cause, where is the fix incomplete? | `root-cause.md` | falsifiable sentence + sink |
-| **M · Model** | What primitive does this give me? | `hypotheses.json` | input, check, oracle, mitigation map |
+| **M2 · Model** | What primitive does this give me? | `hypotheses.json` | input, check, oracle, mitigation map |
 | **O · Observe** | Does it work, reliably, from a clean snapshot? | `lab-validation.md` | reproducer + N-run reliability |
-| **R · Rule out** | Is it already known? | `novelty-dossier.md` | ≥6 queries, ≥3 sources, prior-art table |
+| **R · Rule out** | Is it already known? | `novelty-dossier.md` | ≥6 logged queries across ≥3 distinct sources (≥3 query families rubric), prior-art table |
 | **P · Prepare** | How is it delivered and disclosed? | `weaponization.md`, `cve-request.json` | burn list + CVE 5.1 |
 | **H · Harden** | What proves the fix, what detects the bug? | `detection/`, `90-regression/` | fails pre-patch, passes post-patch |
 
@@ -347,12 +347,16 @@ dossiers/<slug>/
 ├── memory.jsonl           # machine-readable lessons and dead ends
 ├── verifier-report.json   # adversarial verifier output
 ├── lab-validation.md      # reproducer, raw sanitizer output, rung, reliability
+├── lab/                   # reproducers, harnesses, lab scripts
+├── evidence/              # raw sanitizer/debugger captures and logs
 ├── novelty-dossier.md     # sweep log, nearest prior art, verdict + confidence
 ├── weaponization.md       # delivery, evasion, C2, persistence, ATT&CK, burn list
 ├── cve-request.json       # CVE 5.1
-├── disclosure/            # vendor report, advisory, timeline
-├── detection/             # Sigma / YARA
-└── 90-regression/         # tests that outlive the engagement
+├── disclosure/            # advisory.md, vendor report, timeline
+├── detection/             # detection.md, Sigma / YARA
+├── 90-regression/         # tests that outlive the engagement
+├── retro.md               # post-engagement retrospective
+└── quarantine/            # immutable fetched PoC artifacts (never executed)
 ```
 
 A dossier can end as an honest **negative**: "the CVE maps, the PoC reproduces, no variant
@@ -421,6 +425,14 @@ is the product:
 - **[`references/cloud-and-identity.md`](skills/metamorph/references/cloud-and-identity.md)**:
   AWS/Azure/GCP metadata and IAM paths, Entra ID and OAuth tradecraft, Kubernetes RBAC and
   node escape, SaaS token theft, cloud persistence, and the logging gaps to check first.
+- **[`references/critical-recipe.md`](skills/metamorph/references/critical-recipe.md)**:
+  the highest-payout exploit chains distilled into seven master recipes (SSRF to cloud
+  takeover, identity confusion, parse-and-evaluate pre-auth RCE, desync and cache
+  entanglement, appliance pre-auth chains, supply-chain and runner capture, AI-layer
+  frontier) plus chaining discipline.
+- **[`references/cve-crown-jewels.md`](skills/metamorph/references/cve-crown-jewels.md)**:
+  measured anatomy of 29,538 unauthenticated-remote critical CVEs from NVD: CWE rankings,
+  appliance/management-plane clusters, perfect-10.0 breakdown, and eleven archetype recipes.
 - **[`references/supply-chain-and-ci.md`](skills/metamorph/references/supply-chain-and-ci.md)**:
   dependency confusion and maintainer takeover, GitHub Actions and runner compromise, artifact
   and signing trust, update channels, and staged-rollout tradecraft.
@@ -485,13 +497,14 @@ survives review.
 | `trap-bypass <url>` | map a trap report onto the bypass playbook; per-kind technique, discipline, and success check |
 | `stealth <dir>` | stealth operating plan: coherent persona, shuffled behavior chain, entropy-checked cadence; `--check` validates |
 | `exposure` | score a session log or stealth plan with classifier-style features; per-risk detail and fix |
+| `pow` | solve or verify hashcash-style PoW challenges (`--from-file -`, `--nonce-format decimal\|hex`) |
 | `preflight <dossier>` | scan target URLs and write `trap-preflight.json` |
-| `sentinel-watch <config>` | poll repos for security-relevant commits and diff excerpts |
+| `sentinel-watch <config>` | poll repos for security-relevant commits and diff excerpts (`--out` writes report) |
 | `eval` | harness self-evaluation scorecard |
 | `audit <dir> [--min-score 90]` | weighted offensive-quality audit (rung, reliability, burn list, ATT&CK, novelty) |
-| `fetch <url> --out <dir>` | quarantined download + SHA-256 + provenance + lint |
+| `fetch <url> --out <dir>` | quarantined download + SHA-256 + provenance (`metamorph/poc-artifact@1`) + lint |
 | `lint <path>` | static PoC triage (`curl\|bash`, eval, miners, beacons, blobs) |
-| `query --purl/--cpe/--cve` | OSV / CVE.org lookup, cached and rate-limited |
+| `query --purl/--cve` | OSV / CVE.org lookup with on-disk TTL cache |
 | `render <dir> --template <name>` | render CVE 5.1 / advisory from the manifest |
 | `score <dir>` | stage-completeness and confidence summary |
 | `kev` | query the CISA KEV catalog; `--related <CVE>` expands to adjacent targets |
@@ -502,13 +515,14 @@ No dependencies. Python 3.9+. Network responses cached under `~/.cache/metamorph
 
 ## Quality bar
 
-- **82 unit tests**, network mocked, every gate tested to fail closed.
+- **Comprehensive stdlib unittest suite (84+ tests)**, network mocked, every gate tested to fail closed.
 - **16 strict gates** on the example dossier, plus `audit` at **100/100**.
 - **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
   table integrity, relative links, secret scan, version consistency.
 - **Real lab evidence**: ASan stack-buffer-overflow, ret2win to a controlled address,
   20/20 reliability on a clean build, regression proving the fix.
-- **CI**: Python 3.9 smoke + 3.12 full, toy-lab regression, dossier gates, audit, self-eval.
+- **CI**: Python 3.9-3.13 matrix + macOS, linting (`ruff`, `mypy`, `shellcheck`), toy-lab
+  regression, dossier gates, audit, verify, and self-eval (`--min-score 100`).
 
 Run it yourself:
 
@@ -528,9 +542,9 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 .
 ├── skills/metamorph/
 │   ├── SKILL.md                  # loop, hard rules, stage checklists, model fit
-│   ├── references/               # 31 deep playbooks (the product)
+│   ├── references/               # 33 deep playbooks (the product)
 │   ├── assets/templates/         # 16 dossier templates
-│   └── scripts/metamorph.py      # stdlib CLI: doctor/init/validate/status/next/run/orchestrate/variant/distill/evolve/eval/audit/fetch/lint/query/render/score/kev/trap/trap-bypass/stealth/exposure/pow/preflight/sentinel-watch
+│   └── scripts/metamorph.py      # stdlib CLI launcher + metamorph_lib/ package
 ├── examples/toy-lab/             # synthetic target + fully worked dossier
 ├── docs/
 │   ├── bootstrap.md              # providers, models, install, troubleshooting
@@ -545,7 +559,7 @@ python skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 │   ├── logo.png                  # primary logo (512 px, transparent)
 │   ├── logo-1024.png             # high-res master for releases/social
 │   └── banner.svg                # wordmark banner
-├── tests/                        # 82 unit tests + repo/secret/link checks
+├── tests/                        # stdlib unittest suite (84+ tests) + repo/secret/link checks
 └── .github/workflows/ci.yml      # tests, checks, regression, gates, audit
 ```
 

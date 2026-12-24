@@ -183,18 +183,24 @@ preconditions, more of the target's own machinery doing the work.
 
 ## 7. Scoring ideas
 
+CLI formula (`metamorph hypotheses` over `hypotheses.json`):
+
 ```
-EV = P(primitive) * impact * reliability / cost
+EV = probability * impact * reliability / cost_hours
 ```
+
+where `probability` and `reliability` are in `[0, 1]`, `impact` is `1-5`, and `cost_hours > 0`
+(lower cost yields higher EV). For rapid whiteboard triage on a `1 / 3 / 5` ordinal scale:
 
 | Factor | 1 | 3 | 5 |
 |---|---|---|---|
 | P(primitive) | speculative | plausible on this build | proven on a sibling |
 | Impact | DoS | local root or data | pre-auth RCE or fleet |
 | Reliability | race, unknown | measured medium | measured high |
-| Cost | weeks | days | hours |
+| Cost (divisor) | hours | days | weeks |
 
-Record the factors, not just the score. A score without inputs is a mood.
+Record the inputs (`probability`, `impact`, `reliability`, `cost_hours`), not just the score.
+A score without inputs is a mood.
 
 ---
 

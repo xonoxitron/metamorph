@@ -11,7 +11,7 @@ You can win (1) and lose (2) with a sloppy dossier. You cannot win (2) without (
 
 ## 1. The duplicate sweep (Stage R)
 
-### Corpus (minimum six sources, three query families)
+### Corpus (CLI gate: ≥6 logged queries across ≥3 distinct sources; ≥3 query families rubric)
 
 | # | Source | What it catches |
 |---|---|---|
@@ -100,6 +100,8 @@ costs weeks.
 
 ```json
 {
+  "dataType": "CVE_RECORD",
+  "dataVersion": "5.1",
   "cveMetadata": {
     "cveId": "CVE-2026-XXXXX",
     "assignerOrgId": "<cna-org-uuid>",

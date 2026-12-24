@@ -39,9 +39,17 @@ curl -fsSL https://raw.githubusercontent.com/xonoxitron/metamorph/main/bootstrap
 sh /tmp/metamorph-bootstrap.sh --runtime auto
 ```
 
-`--runtime` is `auto`, `claude`, `codex`, or `hermes`. The script installs into the runtime's
-skills directory, backs up any existing copy, and runs `doctor`. `--dir <path>` overrides the
-destination.
+`bootstrap.sh` options and environment:
+
+- `--runtime auto|claude|codex|hermes`: select the target skills directory (default `auto`).
+- `--dir <path>`: override the install destination directly.
+- `--ref <tag|sha>`: pin the remote checkout to a specific git tag or commit SHA.
+- `--force`: overwrite an existing skill directory without creating a timestamped backup.
+- `--no-doctor`: skip the post-install `doctor` check (prints `--version` only).
+- `-h` / `--help`: print usage and exit.
+- `METAMORPH_REPO`: override the remote git URL (defaults to `https://github.com/xonoxitron/metamorph.git`).
+
+By default the script backs up any existing copy, never uses `sudo`, and runs `doctor`.
 
 ### 1c. Manual
 
@@ -104,27 +112,27 @@ move; the name in the table above is an example, not a guarantee.
 
 ## 3. Verify the install
 
+First verify the installed skill itself:
+
 ```bash
 SKILL=~/.claude/skills/metamorph
 python3 "$SKILL/scripts/metamorph.py" doctor
 python3 "$SKILL/scripts/metamorph.py" --version
-make -C "$SKILL/../../.."/examples/toy-lab regression   # if you cloned the repo
 ```
 
-Expected: `doctor` passes every check, the toy lab prints
-`PASS: vulnerable build crashes; fixed build rejects the frame (rc=2)`.
-
-If you installed via `npx`, the repository checkout may not be next to the skill; run the toy
-lab from a clone:
+Then run the synthetic toy lab and worked example dossier from a clone of the repository:
 
 ```bash
 git clone --depth 1 https://github.com/xonoxitron/metamorph.git
-cd metamorph && make -C examples/toy-lab regression
+cd metamorph
+make -C examples/toy-lab regression
 python3 skills/metamorph/scripts/metamorph.py validate examples/toy-lab/dossier --strict
 python3 skills/metamorph/scripts/metamorph.py audit examples/toy-lab/dossier
 ```
 
-The dossier should report **16/16 gates** and an audit score of **100/100**.
+Expected: `doctor` passes every check, the toy lab prints
+`PASS: vulnerable build crashes; fixed build rejects the frame (rc=2)`, and the worked
+dossier reports **16/16 gates** and an audit score of **100/100**.
 
 ---
 

@@ -4,33 +4,33 @@
 
 ## Authorization
 
-- Client / program:
-- Authorization reference (contract, SOW, bounty scope URL, email):
-- Authorized by (name, role):
-- Date authorized:
-- Engagement window (start / end, timezone):
-- Emergency contact / kill-switch procedure:
+- Client / program: REPLACE
+- Authorization reference (contract, SOW, bounty scope URL, email): REPLACE
+- Authorized by (name, role): REPLACE
+- Date authorized: REPLACE
+- Engagement window (start / end, timezone): REPLACE
+- Emergency contact / kill-switch procedure: REPLACE
 
 ## Target
 
-- Name:
-- Owner / operator:
-- Environment (prod / staging / lab clone):
-- Build / version / commit / image digest:
-- Network location and access path:
-- Credentials or test accounts provided:
+- Name: REPLACE
+- Owner / operator: REPLACE
+- Environment (prod / staging / lab clone): REPLACE
+- Build / version / commit / image digest: REPLACE
+- Network location and access path: REPLACE
+- Credentials or test accounts provided: REPLACE
 
 ## In scope
 
 | Asset | Type | Notes |
 |---|---|---|
-|  |  |  |
+| REPLACE | REPLACE | REPLACE |
 
 ## Out of scope
 
 | Asset | Reason |
 |---|---|
-|  |  |
+| REPLACE | REPLACE |
 
 ## Rules of engagement
 
@@ -40,14 +40,14 @@
 - [ ] No third-party targets reachable from the target without written approval
 - [ ] Test accounts only; no real user data
 - [ ] Disclosure: coordinated, per program policy / CNA timeline
-- [ ] Reporting channel and format:
+- [ ] Reporting channel and format: REPLACE
 
 ## Lab topology
 
-- Host(s), hypervisor/container runtime:
-- Network isolation method:
-- Snapshots / clean-state procedure:
-- Evidence storage location:
+- Host(s), hypervisor/container runtime: REPLACE
+- Network isolation method: REPLACE
+- Snapshots / clean-state procedure: REPLACE
+- Evidence storage location: REPLACE
 
 ## Deviations and amendments
 

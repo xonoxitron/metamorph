@@ -2,50 +2,47 @@
 
 ## Statement
 
-> `<component> <version>` trusts `<attacker-controlled field>` without enforcing `<invariant>`.
-> At `<file>:<line>` (or `<function>+0x<offset>`), `<operation>` uses it as `<length|index|tag|state>`,
-> producing `<primitive>` when `<condition>`.
+> REPLACE: `<component> <version>` trusts `<attacker-controlled field>` without enforcing
+> `<invariant>`. At `<file>:<line>` (or `<function>+0x<offset>`), `<operation>` uses it as
+> `<length|index|tag|state>`, producing `<primitive>` when `<condition>`.
 
 ## Evidence
 
-- Vulnerable build: `<hash>`, source: `<tag/commit/url>`
-- Fixed build: `<hash>`, source: `<tag/commit/url>`
-- Fix commit: `<hash>`, `<message>`
-- Diff reference: `<file(s), hunk range(s)>`
+- Vulnerable build: REPLACE (hash, tag/commit/url)
+- Fixed build: REPLACE (hash, tag/commit/url)
+- Fix commit: REPLACE (hash, message)
+- Diff reference: REPLACE (file(s), hunk range(s))
 
 ## Annotated diff
 
 ```diff
--  memcpy(frame->data, in + 2, frame->len);
-+  if (frame->len > sizeof(frame->data)) return -1;
-+  memcpy(frame->data, in + 2, frame->len);
+-  REPLACE: vulnerable hunk
++  REPLACE: fixed hunk
 ```
 
-Why it matters: `<one paragraph: the invariant, the check that was missing, why the check is
-sufficient or not>`
+Why it matters: REPLACE (<one paragraph: the invariant, the check that was missing, why the
+check is sufficient or not>).
 
 ## Sink trace
 
 | Step | Location | Transformation | Attacker control |
 |---|---|---|---|
-| 1 | `parser.c:104` | length = `in[0]<<8 \| in[1]` | full |
-| 2 | `parser.c:108` | bounds check on `n - 2` only | n/a |
-| 3 | `parser.c:112` | `memcpy(dst, src, len)` into 256-byte buffer | full |
+| 1 | REPLACE | REPLACE | REPLACE |
 
 ## Incomplete-fix analysis
 
-- Sibling call sites:
-- Other entry points into the same parser:
-- Other widths / directions:
-- Forks and downstream copies:
-- Verdict: `<instance-only | class-complete | unknown>`
+- Sibling call sites: REPLACE
+- Other entry points into the same parser: REPLACE
+- Other widths / directions: REPLACE
+- Forks and downstream copies: REPLACE
+- Verdict: REPLACE (instance-only | class-complete | unknown)
 
 ## Variant candidates
 
 | Location | Same invariant? | Reason to believe | Status |
 |---|---|---|---|
-|  |  |  |  |
+| REPLACE | REPLACE | REPLACE | REPLACE |
 
 ## Confidence
 
-`high | medium | low`, `<reason>`. What would change it: `<test>`.
+REPLACE (high | medium | low), reason: REPLACE. What would change it: REPLACE.

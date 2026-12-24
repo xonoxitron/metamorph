@@ -56,8 +56,9 @@ privilege escalation → full account**.
    `gopher://`, suffix tricks where validation is ends-with (`?x=.yaml`).
 3. Harvest credentials: IMDSv1 is one unauthenticated GET to the security-credentials
    path; IMDSv2 needs a `PUT` token first - reachable if the primitive can send
-   headers or a method. GCP wants `Metadata-Flavor: true`; Azure wants
-   `Metadata: true`. Collect user-data and instance identity too.
+   headers or a method. GCP wants `Metadata-Flavor: Google`; Azure wants
+   `Metadata: true`. Collect user-data and instance identity too (full cloud IMDS/IAM
+   paths: `cloud-and-identity.md`).
 4. Assume and escalate with the IAM matrix: `iam:CreateUser` + `AttachUserPolicy`
    (persistent admin), `iam:PassRole` + `lambda:*` or `ec2:RunInstances` (RCE in
    elevated context), `sts:AssumeRole` (lateral hops), `secretsmanager:GetSecretValue`
@@ -209,6 +210,9 @@ roughly tenfold, while duplicate-risk collapses.
    beats ten proofs of the same link.
 5. Stop at the proof of control: post-exploitation beyond demonstrating impact is
    report material, not dwell time.
+
+(Full per-protocol mechanics for JWT/SAML/OAuth, deserialization, and HTTP/2 desync live
+in `pre-auth-rce.md`; this playbook holds the order of battle and chaining discipline.)
 
 ## 9. The one-page order of battle
 

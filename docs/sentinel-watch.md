@@ -20,18 +20,22 @@ It is generic. Point it at any perimeter, proxy, WAF, honeypot, or agent gateway
       "repo": "owner/perimeter",
       "baseline": null,
       "keywords": ["trap", "canary", "fingerprint", "maze", "waf", "vlm", "ssh",
-                   "discovery", "honeypot", "policy", "probe", "deception"]
+                   "discovery", "honeypot", "policy", "probe", "deception",
+                   "sentinel", "behavioral", "sidecar", "verdict"]
     }
   ]
 }
 ```
 
 `baseline` is the last reviewed commit SHA. `null` means initialize on the next run.
-`keywords` is optional; the default list is the same set.
+`keywords` is optional; when omitted, the CLI uses the same canonical 16-keyword
+`SENTINEL_KEYWORDS` list shown above.
 
 Per-repo entries also accept an `enabled` flag. A paused entry (`"enabled": false`) is
-skipped by both the scan loop and `--init`, and its baseline is preserved verbatim - the
-resume procedure is to flip the flag back and re-run `--init`:
+skipped by both the scan loop and `--init`, and its baseline is preserved verbatim. When
+resuming a paused repo, set `"enabled": true` and either run `--check` / `--apply` to inspect
+drift since the preserved baseline, or run `--init --force` to reset the baseline to the
+current HEAD (`--init` without `--force` leaves any non-null baseline untouched):
 
 ```json
 {
@@ -60,10 +64,10 @@ vanished upstream can be kept outside the repository for offline analysis.
 ## 2. Commands
 
 ```bash
-# Initialize baselines without reporting history
+# Initialize baselines without reporting history (--init --force resets existing baselines)
 metamorph sentinel-watch sentinel-watch.json --init
 
-# Check for new security-relevant commits; exit 1 on hits
+# Check for new security-relevant commits; exit 1 on hits; --out writes the JSON report
 metamorph sentinel-watch sentinel-watch.json --check --out sentinel-watch-report.json
 
 # Apply the newest baseline after review

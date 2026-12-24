@@ -36,10 +36,9 @@ The defensive stack is inventoried before the application is:
 
 With the reversed model as the map, the seams are mechanical:
 
-- **Window fragmentation**: verdicts only fire on completed windows (minimum event
-  count, evaluated on a stride). Keep every visit under the window threshold; a
-  campaign of short spaced visits never completes a scored window. The stealth
-  planner's window budget encodes exactly this.
+- **Window fragmentation**: keep each visit below the minimum scored window (see
+  `sentinel-evasion.md` §2.3 and `stealth`'s window budget) so short spaced visits never
+  complete a scored window.
 - **Cooldown shadows**: after a verdict, a window sits in cooldown (tens of seconds
   class). Activity in the cooldown shadow is not re-scored; dense-but-bounded work
   immediately after a benign window close rides the gap. Do not confuse this with

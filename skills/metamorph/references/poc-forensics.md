@@ -9,19 +9,22 @@ The operator's rule: **download, hash, read, rebuild, never execute the original
 
 ```
 quarantine/
-├── 2026-12-20T101500Z__acme-poc-github__a1b2c3/
-│   ├── artifact          # exact bytes as downloaded, extension preserved
-│   ├── provenance.json   # URL, final URL, status, headers, SHA-256, size, time
+├── 2026-12-20T101500Z__acme-poc-github__a1b2c3d4/
+│   ├── artifact          # exact bytes as downloaded (literal filename "artifact")
+│   ├── provenance.json   # per-fetch metadata (schema: metamorph/poc-artifact@1)
 │   ├── lint.txt          # static triage findings
-│   └── notes.md          # what it claims, what it actually does
+│   └── notes.md          # operator notes: what it claims vs. actually does
 ```
 
 Every entry is immutable. Corrections go in `notes.md`, never by overwriting the artifact.
 
 `metamorph fetch <url> --out quarantine/` produces the above:
 - follows redirects, records the final URL (redirect chains are a classic bait-and-switch);
-- stores SHA-256, byte size, content type, server, date header;
-- runs the static lint and writes `lint.txt`.
+- names the directory `<stamp>__<slug>__<sha256[:8]>/` and writes raw bytes to `artifact`;
+- stores SHA-256, byte size, `content_type`, and `http_status` in `provenance.json`
+  (`schema: "metamorph/poc-artifact@1"`), distinct from the dossier-root index
+  `poc-provenance.json` (`schema: "metamorph/poc-provenance@1"`);
+- runs the static lint and writes `lint.txt` (pass `--max-bytes` to cap download size).
 
 ---
 
@@ -74,22 +77,33 @@ Never extract into a directory that contains your tools.
 
 ## 3. Provenance record
 
+Per-fetch `quarantine/<dir>/provenance.json` (`metamorph/poc-artifact@1`):
+
 ```json
 {
-  "artifact": "artifact",
-  "sha256": "9f2c...",
+  "schema": "metamorph/poc-artifact@1",
+  "name": "acme-poc",
+  "path": "quarantine/2026-12-20T101500Z__acme-poc__a1b2c3d4/artifact",
+  "sha256": "a1b2c3d4...",
   "size": 18422,
   "source_url": "https://github.com/x/y/raw/main/poc.py",
   "final_url": "https://raw.githubusercontent.com/x/y/main/poc.py",
   "fetched_at": "2026-12-20T10:15:00Z",
   "content_type": "text/plain",
   "http_status": 200,
-  "lint": {"verdict": "suspicious", "findings": ["base64_blob", "requests.post"]},
   "license": "unknown",
-  "claims": "RCE on acme-gw 4.2.1 via /api/import",
-  "actually_does": "triggers OOB read in parser; crash only, no control"
+  "lint": {
+    "verdict": "suspicious",
+    "findings": [
+      {"rule": "base64_blob", "severity": "medium", "line": 42, "sample": "TVqQAAM..."}
+    ]
+  }
 }
 ```
+
+Summarize all harvested entries into the dossier-root index `poc-provenance.json`
+(`schema: "metamorph/poc-provenance@1"`, `{"schema": ..., "artifacts": [...]}`), adding
+`claims`, `actually_does`, `trigger_constraints`, `iocs`, and `rebuild` notes per entry.
 
 ---
 
@@ -118,7 +132,7 @@ Never extract into a directory that contains your tools.
 | "works on latest" | works on the version in the README from two years ago |
 
 Your value is the gap. Write it down explicitly in `poc-digest.md` under **"what it leaves
-on the table"**, that sentence drives Stage M.
+on the table"**, that sentence drives Stage M2.
 
 ---
 

@@ -61,11 +61,12 @@ reliability number.
   them and write what each proves and misses. Never execute them on the host.
 - A: diff vulnerable vs fixed. Write the one-sentence root cause with file:line. Assume
   the fix is incomplete and sweep for variants.
-- M: state hypotheses with input, check, oracle, primitive class, mitigation map, strategy.
+- M2: state hypotheses with input, check, oracle, primitive class, mitigation map, strategy.
 - O: build the lab, run under sanitizers, prove the primitive, execute the strategy, measure
   N>=20 from a clean snapshot. Capture raw output.
-- R: run the duplicate sweep (>=6 sources, >=3 query families), build the nearest-prior-art
-  table, assign duplicate/variant/novel + confidence.
+- R: run the duplicate sweep (>=6 logged queries across >=3 distinct sources, with >=3 query
+  families as qualitative rubric), build the nearest-prior-art table, assign
+  duplicate/variant/novel + confidence.
 - P: CVE 5.1 request + vendor report + advisory + timeline. If this is a weapon-track
   engagement, fill weaponization.md including ATT&CK and burn list.
 - H: regression test, Sigma/YARA, patch completeness verdict, retro.

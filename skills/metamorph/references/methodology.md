@@ -1,8 +1,9 @@
 # Methodology: the operator playbook
 
-This is the long-form companion to `SKILL.md`. It covers how each stage is actually run:
-inputs, moves, decision points, timeboxes, kill criteria, and the artifacts that survive an
-engagement.
+This is the long-form companion to `SKILL.md` (pair with `agi-operator.md` for cognitive
+principles and `evidence-standard.md` for chain-of-custody rules). It covers how each stage
+is actually run: inputs, moves, decision points, timeboxes, kill criteria, and the artifacts
+that survive an engagement.
 
 Timeboxes assume a focused operator with lab access. Scale them, but keep the ratio: recon
 and intel are cheap; analysis is where the money is; validation is where you find out you
@@ -14,7 +15,7 @@ were wrong.
 | E · Enumerate | 1-3 h | no components resolvable to a version |
 | T · Trace | 2-8 h | no public PoC and no patch obtainable |
 | A · Analyze | 4-16 h | patch diff yields no security-relevant change |
-| M · Model | 2-4 h | no plausible primitive or oracle |
+| M2 · Model | 2-4 h | no plausible primitive or oracle |
 | O · Observe | 4-24 h | reproducer will not stabilize after two rebuilds |
 | R · Rule out | 2-6 h | not applicable (always completes; negative is valid) |
 | P · Prepare | 2-8 h | n/a |
@@ -25,6 +26,9 @@ were wrong.
 ## Stage M · Map
 
 **Goal:** an inventory precise enough that "known CVE" becomes a computable question.
+See `target-profiling.md` for per-class surface recipes, `lateral-thinking.md` for the
+initial lens pass, and `commercial-parity.md` / `agentic-deception.md` before probing
+defended HTTP perimeters.
 
 ### Moves
 
@@ -57,10 +61,13 @@ were wrong.
 
 ```json
 {
-  "target": {"name": "...", "build": "...", "evidence": ["sha256:...", "header:..."]},
-  "components": [{"name": "...", "version": "...", "purl": "...", "cpe": "...", "source": "..."}],
-  "surfaces": [{"kind": "http", "endpoint": "/api/x", "auth": "none", "inputs": ["json.body"]}],
-  "invariants": [{"surface": "/api/x", "assumption": "len <= 4096", "evidence": "..."}]
+  "schema": "metamorph/target-map@1",
+  "target": {"name": "...", "build": "...", "environment": "lab", "evidence": ["sha256:..."]},
+  "components": [{"name": "...", "version": "...", "purl": "...", "cpe": "...", "source": "...", "confidence": "high"}],
+  "surfaces": [{"kind": "http", "base_url": "https://...", "endpoint": "/api/x", "auth": "none", "inputs": ["json.body"], "parser": "...", "reachability": "pre-auth network"}],
+  "invariants": [{"surface": "/api/x", "assumption": "len <= 4096", "evidence": "..."}],
+  "mitigations": {"aslr": true, "pie": true, "canary": true, "nx": true, "relro": "full"},
+  "notes": []
 }
 ```
 
@@ -79,6 +86,8 @@ were wrong.
 ## Stage E · Enumerate
 
 **Goal:** the complete known-CVE set that touches this build, with ranges and confidence.
+See `vulnerability-intel.md` for API queries and `cve-crown-jewels.md` for high-density
+unauth-remote CWE and product-cluster priors.
 
 ### Moves
 
@@ -108,7 +117,8 @@ were wrong.
 ## Stage T · Trace
 
 **Goal:** every public artifact that touches the vulnerability, quarantined, hashed, and
-summarized for what it proves and what it omits.
+summarized for what it proves and what it omits. See `poc-forensics.md` for quarantine,
+linting, IOC extraction, and rebuild discipline.
 
 ### Moves
 
@@ -138,7 +148,8 @@ believed, and belief is where variants hide.
 ## Stage A · Analyze
 
 **Goal:** the root cause as a falsifiable sentence, plus the incomplete-fix and variant
-sweep.
+sweep. See `patch-diffing.md` for source/binary diff recipes and `lateral-thinking.md` for
+the variant ladder.
 
 ### Moves
 
@@ -172,7 +183,7 @@ sweep.
 
 ---
 
-## Stage M · Model
+## Stage M2 · Model
 
 **Goal:** a testable hypothesis with a primitive and an oracle.
 
@@ -204,7 +215,8 @@ why, move to the next surface. A crash-only bug is still a valid CVE, just not a
 
 ## Stage O · Observe
 
-**Goal:** prove it, from a clean snapshot, with numbers.
+**Goal:** prove it, from a clean snapshot, with numbers. See `lab-and-harness.md` for
+isolation, sanitizers, and fuzz harnesses, and `evidence-standard.md` for E1-E4 tiers.
 
 ### Moves
 
@@ -255,7 +267,8 @@ otherwise MITRE), vendor report with reproducer, advisory draft, timeline with e
 
 **Weapon track (authorized engagements only):** delivery vector, loader chain, evasion notes,
 C2 integration, persistence, privilege path, ATT&CK mapping, and the burn list. See
-`weaponization-and-opsec.md`.
+`weaponization-and-opsec.md` for packaging, `edr-evasion.md` for sensor validation, and
+`apt-tradecraft.md` for campaign TTP selection.
 
 The rule: **declare the detection surface**. An exploit without a burn list is a liability.
 
@@ -269,7 +282,8 @@ the class.
 - Regression test built from the minimal reproducer; fails pre-patch, passes post-patch.
 - Sigma/YARA rules with false-positive analysis (see `detection-and-hardening.md`).
 - Patch completeness verdict: does the fix close the instance or the class?
-- Retro: what the loop missed, which query would have found it faster, what to try next.
+- Retro: what the loop missed, which query would have found it faster, what to try next
+  (run the anti-drift distill cycle per `self-evolution.md`).
 
 ---
 
@@ -285,11 +299,13 @@ because it is almost working.
 
 ## Multi-operator splitting
 
-Parallelize by **surface or component**, not by stage, and keep a shared artifact store:
+For human teams sharing a dossier manually, parallelize by **surface or component** rather
+than racing on the same artifact:
 - Operator A: network parsers / protocol state machines
 - Operator B: file/import formats
 - Operator C: authz and identity flows
 - Operator D: binary diffing of the fixed build
 
-Every operator writes the same artifacts, same hashes, same gates. Nothing enters the
-shared store without provenance.
+For automated agent pools, `orchestrate swarm` parallelizes by **role and stage cluster**
+under explicit per-stage leases (see `multi-agent.md`). Both modes share one dossier, one
+evidence standard, and one set of gates; nothing enters the store without provenance.

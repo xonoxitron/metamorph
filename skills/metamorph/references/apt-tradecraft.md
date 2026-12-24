@@ -184,20 +184,12 @@ They are expected traffic and often exempt from east-west controls.
 
 ---
 
-## 11. Command and control
+## 11. Command and control (campaign selection)
 
-| Property | Guidance |
-|---|---|
-| Transport | HTTPS to a domain that matches the target's traffic profile |
-| Profile | mimic a real app: paths, headers, user-agent, TLS fingerprint |
-| Beacon | jitter 20-40%, sleep >= 60 s for long-haul |
-| Channels | one primary, one fallback; do not add new egress families mid-op |
-| Tasking | signed/encrypted, replay-protected |
-| Topology | star for simplicity, P2P/mesh for resilience |
-| Redirectors | separate C2 from infrastructure; rotate independently |
-| Kill switch | a task that removes artifacts, clears logs, and exits |
-
-Default framework profiles are signatures. Customize or stay home.
+Profile engineering (HTTPS cover profile, jitter/sleep bounds, tasking crypto, kill switch)
+and attribution/redirector hygiene are owned by `weaponization-and-opsec.md` (§6, §11). At
+the campaign layer, choose topology (star vs. P2P/mesh for segmented enclaves) and match
+egress protocol to the archetype's dwell window (no new egress families mid-op).
 
 ---
 
@@ -222,13 +214,10 @@ actually collects, and which gaps are normal.
 
 ## 13. Infrastructure and attribution
 
-- Separate infrastructure per engagement; never reuse a C2 domain across clients.
-- Domain age, reputation, and certificate consistency matter.
-- Redirectors in front of the C2; no direct listener exposure.
-- VPS provider and region should match the cover story.
-- Keep operator infrastructure and client infrastructure disjoint.
-- Log egress from the victim side: what the NDR would have seen.
-- Attribution is a subtraction problem: every reused artifact removes a candidate actor.
+Keep engagement infrastructure disjoint per client, place redirectors in front of listeners,
+and align VPS region/ASN with the cover story. Full infrastructure hygiene and burn-list
+controls live in `weaponization-and-opsec.md` (§10-11); sensor evasion validation lives in
+`edr-evasion.md`.
 
 ---
 
@@ -262,7 +251,7 @@ an espionage actor cannot.
 
 ---
 
-## 16. Operator checklist
+## 16. APT Campaign Checklist
 
 - [ ] Objective and crown jewel defined before access.
 - [ ] Access vector chosen for detection density, not just success rate.

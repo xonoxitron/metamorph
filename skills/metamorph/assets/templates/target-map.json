@@ -19,6 +19,7 @@
   "surfaces": [
     {
       "kind": "http",
+      "base_url": "https://REPLACE",
       "endpoint": "/REPLACE",
       "auth": "none",
       "inputs": ["REPLACE"],

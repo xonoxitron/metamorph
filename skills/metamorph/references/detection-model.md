@@ -4,9 +4,9 @@ Modern perimeters no longer block on signatures; they score sessions with a comp
 neural classifier over proxy-invariant features. This reference is the ground-truth
 model such a classifier implements, reconstructed from first principles so an operator
 knows exactly what is measured, what is ignored, and where the decision thresholds sit.
-Metamorph implements the same feature semantics agent-side: `exposure --log` scores a
-real session with it, `exposure --plan` scores a stealth plan before first contact, and
-the stealth behavior chain exists to satisfy its cadence statistics.
+Metamorph mirrors these semantics agent-side in human-readable floating-point form:
+`exposure --log` scores a real session, `exposure --plan` audits a stealth plan before
+first contact, and the stealth behavior chain satisfies its cadence statistics.
 
 ## 1. Pipeline shape
 
@@ -164,7 +164,10 @@ agent:
 | status flags (5-7) | two 4xx per host, then bail; never probe 404 dictionaries through a scored session |
 | novelty (28, summary) | allow revisits; a session that only mints new paths scores as a crawler |
 
-`exposure --log session.jsonl` computes this exact feature set over a captured session
-and lists every rule that fires with its fix; `exposure --plan stealth-plan.json` runs
-the same audit over the planned chain so the plan is corrected before the first packet
-leaves.
+`exposure --log session.jsonl` computes a human-readable float mirror of these semantics
+over a captured session (raw inter-event seconds `dt_s` and 19 summary keys rather than
+the wire classifier's fixed-point `log2` encoding and acceleration deltas, plus `auth_ratio`
+tracking explicit `Authorization` / query-string credentials while the classifier's
+`auth_or_origin` also scores `Origin` = 1) and lists every risk that fires with its fix.
+`exposure --plan stealth-plan.json` runs the same audit over the planned chain before the
+first packet leaves.

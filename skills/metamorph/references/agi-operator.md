@@ -104,18 +104,18 @@ document is the mandate. A campaign that breaks scope is a failed campaign.
 The strongest configuration is not one model thinking longer. It is several roles with
 different objectives and a shared evidence bus:
 
-| Role | Objective | Output |
-|---|---|---|
-| Planner | choose targets and sequence | campaign plan, priority queue |
-| Explorer | map surfaces and invariants | target map, reachability notes |
-| Intel | KEV/CVE/EPSS/vendor corpus | cve-map, adjacency graph |
-| Analyst | diff and root cause | root-cause.md |
-| Exploiter | primitive and chain | lab-validation.md |
-| Reviewer | reject weak claims | offensive-qa verdict |
-| Scribe | keep the dossier consistent | artifacts, hashes, timeline |
+| Role | Stages | Objective | Output |
+|---|---|---|---|
+| `planner` | M, R | scope, target map, novelty sweep, campaign queue | `00-scope.md`, `target-map.json`, `novelty-dossier.md` |
+| `intel` | E | KEV/CVE/EPSS/vendor corpus and adjacency graph | `cve-map.json` |
+| `tracer` | T | PoC harvest, quarantine, hashing, static triage | `poc-digest.md`, `poc-provenance.json` |
+| `analyst` | A, M2 | patch diff, root cause, hypotheses, typed chain | `root-cause.md`, `hypotheses.json`, `chain.json` |
+| `exploiter` | O | lab reproducer, primitive, reliability N≥20 | `lab-validation.md`, `evidence/` |
+| `scribe` | P, H | disclosure, weapon track, detections, regression | `cve-request.json`, `weaponization.md`, `detection/`, `90-regression/` |
+| `verifier` | veto | hostile review; rejects weak claims, never writes findings | `verifier-report.json` |
 
-Rules: one artifact store, one evidence standard, no role writes outside its stage without
-review. The reviewer must be able to reject the exploiter's claim.
+Rules: one artifact store, one evidence standard, one lease per stage (see `multi-agent.md`).
+The `verifier` must be able to reject the `exploiter`'s claim independently.
 
 ---
 
@@ -213,7 +213,7 @@ The metric is **defensible CVEs per unit of effort**, not crashes per hour.
 
 ---
 
-## 12. Operator checklist
+## 12. AGI Operator Checklist
 
 - [ ] Objective and success criteria written before touching the target.
 - [ ] Pre-auth path mapped and tested without credentials.

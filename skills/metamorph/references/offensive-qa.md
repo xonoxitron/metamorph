@@ -1,8 +1,15 @@
 # Offensive QA: the adversarial review
 
 Stage H hardens the target. This file hardens **the dossier**. Run it as a hostile reviewer
-who is paid to find the claim you cannot defend. It is stricter than `validate` and aligns
-with `metamorph audit` (score ≥ 90 to ship).
+who is paid to find the claim you cannot defend. It is a **manual qualitative rubric**
+complementary to the automated CLI gates (`validate --strict`) and `metamorph audit`
+(score ≥ 90 to ship).
+
+Automated `metamorph audit` (100 points) weights nine mechanical checks: authorization (10),
+root cause (10), primitive named (10), exploit rung ≥ 2 (15), reliability N ≥ 20 (15),
+burn list (10), ATT&CK map (10), detections (10), and novelty sweep (10). The manual
+weights below cover qualitative depth (mapping, PoC forensics, disclosure quality, and
+operator rigor) that static checks cannot grade alone.
 
 The reviewer's default verdict is **REJECT**. A claim survives only with evidence that can be
 re-run without you in the room.
@@ -77,7 +84,7 @@ re-run without you in the room.
 
 ## 6. Novelty (10)
 
-- [ ] ≥ 6 logged queries across ≥ 3 source families, each timestamped.
+- [ ] ≥ 6 logged queries across ≥ 3 distinct sources (and ≥ 3 query families as qualitative rubric), each timestamped.
 - [ ] Nearest-prior-art table names the closest CVE/commit and why it differs.
 - [ ] Duplicate / variant / novel is stated with confidence and reason.
 - [ ] Vendor advisories, distro trackers, and commit history were searched, not just feeds.

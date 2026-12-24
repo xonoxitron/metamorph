@@ -56,8 +56,9 @@ Every handoff has five fields:
 | evidence | path to the artifact or log that proves it |
 | open questions | the one thing the next role must resolve |
 
-`orchestrate handoff` appends it to `handoffs.jsonl` and to the orchestration manifest. A
-handoff without an evidence path is a rumor.
+`orchestrate handoff` accepts `--from`, `--to`, `--stage`, `--summary`, `--evidence`, and
+`--open-questions`, appending the record to `handoffs.jsonl` and the orchestration manifest.
+A handoff without an evidence path is a rumor.
 
 ---
 
@@ -93,7 +94,8 @@ metamorph orchestrate next dossiers/acme
 metamorph orchestrate prompt dossiers/acme --role analyst --stage A
 metamorph orchestrate run dossiers/acme --role analyst --stage A --cmd "python3 agent.py"
 metamorph orchestrate handoff dossiers/acme --from analyst --to verifier \
-  --stage A --summary "root cause proven, chain unproven" --evidence dossier/root-cause.md
+  --stage A --summary "root cause proven, chain unproven" --evidence dossier/root-cause.md \
+  --open-questions "confirm whether sibling parser shares bounds check"
 metamorph orchestrate release dossiers/acme --role analyst --status done
 ```
 
@@ -114,9 +116,9 @@ orchestrate agent <dossier> --role analyst --stage A \
 ```
 
 Tools: `read_file`, `write_file`, `list_dir`, `search_files`, `memory_add`, `gate_status`,
-`finish`, and optionally `run` with `--allow-run`. The loop sends the tool schemas, executes
-the calls inside the dossier, appends results, and stops on `finish`, on plain text, on the
-step cap, or on a provider error. Every step is written to
+`trap_scan`, `finish`, and optionally `run` with `--allow-run`. The loop sends the tool
+schemas, executes the calls inside the dossier, appends results, and stops on `finish`, on
+plain text, on the step cap, or on a provider error. Every step is written to
 `agents/<role>-<stage>-<stamp>.jsonl`; the summary is appended to `agents.jsonl`.
 
 The stage advances only when its gates pass after the loop. A model that writes prose but no
@@ -150,13 +152,15 @@ orchestrate run <dossier> --role analyst --stage A --provider openai --model gpt
 
 Supported values: `openai`, `anthropic`, `ollama`, `lmstudio`, `openrouter`, `venice`.
 The OpenAI family speaks `/chat/completions`; Anthropic speaks `/v1/messages`. Base URL,
-model, and key resolve from flags first, then `METAMORPH_*`, then the provider's own
-environment variable. Keys are never written to the dossier or the log.
+model, and key resolve from flags (`--api-key-file` preferred over deprecated `--api-key`),
+then `METAMORPH_*`, then the provider's own environment variable. Keys are never written to
+the dossier or the log.
 
-Provider mode is one-shot reasoning: the reply is saved to `agents/<role>-<stage>-response.md`
-and recorded in `agents.jsonl`, but the model cannot edit files by itself. The stage advances
-only if the artifacts already pass the gates. For a tool-using agent, use `--cmd` with that
-agent's CLI; it receives the same brief on stdin and can write the dossier.
+Provider mode is one-shot reasoning: the reply is saved to
+`agents/<role>-<stage>-<stamp>-response.md` and recorded in `agents.jsonl`, but the model
+cannot edit files by itself. The stage advances automatically if gates pass (pass
+`--no-advance` to leave stage state unchanged). For a tool-using agent, use `--cmd` or
+`orchestrate agent`.
 
 ## 9. Security boundaries
 

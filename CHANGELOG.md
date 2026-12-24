@@ -3,6 +3,14 @@
 All notable changes to METAMORPH are documented here. Format: Keep a Changelog; versioning:
 SemVer.
 
+## [Unreleased]
+
+### Changed
+
+- Hardening pass across CLI engine, templates, documentation parity, and reference
+  deduplication (placeholder invariants, CVE JSON 5.1 fields, `metamorph/poc-artifact@1`
+  quarantine schema split, canonical novelty rule, and cross-reference density).
+
 ## [2.5.0] - 2026-12-22
 
 ### Added
@@ -459,7 +467,7 @@ SemVer.
 ### Added
 
 - Trap preflight in the orchestration loop: `agent`, `swarm`, and `run` read target URLs from
-  `target-map.json`, scan up to three of them, write `trap-preflight.json`, record verdicts in
+  `target-map.json`, scan up to five of them, write `trap-preflight.json`, record verdicts in
   memory, and inject the result into the agent prompt. A likely trap adds an explicit warning.
 - `trap_scan` is now a native agent tool. The model can probe an unfamiliar URL during the
   loop; the result is written to `trap-report.json` and memory.
@@ -526,8 +534,8 @@ SemVer.
 - `orchestrate providers` lists resolved base URLs, models, and key presence without
   revealing secrets. `orchestrate ping` verifies one endpoint and model with a one-word probe.
 - `orchestrate run --provider ... --model ...` sends the full role brief, saves the reply to
-  `agents/<role>-<stage>-response.md`, records it in `agents.jsonl`, and advances only when
-  the stage gates pass.
+  `agents/<role>-<stage>-<stamp>-response.md`, records it in `agents.jsonl`, and advances only
+  when the stage gates pass.
 - Environment resolution: flags first, then `METAMORPH_*`, then provider-specific variables
   (`OPENAI_*`, `ANTHROPIC_*`, `OLLAMA_*`, `LMSTUDIO_*`, `OPENROUTER_*`, `VENICE_*`).
 - Tests use a local OpenAI-compatible and Anthropic-compatible HTTP server; both response
@@ -761,13 +769,3 @@ SemVer.
 
 - The CLI never executes fetched artifacts.
 - The public repository ships no weaponized payload.
-
-## [Unreleased]
-
-- `DISCLAIMER.md`: full responsibility discharge (no warranty, assumption of risk, misuse,
-  liability limitation, indemnity, export control, third-party material, severability).
-- README: disclaimer callout, model-compatibility guidance for uncensored / abliterated /
-  heretic models, and a closing disclaimer section.
-- SKILL.md: operator-responsibility rule and a model-fit note.
-- Additional target-class profiles and exploit archetypes.
-- Optional NVD/OSV key handling and richer cache metadata.

@@ -1,19 +1,19 @@
 {
   "schema": "metamorph/chain@1",
-  "target": "",
-  "objective": "",
+  "target": "REPLACE",
+  "objective": "REPLACE",
   "links": [
     {
       "id": "L1",
       "layer": "L7",
-      "boundary": "",
-      "primitive": "",
-      "consumer": "",
+      "boundary": "REPLACE",
+      "primitive": "REPLACE",
+      "consumer": "REPLACE",
       "mitigations": [
         {"name": "ASLR", "status": "unknown"}
       ],
-      "detection": "",
-      "reliability": 1.0,
+      "detection": "REPLACE",
+      "reliability": 0.0,
       "fallback": null
     }
   ],

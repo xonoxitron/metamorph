@@ -30,8 +30,8 @@ are how drift enters.
 |---|---|---|
 | eval score | 100 | below 90, or falling release over release |
 | reference count | stable or +1 with a merge | +N without a merge |
-| longest playbook | under 400 lines | over 400 lines or two playbooks on one topic |
-| duplicate headings | 0 | the same idea under two names |
+| longest playbook | under 400 lines and 2,500 words | over 400 lines, over 2,500 words, or two playbooks on one topic |
+| duplicate headings | 0 across 2+ files | same heading/topic duplicated across playbooks |
 | duplicate memory entries | 0 | the same dead end recorded twice |
 | stale memory | under 5 percent | old lessons never revalidated |
 | template fields | every field used by a gate | decorative fields |

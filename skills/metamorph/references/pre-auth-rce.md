@@ -89,12 +89,9 @@ session state.
 
 ### Auth bypass that becomes RCE
 
-- JWT header trust (`jku`, `x5u`, `kid` path traversal), algorithm confusion, `alg:none`.
-- SAML XML signature wrapping and comment truncation.
-- OIDC `redirect_uri` and `response_mode` confusion, mix-up attacks.
-- Path normalization differences between proxy and app, `..;/`, Unicode, double encoding.
-- Header-based auth offload: trusting `X-Forwarded-*`, `X-User`, `Authorization` parsing gaps.
-- Cookie signing with a default or leaked key.
+- Path normalization gaps between proxy and app (`..;/`, Unicode, double encoding),
+  header-based auth offload (`X-Forwarded-*`, `X-User`), or identity protocol flaws
+  (JWT/SAML/OIDC/cookie signing; details in §4 below).
 
 ### Injection that is reachable without auth
 
@@ -140,11 +137,12 @@ auth proxy. Prove the desync with a timing or differential oracle before buildin
 
 ### Identity pre-auth
 
-- JWT: try `alg:none`, HS256 with the public key as secret, `kid` traversal to a known file,
-  `jku` to an attacker JWKS, and claim confusion (`sub`, `aud`, `iss`, `scope`).
-- SAML: signature wrapping, comment truncation, `RelayState` injection, XXE in assertions.
-- OIDC: redirect URI confusion, response mode, nonce reuse, mix-up between providers.
-- Session cookies: compression oracles, weak signing keys, deserialization of cookie values.
+- JWT: `alg:none`, HS256 with the public key as secret, `kid` traversal to a known file,
+  `jku`/`x5u` to an attacker JWKS, and claim confusion (`sub`, `aud`, `iss`, `scope`).
+- SAML: XML signature wrapping, comment truncation, `RelayState` injection, XXE in assertions.
+- OIDC: `redirect_uri` confusion, `response_mode`, nonce reuse, mix-up between providers.
+- Session cookies: compression oracles, weak/default signing keys, deserialized cookie values.
+- See `critical-recipe.md` §2 for full identity-confusion chains to admin ATO.
 
 ---
 

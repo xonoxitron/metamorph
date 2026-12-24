@@ -10,48 +10,48 @@
 
 ## Impact
 
-- Affected: `<ranges>`
+- Affected: REPLACE
 - Fixed in: `<version>`
-- Severity: `<CVSS 4.0 score>, <vector>`
-- Authentication required: `<none / user / admin>`
-- Exploited in the wild: `<yes/no/unknown>`
+- Severity: REPLACE (CVSS 4.0 score, vector)
+- Authentication required: REPLACE (none / user / admin)
+- Exploited in the wild: REPLACE (yes / no / unknown)
 
 ## Summary
 
-Two or three sentences: what trusts what, what breaks, what an attacker gets.
+REPLACE: two or three sentences: what trusts what, what breaks, what an attacker gets.
 
 ## Root cause
 
-One paragraph plus the annotated diff snippet. Link the fix commit.
+REPLACE: one paragraph plus the annotated diff snippet. Link the fix commit.
 
 ## Reproduction
 
-- Environment:
-- Steps (minimal):
-- Expected result:
+- Environment: REPLACE
+- Steps (minimal): REPLACE
+- Expected result: REPLACE
 
 ## Mitigation
 
 - Upgrade to `<version>`
-- Interim workaround: `<config/filter/WAF rule>`
-- Detection guidance: `<Sigma/YARA reference or path>`
+- Interim workaround: REPLACE (config / filter / WAF rule)
+- Detection guidance: REPLACE (Sigma / YARA reference or path)
 
 ## Timeline
 
 | Date | Event |
 |---|---|
-|  | Reported to vendor |
-|  | Acknowledged |
-|  | Fix released |
-|  | Published |
+| REPLACE | Reported to vendor |
+| REPLACE | Acknowledged |
+| REPLACE | Fix released |
+| REPLACE | Published |
 
 ## Credit
 
-`<name/handle>`, with permission.
+REPLACE (name / handle, with permission).
 
 ## References
 
-- Vendor advisory:
-- Fix commit:
-- CVE record:
-- Detection rules:
+- Vendor advisory: REPLACE
+- Fix commit: REPLACE
+- CVE record: REPLACE
+- Detection rules: REPLACE
