@@ -858,7 +858,7 @@ class FilesystemRedactionAndRedosTests(_HermeticTestCase):
         outside_dir = base / "outside_secrets"
         outside_dir.mkdir()
         (outside_dir / "secret.txt").write_text("TOP SECRET\n", encoding="utf-8")
-        (real_root / "safe.txt").write_text("safe-content\n", encoding="utf-8")
+        (real_root / "safe.txt").write_bytes(b"safe-content\n")
         os.symlink(outside_dir, real_root / "sublink")
 
         var_link = base / "var"
