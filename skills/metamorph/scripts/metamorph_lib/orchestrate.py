@@ -1,0 +1,1092 @@
+"""Multi-agent orchestration, role leases, sandboxed tool execution, and swarm runner."""
+
+from __future__ import annotations
+
+import collections
+import http.client
+import json
+import os
+import shlex
+import stat
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from . import config, dossier, io_utils, providers, traps
+
+ORCH_LOCK = threading.Lock()
+
+_READ_ONLY_TOOLS: frozenset[str] = frozenset(
+    {"read_file", "list_dir", "search_files", "gate_status"}
+)
+_SEARCH_SKIP_DIRS: frozenset[str] = frozenset({".git", "agents", "node_modules"})
+
+
+# --------------------------------------------------------------------------- sandboxed tools
+
+
+def _scrubbed_env() -> dict[str, str]:
+    """Return a copy of os.environ with secret/token/API-key variables removed."""
+    clean: dict[str, str] = {}
+    for key, val in os.environ.items():
+        upper = key.upper()
+        if (
+            upper in config.SECRET_ENV_NAMES
+            or upper.startswith(config.SECRET_ENV_PREFIXES)
+            or upper.endswith(config.SECRET_ENV_SUFFIXES)
+        ):
+            continue
+        clean[key] = val
+    return clean
+
+
+def _drain_stream_tail(stream: Any, max_bytes: int, sink: list[bytes]) -> None:
+    """Drain a pipe without blocking the child while keeping only the last `max_bytes` bytes."""
+    buf: collections.deque[bytes] = collections.deque()
+    total = 0
+    try:
+        while True:
+            chunk = stream.read(16384)
+            if not chunk:
+                break
+            if len(chunk) >= max_bytes:
+                buf.clear()
+                buf.append(chunk[-max_bytes:])
+                total = max_bytes
+                continue
+            buf.append(chunk)
+            total += len(chunk)
+            while total > max_bytes and buf:
+                overflow = total - max_bytes
+                head = buf[0]
+                if len(head) <= overflow:
+                    buf.popleft()
+                    total -= len(head)
+                else:
+                    buf[0] = head[overflow:]
+                    total -= overflow
+    finally:
+        try:
+            stream.close()
+        except OSError:
+            pass
+    sink.append(b"".join(buf))
+
+
+def _run_bounded_shell(
+    command: str,
+    cwd: Path,
+    timeout: int,
+    *,
+    max_stdout: int = 32768,
+    max_stderr: int = 16384,
+) -> tuple[int, str, str]:
+    """Execute a shell command with scrubbed env and O(1) memory-bounded output capture."""
+    proc = subprocess.Popen(
+        command,
+        shell=True,
+        cwd=str(cwd),
+        env=_scrubbed_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    out_sink: list[bytes] = []
+    err_sink: list[bytes] = []
+    t_out = threading.Thread(
+        target=_drain_stream_tail, args=(proc.stdout, max_stdout, out_sink), daemon=True
+    )
+    t_err = threading.Thread(
+        target=_drain_stream_tail, args=(proc.stderr, max_stderr, err_sink), daemon=True
+    )
+    t_out.start()
+    t_err.start()
+    try:
+        rc = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        t_out.join(timeout=2)
+        t_err.join(timeout=2)
+        raise
+    t_out.join(timeout=5)
+    t_err.join(timeout=5)
+    stdout_text = (out_sink[0] if out_sink else b"").decode("utf-8", errors="replace")
+    stderr_text = (err_sink[0] if err_sink else b"").decode("utf-8", errors="replace")
+    return int(rc), stdout_text[-8000:], stderr_text[-4000:]
+
+
+def _is_protected_write_target(d: Path, target: Path) -> bool:
+    try:
+        rel = target.resolve().relative_to(d.resolve())
+    except (ValueError, OSError):
+        return True
+    rel_posix = rel.as_posix().lower()
+    if rel_posix in config.PROTECTED_DOSSIER_FILES:
+        return True
+    return rel.name.lower().endswith(".lock")
+
+
+def execute_tool(
+    d: Path | str,
+    name: str,
+    arguments: Any,
+    allow_run: bool = False,
+) -> tuple[dict[str, Any], bool]:
+    """Execute a single agent tool call inside strict dossier sandbox boundaries."""
+    root = Path(d)
+    if not isinstance(arguments, dict):
+        return {"ok": False, "error": "tool arguments must be an object"}, False
+    try:
+        if name == "finish":
+            return {"ok": True, "summary": str(arguments.get("summary", ""))}, True
+
+        if name == "read_file":
+            raw_path = str(arguments.get("path", "")).strip()
+            if not raw_path:
+                return {"ok": False, "error": "path required"}, False
+            path = root / raw_path
+            if not io_utils.is_safe_regular_file(root, path):
+                return {"ok": False, "error": "file not found, symlink, or outside dossier"}, False
+            raw_bytes, byte_trunc = io_utils.read_bounded_bytes(path, 160_000)
+            text = raw_bytes.decode("utf-8", errors="replace")
+            return {
+                "ok": True,
+                "content": text[:40000],
+                "truncated": byte_trunc or len(text) > 40000,
+            }, False
+
+        if name == "write_file":
+            raw_path = str(arguments.get("path", "")).strip()
+            if not raw_path:
+                return {"ok": False, "error": "path required"}, False
+            path = root / raw_path
+            if io_utils.has_symlink_component(root, path) or not io_utils._inside(root, path):
+                return {"ok": False, "error": "path is symlink or outside dossier"}, False
+            if _is_protected_write_target(root, path):
+                return {
+                    "ok": False,
+                    "error": f"write blocked: {raw_path} is a protected dossier governance/audit file",
+                }, False
+            content = str(arguments.get("content", ""))
+            io_utils.atomic_write_text(path, content)
+            return {"ok": True, "bytes": len(content.encode("utf-8"))}, False
+
+        if name == "list_dir":
+            raw_path = str(arguments.get("path") or ".")
+            path = root / raw_path
+            if (
+                io_utils.has_symlink_component(root, path)
+                or not io_utils._inside(root, path)
+                or not path.is_dir()
+            ):
+                return {"ok": False, "error": "not a directory inside the dossier"}, False
+            entries = sorted(
+                p.name + ("/" if p.is_dir() and not p.is_symlink() else "")
+                for p in path.iterdir()
+                if not p.is_symlink()
+            )[:200]
+            return {"ok": True, "entries": entries}, False
+
+        if name == "search_files":
+            query = str(arguments.get("query", ""))
+            if not query:
+                return {"ok": False, "error": "query required"}, False
+            limit = max(1, min(int(arguments.get("max_results", 20)), 200))
+            hits: list[dict[str, Any]] = []
+            for path in io_utils.walk_files(root, skip_dirs=_SEARCH_SKIP_DIRS):
+                if len(hits) >= limit:
+                    break
+                if not io_utils._inside(root, path):
+                    continue
+                try:
+                    st = os.lstat(path)
+                    if not stat.S_ISREG(st.st_mode) or st.st_size > 1024 * 1024:
+                        continue
+                    raw_bytes, _ = io_utils.read_bounded_bytes(path, 1024 * 1024)
+                except OSError:
+                    continue
+                text = raw_bytes.decode("utf-8", errors="ignore")
+                for number, line in enumerate(text.splitlines(), 1):
+                    if query in line:
+                        hits.append(
+                            {
+                                "file": str(path.relative_to(root)),
+                                "line": number,
+                                "text": line.strip()[:200],
+                            }
+                        )
+                        break
+            return {"ok": True, "hits": hits}, False
+
+        if name == "memory_add":
+            entry = io_utils.append_memory(
+                root,
+                str(arguments.get("kind", "note")),
+                str(arguments.get("text", "")),
+                source="agent",
+            )
+            return {"ok": True, "entry": entry}, False
+
+        if name == "gate_status":
+            rows = dossier.stage_rows(root)
+            return {
+                "ok": True,
+                "stages": [
+                    {
+                        "stage": r["key"],
+                        "status": r["status"],
+                        "ready": r["ready"],
+                        "missing": r["missing"],
+                    }
+                    for r in rows
+                ],
+            }, False
+
+        if name == "trap_scan":
+            url = str(arguments.get("url", ""))
+            io_utils.validate_http_url(url, block_private=False, block_metadata=True)
+            crawl = max(0, min(int(arguments.get("crawl", 1)), 5))
+            report = traps.trap_scan(url, crawl=crawl, timeout=10.0)
+            report_path = root / "trap-report.json"
+            with io_utils.file_lock(report_path):
+                io_utils.atomic_write_json(report_path, report)
+            io_utils.append_memory(
+                root,
+                "trap",
+                f"{url} -> {report['verdict']} (score {report['score']})",
+                source="agent",
+            )
+            return {
+                "ok": True,
+                "verdict": report["verdict"],
+                "score": report["score"],
+                "findings": report["findings"],
+                "origin": report["origin"],
+            }, False
+
+        if name == "run":
+            if not allow_run:
+                return {"ok": False, "error": "run tool disabled (pass --allow-run)"}, False
+            command = str(arguments.get("command", ""))
+            timeout = max(1, min(int(arguments.get("timeout", 120)), 900))
+            rc, stdout, stderr = _run_bounded_shell(command, root, timeout)
+            return {
+                "ok": rc == 0,
+                "exit": rc,
+                "stdout": stdout,
+                "stderr": stderr,
+            }, False
+
+        return {"ok": False, "error": f"unknown tool: {name}"}, False
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        subprocess.TimeoutExpired,
+        http.client.HTTPException,
+    ) as exc:
+        return {"ok": False, "error": str(exc)}, False
+
+
+# --------------------------------------------------------------------------- state & leases
+
+
+def orchestration_load(d: Path | str) -> dict[str, Any]:
+    path = Path(d) / "orchestration.json"
+    data = io_utils.load_json(path)
+    if not isinstance(data, dict):
+        config.die(f"no orchestration.json in {d}; run `metamorph orchestrate init` first")
+    return data
+
+
+def orchestration_save(d: Path | str, data: dict[str, Any]) -> None:
+    data["updated"] = config.now_iso()
+    io_utils.atomic_write_json(Path(d) / "orchestration.json", data)
+
+
+def stage_owner(data: dict[str, Any], stage: str) -> str | None:
+    roles = data.get("roles")
+    if not isinstance(roles, dict):
+        return None
+    for role, meta in roles.items():
+        if isinstance(meta, dict) and stage in (meta.get("stages") or []):
+            return str(role)
+    return None
+
+
+def orchestration_init(d: Path | str, force: bool = False) -> dict[str, Any]:
+    root = Path(d)
+    if not (root / "dossier.json").exists():
+        config.die(f"not a dossier: {root}")
+    path = root / "orchestration.json"
+    with io_utils.file_lock(path):
+        if path.exists() and not force:
+            config.die("orchestration.json already exists (use --force)")
+        roles: dict[str, dict[str, Any]] = {}
+        for name, meta in config.DEFAULT_ROLES.items():
+            roles[name] = {
+                "stages": list(meta["stages"]),
+                "budget_minutes": meta["budget_minutes"],
+                "veto": bool(meta.get("veto")),
+                "status": "idle",
+                "stage": None,
+                "lease_until": None,
+                "attempts": 0,
+            }
+        manifest = io_utils.load_json(root / "dossier.json")
+        campaign = (
+            manifest.get("name", root.name)
+            if isinstance(manifest, dict)
+            else root.name
+        )
+        data: dict[str, Any] = {
+            "schema": "metamorph/orchestration@1",
+            "campaign": campaign,
+            "created": config.now_iso(),
+            "roles": roles,
+            "handoffs": [],
+        }
+        orchestration_save(root, data)
+    return data
+
+
+def _lease_active(value: Any) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        until = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return until > datetime.now(timezone.utc)
+
+
+def claim_role(
+    data: dict[str, Any],
+    role: str,
+    stage: str | None = None,
+    lease_minutes: int = 120,
+) -> tuple[bool, str]:
+    roles = data.get("roles")
+    if not isinstance(roles, dict) or role not in roles:
+        return False, f"unknown role: {role}"
+    meta = roles[role]
+    if not isinstance(meta, dict):
+        return False, f"corrupt role entry: {role}"
+    owned_stages = meta.get("stages") or []
+    if not stage:
+        stage = next((s for s in owned_stages if s), None)
+    if not stage or stage not in owned_stages:
+        return False, f"{role} does not own stage {stage}"
+    if _lease_active(meta.get("lease_until")) and meta.get("status") == "active":
+        return False, f"{role} is leased until {meta['lease_until']}"
+    lease_mins = max(1, int(lease_minutes))
+    meta["status"] = "active"
+    meta["stage"] = stage
+    meta["lease_until"] = (
+        datetime.now(timezone.utc) + timedelta(minutes=lease_mins)
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    meta["attempts"] = int(meta.get("attempts", 0)) + 1
+    return True, stage
+
+
+def release_role(data: dict[str, Any], role: str, status: str = "idle") -> bool:
+    roles = data.get("roles")
+    meta = roles.get(role) if isinstance(roles, dict) else None
+    if not isinstance(meta, dict):
+        return False
+    meta["status"] = status
+    meta["stage"] = None
+    meta["lease_until"] = None
+    return True
+
+
+def _claim_locked(
+    d: Path, role: str, stage: str | None, lease_minutes: int
+) -> tuple[bool, str, dict[str, Any]]:
+    orch_path = d / "orchestration.json"
+    with ORCH_LOCK, io_utils.file_lock(orch_path):
+        data = orchestration_load(d)
+        ok, detail = claim_role(data, role, stage, lease_minutes)
+        if ok:
+            orchestration_save(d, data)
+    return ok, detail, data
+
+
+def _release_locked(d: Path, role: str, status: str) -> None:
+    orch_path = d / "orchestration.json"
+    with ORCH_LOCK, io_utils.file_lock(orch_path):
+        data = orchestration_load(d)
+        release_role(data, role, status)
+        orchestration_save(d, data)
+
+
+def role_brief(d: Path | str, role: str, stage: str) -> str:
+    root = Path(d)
+    rows = dossier.stage_rows(root)
+    row = next((r for r in rows if r["key"] == stage), None)
+    orch_path = root / "orchestration.json"
+    with ORCH_LOCK, io_utils.file_lock(orch_path):
+        data = orchestration_load(root)
+    meta = (data.get("roles") or {}).get(role, {})
+    gates = ", ".join(row["missing"]) if row and row["missing"] else "all gates pass"
+    memory = io_utils.read_jsonl_rows(root / "memory.jsonl", limit=5)
+    handoffs = (data.get("handoffs") or [])[-3:]
+    lines = [
+        f"ROLE: {role}",
+        f"STAGE: {row['name'] if row else 'unknown'} ({stage})",
+        "MISSION: complete this stage and leave artifacts that pass the gates.",
+        f"GATES: {gates}",
+        f"BUDGET: {meta.get('budget_minutes', '?')} minutes, attempt {meta.get('attempts', 0)}",
+        "",
+        f"DOSSIER: {root.resolve()}",
+        "SCOPE: read 00-scope.md before touching the target.",
+        "RULES: authorized targets only; quarantine fetched code; evidence over prose;",
+        "       no crash sold as an exploit; never advance a stage whose gates fail.",
+        "",
+        "WRITE:",
+        "  - the stage artifacts listed in skills/metamorph/SKILL.md",
+        "  - memory.jsonl entries for dead ends and decisions",
+        "  - a handoff summary when you finish or block",
+        "",
+        f"CURRENT BLOCKERS: {gates}",
+    ]
+    if memory:
+        lines.append("")
+        lines.append("RECENT MEMORY:")
+        for item in memory:
+            lines.append(f"  [{item.get('kind', '')}] {item.get('text', '')}")
+    if handoffs:
+        lines.append("")
+        lines.append("RECENT HANDOFFS:")
+        for item in handoffs:
+            lines.append(
+                f"  {item.get('from')} -> {item.get('to')} ({item.get('stage')}): {item.get('summary')}"
+            )
+    return "\n".join(lines) + "\n"
+
+
+def mark_stage_complete(d: Path | str, stage: str) -> None:
+    root = Path(d)
+    manifest_path = root / "dossier.json"
+    with ORCH_LOCK, io_utils.file_lock(manifest_path):
+        manifest = io_utils.load_json_strict(manifest_path, "dossier.json")
+        stages = dossier.ensure_stages(manifest)
+        stages[stage] = "complete"
+        history = manifest.setdefault("history", [])
+        if isinstance(history, list):
+            history.append(
+                {"stage": stage, "at": config.now_iso(), "action": "orchestrate_run"}
+            )
+        dossier.write_manifest(root, manifest)
+
+
+# --------------------------------------------------------------------------- agent tool loop
+
+
+def _trim_history_for_llm(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Trim old large tool responses from LLM prompt history to avoid O(S^2) bloat."""
+    if len(history) <= 10:
+        return history
+    cutoff = len(history) - 8
+    trimmed: list[dict[str, Any]] = []
+    for idx, ev in enumerate(history):
+        if idx < cutoff and ev.get("type") == "tool":
+            content = str(ev.get("content", ""))
+            if len(content) > 4000:
+                copy_ev = dict(ev)
+                copy_ev["content"] = content[:3500] + ' ... [truncated in older turn]"}'
+                trimmed.append(copy_ev)
+                continue
+        trimmed.append(ev)
+    return trimmed
+
+
+def agent_loop(
+    d: Path | str,
+    role: str,
+    stage: str,
+    goal: str,
+    cfg: config.ProviderConfig | dict[str, Any],
+    max_steps: int = 10,
+    allow_run: bool = False,
+    timeout: float = 600.0,
+    system_extra: str = "",
+    trap_reports: list[dict[str, Any]] | None = None,
+    preflight: bool = True,
+    temperature: float = 0.3,
+    max_tokens: int = 4096,
+) -> dict[str, Any]:
+    """Goal-driven tool loop with try/finally lease safety wrapping preflight and execution."""
+    root = Path(d)
+    ok, detail, _ = _claim_locked(root, role, stage, lease_minutes=max(30, max_steps * 5))
+    if not ok:
+        return {"role": role, "stage": stage, "exit": 1, "error": detail, "steps": 0}
+
+    transcript: list[dict[str, Any]] = []
+    finished = False
+    error: str | None = None
+    steps = 0
+    ready = False
+    claimed_stage = detail
+    try:
+        if trap_reports is None and preflight:
+            trap_reports = traps.preflight_traps(root)
+        system = (
+            f"You are the {role} agent in a METAMORPH campaign. Complete stage {claimed_stage}. "
+            "Use the tools to inspect the dossier and write the required artifacts. "
+            "Call gate_status to see blockers. Call trap_scan before navigating an unfamiliar "
+            f"URL. Do not call finish until the stage gates pass. {system_extra}"
+        )
+        if trap_reports is not None:
+            system += "\n" + traps.trap_context(trap_reports)
+        brief = role_brief(root, role, claimed_stage)
+        history: list[dict[str, Any]] = [
+            {"type": "user", "content": f"{brief}\n\nGOAL: {goal}"}
+        ]
+        schemas = providers.tool_schemas(allow_run)
+        for step in range(1, max(1, int(max_steps)) + 1):
+            steps = step
+            try:
+                response = providers.call_provider_tools(
+                    cfg,
+                    system,
+                    _trim_history_for_llm(history),
+                    schemas,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=timeout,
+                )
+            except providers.ProviderError as exc:
+                error = str(exc)
+                break
+            transcript.append(response)
+            history.append(response)
+            calls = response.get("tool_calls") or []
+            if not calls:
+                break
+            # Run parallel batch if all tool calls in this turn are strictly read-only.
+            if len(calls) > 1 and all(c["name"] in _READ_ONLY_TOOLS for c in calls):
+                with ThreadPoolExecutor(max_workers=min(4, len(calls))) as pool:
+                    results = list(
+                        pool.map(
+                            lambda c: execute_tool(root, c["name"], c["arguments"], allow_run),
+                            calls,
+                        )
+                    )
+            else:
+                results = [
+                    execute_tool(root, c["name"], c["arguments"], allow_run) for c in calls
+                ]
+            for call, (result, is_finish) in zip(calls, results):
+                event = {
+                    "type": "tool",
+                    "id": call["id"],
+                    "name": call["name"],
+                    "content": json.dumps(result),
+                }
+                transcript.append(event)
+                history.append(event)
+                if is_finish:
+                    finished = True
+            if finished:
+                break
+        if not finished and error is None and steps >= max_steps:
+            error = "max steps reached"
+        rows = dossier.stage_rows(root)
+        current = next((r for r in rows if r["key"] == claimed_stage), None)
+        ready = bool(current and current["ready"])
+        if ready and error is None:
+            mark_stage_complete(root, claimed_stage)
+    except BaseException as exc:
+        error = str(exc) or exc.__class__.__name__
+        raise
+    finally:
+        # Always release role lease; mark "done" ONLY when ready and error is None.
+        _release_locked(root, role, "done" if (ready and error is None) else "blocked")
+
+    agents_dir = root / "agents"
+    agents_dir.mkdir(exist_ok=True)
+    transcript_path = agents_dir / f"{role}-{claimed_stage}-{io_utils.unique_stamp()}.jsonl"
+    io_utils.atomic_write_text(
+        transcript_path,
+        "".join(json.dumps(event) + "\n" for event in transcript),
+    )
+    record: dict[str, Any] = {
+        "at": config.now_iso(),
+        "role": role,
+        "stage": claimed_stage,
+        "goal": goal,
+        "exit": 0 if (ready and error is None) else 1,
+        "steps": steps,
+        "finished": finished,
+        "error": error,
+        "ready": ready,
+        "transcript": str(transcript_path.relative_to(root)),
+    }
+    io_utils.locked_append_jsonl(root / "agents.jsonl", record)
+    return record
+
+
+# --------------------------------------------------------------------------- per-action CLI handlers
+
+
+def _orch_providers(args: Any) -> int:
+    rows = providers.provider_table()
+    if getattr(args, "json", False):
+        print(json.dumps(rows, indent=2))
+    else:
+        print(f"{'PROVIDER':<10} {'BASE URL':<34} {'MODEL':<28} KEY")
+        for row in rows:
+            print(
+                f"{row['provider']:<10} {row['base_url']:<34} "
+                f"{(row['model'] or '-'):<28} {row['key']}"
+            )
+    return 0
+
+
+def _orch_ping(args: Any) -> int:
+    try:
+        cfg = providers.resolve_provider(
+            args.provider,
+            args.base_url,
+            args.model,
+            args.api_key,
+            getattr(args, "api_key_file", None),
+        )
+        result = providers.call_provider(
+            cfg,
+            "You are a liveness probe.",
+            "Reply with the single word OK.",
+            max_tokens=8,
+            timeout=args.timeout,
+        )
+    except providers.ProviderError as exc:
+        config.die(str(exc), 1)
+    print(f"{args.provider}: {result['text'].strip()[:200]}")
+    return 0
+
+
+def _orch_init(args: Any) -> int:
+    data = orchestration_init(Path(args.dir), args.force)
+    print(f"orchestration initialized: {len(data['roles'])} roles, {len(config.STAGES)} stages")
+    return 0
+
+
+def _orch_status(args: Any) -> int:
+    d = Path(args.dir)
+    data = orchestration_load(d)
+    if args.json:
+        print(json.dumps(data, indent=2))
+        return 0
+    rows = dossier.stage_rows(d)
+    print(f"{'ROLE':<10} {'STATUS':<9} {'STAGE':<6} {'LEASE':<22} OWNERSHIP")
+    for role, meta in data["roles"].items():
+        own = ",".join(meta.get("stages", [])) or "veto"
+        print(
+            f"{role:<10} {meta.get('status')!s:<9} {meta.get('stage') or '-'!s:<6} "
+            f"{meta.get('lease_until') or '-'!s:<22} {own}"
+        )
+    print()
+    for row in rows:
+        missing_str = ",".join(row["missing"]) or "ready"
+        print(
+            f"  {row['key']:<3} {row['name']:<10} {row['status']:<9} "
+            f"owner={stage_owner(data, row['key']) or '-'} missing={missing_str}"
+        )
+    return 0
+
+
+def _orch_claim(args: Any) -> int:
+    d = Path(args.dir)
+    ok, detail, data = _claim_locked(d, args.role, args.stage, args.lease)
+    if not ok:
+        config.die(detail, 1)
+    print(f"{args.role} claimed stage {detail} until {data['roles'][args.role]['lease_until']}")
+    return 0
+
+
+def _orch_release(args: Any) -> int:
+    d = Path(args.dir)
+    orch_path = d / "orchestration.json"
+    with ORCH_LOCK, io_utils.file_lock(orch_path):
+        data = orchestration_load(d)
+        if not release_role(data, args.role, args.status):
+            config.die(f"unknown role: {args.role}", 2)
+        orchestration_save(d, data)
+    print(f"{args.role} released ({args.status})")
+    return 0
+
+
+def _orch_handoff(args: Any) -> int:
+    d = Path(args.dir)
+    orch_path = d / "orchestration.json"
+    with ORCH_LOCK, io_utils.file_lock(orch_path):
+        data = orchestration_load(d)
+        roles = data.get("roles") or {}
+        if args.from_role not in roles:
+            config.die(f"unknown --from role: {args.from_role}", 2)
+        if args.to_role not in roles:
+            config.die(f"unknown --to role: {args.to_role}", 2)
+        if args.stage not in config.STAGE_KEYS:
+            config.die(f"unknown stage: {args.stage}", 2)
+        entry: dict[str, Any] = {
+            "at": config.now_iso(),
+            "from": args.from_role,
+            "to": args.to_role,
+            "stage": args.stage,
+            "summary": args.summary,
+            "evidence": args.evidence or "",
+            "open_questions": getattr(args, "open_questions", None) or "",
+        }
+        data.setdefault("handoffs", []).append(entry)
+        orchestration_save(d, data)
+    io_utils.locked_append_jsonl(d / "handoffs.jsonl", entry)
+    print(f"handoff recorded: {args.from_role} -> {args.to_role} ({args.stage})")
+    return 0
+
+
+def _orch_next(args: Any) -> int:
+    d = Path(args.dir)
+    data = orchestration_load(d)
+    rows = dossier.stage_rows(d)
+    current = next((r for r in rows if r["status"] != "complete"), None)
+    if not current:
+        print("all stages complete")
+        return 0
+    owner = stage_owner(data, current["key"])
+    print(f"next: {current['name']} ({current['key']}), owner {owner or '-'}, ready={current['ready']}")
+    if current["missing"]:
+        print(f"blocked by: {', '.join(current['missing'])}")
+        return 1
+    if owner:
+        print(f"claim: metamorph orchestrate claim {d} --role {owner} --stage {current['key']}")
+    return 0
+
+
+def _orch_prompt(args: Any) -> int:
+    d = Path(args.dir)
+    data = orchestration_load(d)
+    if args.role not in (data.get("roles") or {}):
+        config.die(f"unknown role: {args.role}", 2)
+    if args.stage not in config.STAGE_KEYS:
+        config.die(f"unknown stage: {args.stage}", 2)
+    print(role_brief(d, args.role, args.stage))
+    return 0
+
+
+def _orch_run(args: Any) -> int:
+    d = Path(args.dir)
+    # Validate provider/cmd/shlex BEFORE acquiring a role lease!
+    provider_config: config.ProviderConfig | None = None
+    parsed_cmd: list[str] | None = None
+    if args.provider:
+        try:
+            provider_config = providers.resolve_provider(
+                args.provider,
+                args.base_url,
+                args.model,
+                args.api_key,
+                getattr(args, "api_key_file", None),
+            )
+        except providers.ProviderError as exc:
+            config.die(str(exc), 2)
+    elif args.cmd:
+        if not args.shell:
+            try:
+                parsed_cmd = shlex.split(args.cmd, posix=(os.name != "nt"))
+            except ValueError as exc:
+                config.die(f"invalid --cmd quoting: {exc}", 2)
+            if not parsed_cmd:
+                config.die("--cmd is empty", 2)
+    else:
+        config.die("pass --cmd or --provider", 2)
+
+    stage = args.stage
+    if not stage:
+        rows = dossier.stage_rows(d)
+        current = next((r for r in rows if r["status"] != "complete"), None)
+        stage = current["key"] if current else None
+
+    ok, detail, _ = _claim_locked(d, args.role, stage, args.lease)
+    if not ok:
+        config.die(detail, 1)
+    claimed_stage = detail
+
+    rc = 1
+    out = ""
+    err = ""
+    provider_result: dict[str, Any] | None = None
+    prompt = ""
+    started = time.perf_counter()
+    try:
+        prompt = role_brief(d, args.role, claimed_stage)
+        if args.trap_preflight:
+            prompt += "\n" + traps.trap_context(traps.preflight_traps(d))
+        if provider_config is not None:
+            try:
+                provider_result = providers.call_provider(
+                    provider_config,
+                    f"You are the {args.role} agent in a METAMORPH campaign.",
+                    prompt,
+                    temperature=args.temperature,
+                    max_tokens=args.max_tokens,
+                    timeout=args.timeout,
+                )
+                rc, out, err = 0, provider_result["text"], ""
+            except providers.ProviderError as exc:
+                rc, out, err = 1, "", str(exc)
+        else:
+            try:
+                if args.shell:
+                    proc = subprocess.run(
+                        args.cmd,
+                        shell=True,
+                        cwd=str(d),
+                        input=prompt,
+                        text=True,
+                        capture_output=True,
+                        timeout=args.timeout,
+                        check=False,
+                    )
+                else:
+                    assert parsed_cmd is not None
+                    proc = subprocess.run(
+                        parsed_cmd,
+                        cwd=str(d),
+                        input=prompt,
+                        text=True,
+                        capture_output=True,
+                        timeout=args.timeout,
+                        check=False,
+                    )
+                rc, out, err = proc.returncode, proc.stdout, proc.stderr
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                rc, out, err = 1, "", str(exc)
+    finally:
+        # Reload orchestration.json fresh under lock before releasing role.
+        _release_locked(d, args.role, "done" if rc == 0 else "blocked")
+
+    elapsed = round(time.perf_counter() - started, 2)
+    cmd_label = args.cmd or (
+        f"provider:{args.provider}:{provider_config['model'] if provider_config else args.model}"
+    )
+    agents_dir = d / "agents"
+    agents_dir.mkdir(exist_ok=True)
+    stamp = io_utils.unique_stamp()
+    log = agents_dir / f"{args.role}-{claimed_stage}-{stamp}.log"
+    io_utils.atomic_write_text(log, f"PROMPT\n{prompt}\nSTDOUT\n{out}\nSTDERR\n{err}\n")
+    response_path: Path | None = None
+    if provider_result is not None:
+        response_path = agents_dir / f"{args.role}-{claimed_stage}-{stamp}-response.md"
+        io_utils.atomic_write_text(response_path, provider_result["text"] + "\n")
+
+    io_utils.locked_append_jsonl(
+        d / "agents.jsonl",
+        {
+            "at": config.now_iso(),
+            "role": args.role,
+            "stage": claimed_stage,
+            "cmd": cmd_label,
+            "exit": rc,
+            "seconds": elapsed,
+            "log": str(log.relative_to(d)),
+            "response": str(response_path.relative_to(d)) if response_path else None,
+        },
+    )
+    completed = False
+    if rc == 0 and args.advance:
+        rows = dossier.stage_rows(d)
+        current = next((r for r in rows if r["status"] != "complete"), None)
+        if current and current["key"] == claimed_stage and current["ready"]:
+            mark_stage_complete(d, claimed_stage)
+            completed = True
+    print(f"{args.role}/{claimed_stage} exit={rc} in {elapsed:.2f}s log={log.relative_to(d)}")
+    if rc != 0:
+        return 1
+    if args.advance and not completed:
+        print("gates not ready; stage not advanced")
+        return 1
+    return 0
+
+
+def _orch_agent(args: Any) -> int:
+    d = Path(args.dir)
+    if not args.provider:
+        config.die("agent mode requires --provider", 2)
+    try:
+        cfg = providers.resolve_provider(
+            args.provider,
+            args.base_url,
+            args.model,
+            args.api_key,
+            getattr(args, "api_key_file", None),
+        )
+    except providers.ProviderError as exc:
+        config.die(str(exc), 2)
+    stage = args.stage
+    if not stage:
+        rows = dossier.stage_rows(d)
+        current = next((r for r in rows if r["status"] != "complete"), None)
+        stage = current["key"] if current else None
+    if not stage:
+        print("all stages complete")
+        return 0
+    record = agent_loop(
+        d,
+        args.role,
+        stage,
+        args.goal,
+        cfg,
+        max_steps=args.max_steps,
+        allow_run=args.allow_run,
+        timeout=args.timeout,
+        system_extra=args.system or "",
+        trap_reports=None if args.trap_preflight else [],
+        temperature=args.temperature,
+        max_tokens=args.max_tokens,
+    )
+    print(json.dumps(record, indent=2))
+    return int(record["exit"])
+
+
+def _build_swarm_tasks(
+    data: dict[str, Any], role_names: list[str], rows: list[config.StageRow]
+) -> list[tuple[str, str]]:
+    by_key = {r["key"]: r for r in rows}
+    tasks: list[tuple[str, str]] = []
+    for role in role_names:
+        stage = next(
+            (
+                s
+                for s in data["roles"][role].get("stages", [])
+                if s not in by_key or by_key[s]["status"] != "complete"
+            ),
+            None,
+        )
+        if stage:
+            tasks.append((role, stage))
+    return tasks
+
+
+def _orch_swarm(args: Any) -> int:
+    d = Path(args.dir)
+    if not args.provider:
+        config.die("swarm mode requires --provider", 2)
+    if args.workers < 1:
+        config.die("--workers must be >= 1", 2)
+    if args.rounds < 1:
+        config.die("--rounds must be >= 1", 2)
+    try:
+        cfg = providers.resolve_provider(
+            args.provider,
+            args.base_url,
+            args.model,
+            args.api_key,
+            getattr(args, "api_key_file", None),
+        )
+    except providers.ProviderError as exc:
+        config.die(str(exc), 2)
+    data = orchestration_load(d)
+    role_names = (
+        [r.strip() for r in args.roles.split(",") if r.strip()]
+        if args.roles
+        else [r for r, m in data["roles"].items() if m.get("stages")]
+    )
+    for role in role_names:
+        if role not in data["roles"]:
+            config.die(f"unknown role: {role}", 2)
+    rows = dossier.stage_rows(d)
+    initial_tasks = _build_swarm_tasks(data, role_names, rows)
+    if args.dry_run:
+        plan_str = ", ".join(f"{r}/{s}" for r, s in initial_tasks) or "nothing ready"
+        print(f"swarm plan: {plan_str}")
+        return 0
+    trap_reports = traps.preflight_traps(d) if args.trap_preflight else []
+    if trap_reports:
+        print(
+            "trap preflight: "
+            + ", ".join(f"{r['url']}={r['verdict']}" for r in trap_reports)
+        )
+
+    records: list[dict[str, Any]] = []
+    for round_index in range(1, args.rounds + 1):
+        current_rows = rows if round_index == 1 else dossier.stage_rows(d)
+        tasks = initial_tasks if round_index == 1 else _build_swarm_tasks(
+            data, role_names, current_rows
+        )
+        if not tasks:
+            break
+        print(f"swarm round {round_index}: {', '.join(f'{r}/{s}' for r, s in tasks)}")
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            futures = [
+                pool.submit(
+                    agent_loop,
+                    d,
+                    role,
+                    stage,
+                    args.goal,
+                    cfg,
+                    args.max_steps,
+                    args.allow_run,
+                    args.timeout,
+                    "",
+                    trap_reports,
+                    False,
+                    args.temperature,
+                    args.max_tokens,
+                )
+                for role, stage in tasks
+            ]
+            round_records = [future.result() for future in futures]
+        records.extend(round_records)
+        for record in round_records:
+            print(
+                f"  {record.get('role')!s:<10} {record.get('stage')!s:<3} "
+                f"exit={record.get('exit')} steps={record.get('steps')} ready={record.get('ready')}"
+            )
+        # Progress-based continuation: keep going while at least one role made progress.
+        made_progress = any(
+            r.get("exit") == 0 or r.get("ready") for r in round_records
+        )
+        if not made_progress:
+            break
+
+    if not records:
+        print("no incomplete stage for the requested roles")
+        return 0
+    strict = dossier.check_dossier(d, strict=True)
+    failed = [r["gate"] for r in strict if not r["ok"]]
+    ok = all(r.get("exit") == 0 for r in records) and not failed
+    print(
+        f"swarm: {'PASS' if ok else 'INCOMPLETE'}; "
+        f"gates {'all pass' if not failed else ', '.join(failed)}"
+    )
+    return 0 if ok else 1
+
+
+_ORCH_HANDLERS: dict[str, Callable[[Any], int]] = {
+    "providers": _orch_providers,
+    "ping": _orch_ping,
+    "init": _orch_init,
+    "status": _orch_status,
+    "claim": _orch_claim,
+    "release": _orch_release,
+    "handoff": _orch_handoff,
+    "next": _orch_next,
+    "prompt": _orch_prompt,
+    "run": _orch_run,
+    "agent": _orch_agent,
+    "swarm": _orch_swarm,
+}
+
+
+def cmd_orchestrate(args: Any) -> int:
+    handler = _ORCH_HANDLERS.get(args.action)
+    if handler is None:
+        config.die(f"unknown orchestration action: {args.action}", 2)
+    return handler(args)
