@@ -298,25 +298,26 @@ def _run_subprocess_check(
 def _run_campaign_smoke(cli: str) -> dict[str, Any]:
     campaign_ok = False
     campaign_detail = "smoke failed"
+    py_prefix = [sys.executable, "-B"] if sys.dont_write_bytecode else [sys.executable]
     try:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp) / "smoke"
             init = subprocess.run(
-                [sys.executable, cli, "init", str(d), "--name", "smoke"],
+                [*py_prefix, cli, "init", str(d), "--name", "smoke"],
                 capture_output=True,
                 text=True,
                 timeout=60,
                 check=False,
             )
             nxt = subprocess.run(
-                [sys.executable, cli, "next", str(d)],
+                [*py_prefix, cli, "next", str(d)],
                 capture_output=True,
                 text=True,
                 timeout=60,
                 check=False,
             )
             status = subprocess.run(
-                [sys.executable, cli, "status", str(d)],
+                [*py_prefix, cli, "status", str(d)],
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -359,9 +360,35 @@ def _run_toy_regression(repo: Path) -> dict[str, Any]:
             "weight": 10,
             "detail": "make unavailable on this platform",
         }
-    return _run_subprocess_check(
-        repo, "toy regression", ["make", "-C", str(toy_dir), "regression"], 10
-    )
+    try:
+        with tempfile.TemporaryDirectory(prefix="metamorph-toy-lab-") as tmp:
+            work_dir = Path(tmp) / "toy-lab"
+            shutil.copytree(
+                toy_dir,
+                work_dir,
+                ignore=shutil.ignore_patterns(
+                    "morphd",
+                    "morphd-asan",
+                    "morphd-nopt",
+                    "morphd-fixed-asan",
+                    "*.bin",
+                    "*.out",
+                    "*.o",
+                    "*.dSYM",
+                    "__pycache__",
+                    "*.pyc",
+                ),
+            )
+            return _run_subprocess_check(
+                work_dir, "toy regression", ["make", "-C", str(work_dir), "regression"], 10
+            )
+    except OSError as exc:
+        return {
+            "check": "toy regression",
+            "ok": False,
+            "weight": 10,
+            "detail": str(exc),
+        }
 
 
 def run_eval(
@@ -373,7 +400,7 @@ def run_eval(
         if repo_root is not None
         else (config.REPO_ROOT if (config.REPO_ROOT / "tests").is_dir() else config.ROOT)
     )
-    py = sys.executable
+    py_prefix = [sys.executable, "-B"] if sys.dont_write_bytecode else [sys.executable]
     cli = str(config.SCRIPT_PATH.resolve())
 
     doctor = doctor_checks()
@@ -396,25 +423,25 @@ def run_eval(
 
     jobs = [
         lambda: _run_subprocess_check(
-            repo, "unit tests", [py, "-m", "unittest", "discover", "-s", "tests"], 15
+            repo, "unit tests", [*py_prefix, "-m", "unittest", "discover", "-s", "tests"], 15
         ),
         lambda: _run_subprocess_check(
-            repo, "repo checks", [py, str(repo / "tests/check_repo.py")], 10
+            repo, "repo checks", [*py_prefix, str(repo / "tests/check_repo.py")], 10
         ),
         lambda: _run_subprocess_check(
             repo,
             "example gates",
-            [py, cli, "validate", str(repo / "examples/toy-lab/dossier"), "--strict"],
+            [*py_prefix, cli, "validate", str(repo / "examples/toy-lab/dossier"), "--strict"],
             15,
         ),
         lambda: _run_subprocess_check(
             repo,
             "example audit",
-            [py, cli, "audit", str(repo / "examples/toy-lab/dossier")],
+            [*py_prefix, cli, "audit", str(repo / "examples/toy-lab/dossier")],
             10,
         ),
         lambda: _run_toy_regression(repo),
-        lambda: _run_subprocess_check(repo, "cli version", [py, cli, "--version"], 5),
+        lambda: _run_subprocess_check(repo, "cli version", [*py_prefix, cli, "--version"], 5),
         variant_check,
         lambda: _run_campaign_smoke(cli),
     ]

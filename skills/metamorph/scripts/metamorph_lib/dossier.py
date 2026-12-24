@@ -1123,8 +1123,17 @@ def cmd_verify(args: Any) -> int:
     d = Path(args.dir)
     if not (d / "dossier.json").exists():
         config.die(f"not a dossier: {d}")
+    out_target = getattr(args, "out", None)
+    no_write = bool(getattr(args, "no_write", False))
+    if out_target is not None:
+        if not str(out_target).strip():
+            config.die("--out path cannot be empty", 2)
+        if no_write:
+            config.die("--out and --no-write are mutually exclusive", 2)
     report = run_verify(d, min_reliability=args.min_reliability)
-    io_utils.atomic_write_json(d / "verifier-report.json", report)
+    if not no_write:
+        dest = Path(out_target) if out_target is not None else (d / "verifier-report.json")
+        io_utils.atomic_write_json(dest, report)
     if args.json:
         print(json.dumps(report, indent=2))
     else:

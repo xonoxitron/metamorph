@@ -91,12 +91,17 @@ jobs:
           python-version: "3.12"
 
       - name: Harness self-evaluation (full 100/100 score)
-        run: python skills/metamorph/scripts/metamorph.py eval --min-score 100
+        run: |
+          python skills/metamorph/scripts/metamorph.py eval --min-score 100
+          test ! -e examples/toy-lab/morphd-asan
+          test ! -e examples/toy-lab/morphd-fixed-asan
 
       - name: Adversarial verify (toy-lab dossier)
         run: |
-          python skills/metamorph/scripts/metamorph.py verify examples/toy-lab/dossier
-          rm -f examples/toy-lab/dossier/verifier-report.json
+          python skills/metamorph/scripts/metamorph.py verify examples/toy-lab/dossier --no-write
+          python skills/metamorph/scripts/metamorph.py verify examples/toy-lab/dossier --out "$RUNNER_TEMP/verifier-report.json"
+          test -f "$RUNNER_TEMP/verifier-report.json"
+          test ! -e examples/toy-lab/dossier/verifier-report.json
 
       - name: Toy lab regression driver and control-flow hijack demo
         run: |

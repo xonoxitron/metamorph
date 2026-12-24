@@ -187,6 +187,16 @@ def _reg_verify(p: argparse.ArgumentParser) -> None:
     p.add_argument("dir")
     p.add_argument("--min-reliability", type=float, default=0.5)
     p.add_argument("--json", action="store_true")
+    out_group = p.add_mutually_exclusive_group()
+    out_group.add_argument(
+        "--out",
+        help="write verifier report to a custom path instead of <dir>/verifier-report.json",
+    )
+    out_group.add_argument(
+        "--no-write",
+        action="store_true",
+        help="do not write verifier-report.json to disk",
+    )
 
 
 def _reg_memory(p: argparse.ArgumentParser) -> None:

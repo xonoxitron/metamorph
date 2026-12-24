@@ -138,8 +138,9 @@ from Naptime: several independent trajectories, each with a verification oracle.
 
 `metamorph verify` is stricter than `validate`: it runs the strict gates, then vetoes
 confirmed hypotheses without evidence and novelty dossiers without a prior-art section. It
-defaults to REJECT, writes `verifier-report.json`, and exits non-zero on any veto. The
-reviewer is now a gate, not a document.
+defaults to REJECT, writes `verifier-report.json` in the dossier (use `--out <path>` to write
+elsewhere or `--no-write` for a strictly read-only check), and exits non-zero on any veto.
+The reviewer is now a gate, not a document.
 
 ### Memory
 

@@ -50,8 +50,13 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
 
+[tool.ruff.lint.per-file-ignores]
+# metamorph.py fast-paths --version before stdlib imports to keep cold startup minimal.
+"skills/metamorph/scripts/metamorph.py" = ["E402"]
+
 [tool.mypy]
-python_version = "3.9"
+# mypy 2.x minimum target; Python 3.9 runtime compatibility is enforced by ruff and CI matrix.
+python_version = "3.10"
 mypy_path = "skills/metamorph/scripts"
 warn_unused_ignores = true
 
