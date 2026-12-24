@@ -12,6 +12,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
+
+from _helpers import _can_create_symlink
 
 CHECK_REPO_PATH = Path(__file__).resolve().parent / "check_repo.py"
 
@@ -47,7 +50,7 @@ class CheckRepoTests(unittest.TestCase):
         (root / "quarantine").mkdir()
         (root / "quarantine" / "bad.json").write_text("{broken", encoding="utf-8")
         (root / "elf.bin").write_bytes(b"\x7fELF\x02\x01\x01\x00" + b"AKIA" + b"1234567890ABCDEF")
-        if hasattr(os, "symlink"):
+        if _can_create_symlink():
             os.symlink(root / "ok.txt", root / "link.txt")
 
         found = [p.relative_to(root).as_posix() for p in cr.tracked_files(root)]
@@ -65,6 +68,20 @@ class CheckRepoTests(unittest.TestCase):
         found = [p.relative_to(root).as_posix() for p in cr.tracked_files(root)]
         self.assertEqual(found, ["tracked.json"])
         self.assertEqual(cr.check_json(root), [])
+
+    def test_real_repo_passes_all_checks_with_single_tracked_files_call(self) -> None:
+        orig_tracked = cr.tracked_files
+        call_count = 0
+
+        def counting_tracked(root: Path = cr.ROOT) -> list[Path]:
+            nonlocal call_count
+            call_count += 1
+            return orig_tracked(root)
+
+        with mock.patch.object(cr, "tracked_files", side_effect=counting_tracked):
+            errs = cr.run_all(cr.ROOT)
+        self.assertEqual(errs, [])
+        self.assertEqual(call_count, 1)
 
     def test_check_secrets_detects_all_secret_patterns_and_pii(self) -> None:
         samples: list[tuple[str, str]] = [
@@ -127,6 +144,88 @@ class CheckRepoTests(unittest.TestCase):
         )
         self.assertEqual(cr.check_skill(root), [])
 
+    def test_check_reference_index_parity_h1_titles_and_schema(self) -> None:
+        # Real repo index passes cleanly.
+        self.assertEqual(cr.check_reference_index(cr.ROOT), [])
+
+        root = self._tmp()
+        refs = root / "skills" / "metamorph" / "references"
+        refs.mkdir(parents=True)
+        # Missing index.json
+        self.assertTrue(any("missing" in e for e in cr.check_reference_index(root)))
+
+        # Create sample playbooks + mismatched index.json
+        (refs / "alpha.md").write_text("# Alpha Guide\n\nBody.\n", encoding="utf-8")
+        (refs / "beta.md").write_text("# Beta Guide\n\nBody.\n", encoding="utf-8")
+        index_obj = {
+            "schema": "wrong-schema",
+            "count": 99,
+            "references": [
+                {
+                    "file": "alpha.md",
+                    "title": "Wrong Title",
+                    "group": "core",
+                    "stages": ["M"],
+                    "domains": ["web"],
+                    "words": 10,
+                    "summary": "Alpha summary",
+                    "load_when": "Stage M",
+                    "cli_commands": ["init"],
+                },
+                {
+                    "file": "ghost.md",
+                    "title": "Ghost",
+                    "group": "core",
+                    "stages": ["M"],
+                    "domains": ["web"],
+                    "words": 10,
+                    "summary": "Ghost",
+                    "load_when": "never",
+                    "cli_commands": [],
+                },
+            ],
+        }
+        (refs / "index.json").write_text(json.dumps(index_obj), encoding="utf-8")
+        errs = cr.check_reference_index(root)
+        self.assertTrue(any("schema" in e for e in errs))
+        self.assertTrue(any("count" in e for e in errs))
+        self.assertTrue(any("H1 mismatch" in e for e in errs))
+        self.assertTrue(any("missing file: references/ghost.md" in e for e in errs))
+        self.assertTrue(any("missing from index.json: references/beta.md" in e for e in errs))
+
+        # Exact parity with MIN_REFERENCES patched to 2 passes cleanly.
+        index_ok = {
+            "schema": cr.REFERENCE_INDEX_SCHEMA,
+            "count": 2,
+            "references": [
+                {
+                    "file": "alpha.md",
+                    "title": "Alpha Guide",
+                    "group": "core",
+                    "stages": ["M"],
+                    "domains": ["web"],
+                    "words": 10,
+                    "summary": "Alpha summary",
+                    "load_when": "Stage M",
+                    "cli_commands": ["init"],
+                },
+                {
+                    "file": "beta.md",
+                    "title": "Beta Guide",
+                    "group": "core",
+                    "stages": ["E"],
+                    "domains": ["intel"],
+                    "words": 12,
+                    "summary": "Beta summary",
+                    "load_when": "Stage E",
+                    "cli_commands": ["kev"],
+                },
+            ],
+        }
+        (refs / "index.json").write_text(json.dumps(index_ok), encoding="utf-8")
+        with mock.patch.object(cr, "MIN_REFERENCES", 2):
+            self.assertEqual(cr.check_reference_index(root), [])
+
     def test_check_templates_bidirectional_and_config_parity(self) -> None:
         root = self._tmp()
         scripts = root / "skills" / "metamorph" / "scripts"
@@ -154,9 +253,9 @@ class CheckRepoTests(unittest.TestCase):
         (root / "img.svg").write_text("<svg/>\n", encoding="utf-8")
         (root / "doc.md").write_text(
             "# Doc\n\n"
-            "Valid: [ok](target.md#deep-section) and <img src=\"img.svg\">\n\n"
+            'Valid: [ok](target.md#deep-section) and <img src="img.svg">\n\n'
             "Inline code ignored: `[nope](missing-inline.md)`\n\n"
-            "```markdown\n[nope](missing-fenced.md)\n<img src=\"missing-fenced.png\">\n```\n",
+            '```markdown\n[nope](missing-fenced.md)\n<img src="missing-fenced.png">\n```\n',
             encoding="utf-8",
         )
         self.assertEqual(cr.check_links(root), [])
@@ -173,12 +272,22 @@ class CheckRepoTests(unittest.TestCase):
         self.assertTrue(any("nonexistent-anchor" in e for e in errs))
         self.assertTrue(any("missing.png" in e for e in errs))
 
-    def test_check_assets_catches_bad_shell_syntax_and_low_ref_count(self) -> None:
+    def test_check_assets_shell_syntax_migration_doc_and_windows_sh_skip(self) -> None:
         root = self._tmp()
-        (root / "bad.sh").write_text("#!/bin/sh\nif [ 1 = 1 ]; then\n  echo oops\n", encoding="utf-8")
+        (root / "bad.sh").write_text(
+            "#!/bin/sh\nif [ 1 = 1 ]; then\n  echo oops\n", encoding="utf-8"
+        )
         errs = cr.check_assets(root)
         self.assertTrue(any("bad.sh fails shell syntax check" in e for e in errs))
         self.assertTrue(any(f"at least {cr.MIN_REFERENCES}" in e for e in errs))
+        self.assertTrue(any("docs/migration-v3.md" in e for e in errs))
+
+        # On Windows (`sys.platform == "win32"`) with no `sh` binary, shell syntax check skips cleanly.
+        with mock.patch.object(cr.shutil, "which", return_value=None), mock.patch.object(
+            cr.sys, "platform", "win32"
+        ):
+            win_errs = cr.check_assets(root)
+        self.assertFalse(any("fails shell syntax check" in e for e in win_errs))
 
     def test_check_dossier_artifacts_verifies_sha256_and_boundaries(self) -> None:
         root = self._tmp()
@@ -242,9 +351,6 @@ class CheckRepoTests(unittest.TestCase):
         (root / "pyproject.toml").write_text('version = "1.2.1"\n', encoding="utf-8")
         errs_pyp = cr.check_versions(root)
         self.assertTrue(any("version mismatch" in e and "pyproject" in e for e in errs_pyp))
-
-    def test_real_repo_passes_all_checks(self) -> None:
-        self.assertEqual(cr.run_all(cr.ROOT), [])
 
 
 if __name__ == "__main__":

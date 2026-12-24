@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repository checks: skill structure, templates, JSON, links, versions, assets, artifacts, tables, secrets."""
+"""Repository checks: skill structure, reference index, templates, JSON, links, versions, assets, artifacts, tables, secrets."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -14,6 +15,7 @@ from pathlib import Path
 
 ROOT: Path = Path(__file__).resolve().parent.parent
 MIN_REFERENCES: int = 33
+REFERENCE_INDEX_SCHEMA: str = "metamorph/reference-index@1"
 
 _SKIP_DIRS: frozenset[str] = frozenset({
     ".git",
@@ -100,7 +102,106 @@ SECRET_PATTERNS: dict[str, re.Pattern[str]] = {
     "google_api_key": re.compile(r"AIza[0-9A-Za-z_-]{35}"),
 }
 
+_SECRET_ANCHORS: dict[str, tuple[str, ...]] = {
+    "aws_access_key": ("AKIA",),
+    "aws_temp_key": ("ASIA",),
+    "github_token": ("ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
+    "github_pat": ("github_pat_",),
+    "anthropic_api_key": ("sk-ant-",),
+    "openai_api_key": ("sk-",),
+    "slack_token": ("xoxb-", "xoxa-", "xoxp-", "xoxr-", "xoxs-"),
+    "private_key": ("-----BEGIN ",),
+    "google_api_key": ("AIza",),
+}
+_FAST_SECRET_TOKENS: tuple[str, ...] = (
+    "AKIA",
+    "ASIA",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "sk-",
+    "xoxb-",
+    "xoxa-",
+    "xoxp-",
+    "xoxr-",
+    "xoxs-",
+    "-----BEGIN ",
+    "AIza",
+)
+_TABLE_SPLIT_RE = re.compile(r"(?<!\\)\|")
+_TABLE_SEP_RE = re.compile(r"[ :|-]+")
+
 PII_HOME_PATH_RE = re.compile(r"(?:/home/|/Users/|C:\\Users\\)([A-Za-z0-9._-]+)[/\\]")
+
+
+def _rel(path: Path, root: Path) -> str:
+    """Format path relative to root with POSIX forward slashes on all platforms."""
+    return path.relative_to(root).as_posix()
+
+
+class _RepoCache:
+    """Per-run cache eliminating redundant `git ls-files` spawns and repeated file reads."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._files: list[Path] | None = None
+        self._text: dict[Path, str] = {}
+        self._binary: dict[Path, bool] = {}
+        self._slugs: dict[Path, set[str]] = {}
+
+    def files(self) -> list[Path]:
+        if self._files is None:
+            self._files = tracked_files(self.root)
+        return self._files
+
+    def is_binary(self, path: Path) -> bool:
+        cached = self._binary.get(path)
+        if cached is not None:
+            return cached
+        if path.suffix.lower() in _BINARY_EXTS:
+            self._binary[path] = True
+            return True
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            self._binary[path] = True
+            return True
+        head = raw[:4096]
+        is_bin = b"\x00" in head or head.startswith(b"\x7fELF")
+        self._binary[path] = is_bin
+        if not is_bin:
+            self._text[path] = raw.decode("utf-8", errors="replace")
+        return is_bin
+
+    def read_text(self, path: Path) -> str | None:
+        cached = self._text.get(path)
+        if cached is not None:
+            return cached
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return None
+        head = raw[:4096]
+        self._binary[path] = (
+            path.suffix.lower() in _BINARY_EXTS
+            or b"\x00" in head
+            or head.startswith(b"\x7fELF")
+        )
+        cached = raw.decode("utf-8", errors="replace")
+        self._text[path] = cached
+        return cached
+
+    def heading_slugs(self, path: Path) -> set[str]:
+        resolved = path.resolve()
+        cached = self._slugs.get(resolved)
+        if cached is None:
+            text = self.read_text(resolved)
+            cached = _heading_slugs_from_text(text or "")
+            self._slugs[resolved] = cached
+        return cached
 
 
 def tracked_files(root: Path = ROOT) -> list[Path]:
@@ -116,7 +217,7 @@ def tracked_files(root: Path = ROOT) -> list[Path]:
             for raw in proc.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
                 if not raw:
                     continue
-                candidate = root / raw
+                candidate = root.joinpath(*raw.split("/"))
                 if candidate.is_file() and not candidate.is_symlink():
                     out.append(candidate)
             return sorted(out)
@@ -165,8 +266,7 @@ def _slugify_heading(heading: str) -> str:
     return s.replace(" ", "-")
 
 
-def _heading_slugs(path: Path) -> set[str]:
-    text = path.read_text(encoding="utf-8", errors="replace")
+def _heading_slugs_from_text(text: str) -> set[str]:
     in_fence = False
     fence_char = ""
     counts: dict[str, int] = {}
@@ -196,7 +296,13 @@ def _heading_slugs(path: Path) -> set[str]:
     return slugs
 
 
+def _heading_slugs(path: Path) -> set[str]:
+    return _heading_slugs_from_text(path.read_text(encoding="utf-8", errors="replace"))
+
+
 def _strip_markdown_code(text: str) -> str:
+    if "`" not in text and "~~~" not in text:
+        return text
     out: list[str] = []
     in_fence = False
     fence_char = ""
@@ -211,16 +317,51 @@ def _strip_markdown_code(text: str) -> str:
                 in_fence = False
             continue
         if not in_fence:
-            out.append(_INLINE_CODE_RE.sub("", line))
+            out.append(_INLINE_CODE_RE.sub("", line) if "`" in line else line)
     return "\n".join(out)
 
 
-def check_skill(root: Path = ROOT) -> list[str]:
+def _extract_h1_title(text: str) -> str | None:
+    in_fence = False
+    fence_char = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("```", "~~~")):
+            ch = stripped[0]
+            if not in_fence:
+                in_fence = True
+                fence_char = ch
+            elif ch == fence_char:
+                in_fence = False
+            continue
+        if in_fence:
+            continue
+        if line.startswith("# "):
+            return line[2:].strip()
+    return None
+
+
+def _read_cached_text(path: Path, cache: _RepoCache | None) -> str | None:
+    if cache is not None:
+        return cache.read_text(path)
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _get_files(root: Path, cache: _RepoCache | None) -> list[Path]:
+    return cache.files() if cache is not None else tracked_files(root)
+
+
+def check_skill(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
     errs: list[str] = []
     skill = root / "skills" / "metamorph" / "SKILL.md"
     if not skill.exists():
         return ["SKILL.md missing"]
-    text = skill.read_text(encoding="utf-8")
+    text = _read_cached_text(skill, cache)
+    if text is None:
+        return ["SKILL.md unreadable"]
     lines = text.splitlines()
     if len(lines) > 500:
         errs.append(f"SKILL.md is {len(lines)} lines (max 500)")
@@ -243,13 +384,108 @@ def check_skill(root: Path = ROOT) -> list[str]:
 
     refs_dir = root / "skills" / "metamorph" / "references"
     referenced = set(re.findall(r"references/([a-z0-9-]+\.md)", text))
-    for ref in sorted(referenced):
-        if not (refs_dir / ref).is_file():
-            errs.append(f"SKILL.md references missing file: references/{ref}")
+    errs.extend(
+        f"SKILL.md references missing file: references/{ref}"
+        for ref in sorted(referenced)
+        if not (refs_dir / ref).is_file()
+    )
     if refs_dir.is_dir():
         actual = {p.name for p in refs_dir.glob("*.md") if p.is_file() and not p.is_symlink()}
-        for orphan in sorted(actual - referenced):
-            errs.append(f"orphaned reference playbook not cited in SKILL.md: references/{orphan}")
+        errs.extend(
+            f"orphaned reference playbook not cited in SKILL.md: references/{orphan}"
+            for orphan in sorted(actual - referenced)
+        )
+    return errs
+
+
+def check_reference_index(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
+    """Verify `skills/metamorph/references/index.json` schema, 33/33 file parity, and H1 titles."""
+    errs: list[str] = []
+    refs_dir = root / "skills" / "metamorph" / "references"
+    index_path = refs_dir / "index.json"
+    if not index_path.is_file():
+        return ["reference index missing: skills/metamorph/references/index.json"]
+
+    raw_text = _read_cached_text(index_path, cache)
+    if raw_text is None:
+        return ["reference index unreadable: skills/metamorph/references/index.json"]
+    try:
+        data = json.loads(raw_text)
+    except ValueError as exc:
+        return [f"reference index invalid JSON: {exc}"]
+    if not isinstance(data, dict):
+        return ["reference index must be a JSON object"]
+    if data.get("schema") != REFERENCE_INDEX_SCHEMA:
+        errs.append(
+            f"reference index schema must be {REFERENCE_INDEX_SCHEMA!r} "
+            f"(got {data.get('schema')!r})"
+        )
+
+    entries = data.get("references")
+    if not isinstance(entries, list) or not entries:
+        return [*errs, "reference index missing non-empty references list"]
+
+    declared_count = data.get("count")
+    if declared_count != len(entries):
+        errs.append(
+            f"reference index count ({declared_count}) does not match entries ({len(entries)})"
+        )
+
+    actual_files = {
+        p.name for p in refs_dir.glob("*.md") if p.is_file() and not p.is_symlink()
+    }
+    if len(actual_files) < MIN_REFERENCES:
+        errs.append(
+            f"expected at least {MIN_REFERENCES} reference playbooks, found {len(actual_files)}"
+        )
+
+    seen_files: set[str] = set()
+    for idx, entry in enumerate(entries, 1):
+        if not isinstance(entry, dict):
+            errs.append(f"reference index entry #{idx} is not an object")
+            continue
+        fname = entry.get("file")
+        if not isinstance(fname, str) or not fname.endswith(".md"):
+            errs.append(f"reference index entry #{idx} has invalid file: {fname!r}")
+            continue
+        if fname in seen_files:
+            errs.append(f"reference index duplicate file entry: {fname}")
+            continue
+        seen_files.add(fname)
+
+        ref_path = refs_dir / fname
+        if not ref_path.is_file() or ref_path.is_symlink():
+            errs.append(f"reference index lists missing file: references/{fname}")
+            continue
+
+        md_text = _read_cached_text(ref_path, cache)
+        h1 = _extract_h1_title(md_text or "")
+        title = entry.get("title")
+        if not isinstance(title, str) or not title.strip():
+            errs.append(f"reference index entry {fname} missing title")
+        elif h1 is None:
+            errs.append(f"reference playbook missing H1 title: references/{fname}")
+        elif title != h1:
+            errs.append(
+                f"reference index H1 mismatch for {fname}: index={title!r} vs file={h1!r}"
+            )
+
+        for field in ("group", "summary", "load_when"):
+            val = entry.get(field)
+            if not isinstance(val, str) or not val.strip():
+                errs.append(f"reference index entry {fname} missing {field}")
+        for list_field in ("stages", "domains", "cli_commands"):
+            lval = entry.get(list_field)
+            if not isinstance(lval, list) or not all(isinstance(x, str) for x in lval):
+                errs.append(f"reference index entry {fname} has invalid {list_field}")
+        words = entry.get("words")
+        if isinstance(words, bool) or not isinstance(words, int) or words <= 0:
+            errs.append(f"reference index entry {fname} has invalid word count: {words!r}")
+
+    errs.extend(
+        f"reference playbook missing from index.json: references/{missing}"
+        for missing in sorted(actual_files - seen_files)
+    )
     return errs
 
 
@@ -260,18 +496,20 @@ def _extract_template_files(text: str) -> list[str] | None:
     return re.findall(r'"([^"]+)"', m.group(1))
 
 
-def check_templates(root: Path = ROOT) -> list[str]:
+def check_templates(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
     errs: list[str] = []
     cli_path = root / "skills" / "metamorph" / "scripts" / "metamorph.py"
     if not cli_path.is_file():
         return ["CLI script missing: skills/metamorph/scripts/metamorph.py"]
-    names = _extract_template_files(cli_path.read_text(encoding="utf-8"))
+    cli_text = _read_cached_text(cli_path, cache) or ""
+    names = _extract_template_files(cli_text)
     if names is None:
         return ["TEMPLATE_FILES not found in CLI"]
 
     config_path = root / "skills" / "metamorph" / "scripts" / "metamorph_lib" / "config.py"
     if config_path.is_file():
-        cfg_names = _extract_template_files(config_path.read_text(encoding="utf-8"))
+        cfg_text = _read_cached_text(config_path, cache) or ""
+        cfg_names = _extract_template_files(cfg_text)
         if cfg_names is None:
             errs.append("TEMPLATE_FILES not found in metamorph_lib/config.py")
         elif cfg_names != names:
@@ -279,36 +517,60 @@ def check_templates(root: Path = ROOT) -> list[str]:
 
     tmpl_dir = root / "skills" / "metamorph" / "assets" / "templates"
     listed = set(names)
-    for name in names:
-        if not (tmpl_dir / name).is_file():
-            errs.append(f"template listed in CLI but missing: {name}")
+    errs.extend(
+        f"template listed in CLI but missing: {name}"
+        for name in names
+        if not (tmpl_dir / name).is_file()
+    )
     if tmpl_dir.is_dir():
         actual = {p.name for p in tmpl_dir.iterdir() if p.is_file() and not p.is_symlink()}
-        for orphan in sorted(actual - listed):
-            errs.append(f"orphaned template not listed in TEMPLATE_FILES: {orphan}")
+        errs.extend(
+            f"orphaned template not listed in TEMPLATE_FILES: {orphan}"
+            for orphan in sorted(actual - listed)
+        )
     return errs
 
 
-def check_json(root: Path = ROOT) -> list[str]:
+def _validate_json_file(path: Path, root: Path, cache: _RepoCache | None) -> str | None:
+    text = _read_cached_text(path, cache)
+    if text is None:
+        return f"unreadable JSON: {_rel(path, root)}"
+    try:
+        json.loads(text)
+    except ValueError as exc:
+        return f"invalid JSON: {_rel(path, root)} ({exc})"
+    return None
+
+
+def check_json(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
     errs: list[str] = []
-    for path in tracked_files(root):
+    for path in _get_files(root, cache):
         if path.suffix.lower() != ".json":
             continue
-        try:
-            json.loads(path.read_text(encoding="utf-8"))
-        except ValueError as exc:
-            errs.append(f"invalid JSON: {path.relative_to(root)} ({exc})")
+        err = _validate_json_file(path, root, cache)
+        if err is not None:
+            errs.append(err)
     return errs
 
 
-def check_links(root: Path = ROOT) -> list[str]:
+def check_links(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
     errs: list[str] = []
     slug_cache: dict[Path, set[str]] = {}
-    for md in tracked_files(root):
+    for md in _get_files(root, cache):
         if md.suffix.lower() != ".md":
             continue
-        cleaned = _strip_markdown_code(md.read_text(encoding="utf-8", errors="replace"))
-        raw_targets = _LINK_RE.findall(cleaned) + _HTML_REF_RE.findall(cleaned)
+        raw_md = _read_cached_text(md, cache)
+        if raw_md is None or ("](" not in raw_md and "<" not in raw_md):
+            continue
+        cleaned = _strip_markdown_code(raw_md)
+        raw_targets: list[str] = []
+        if "](" in cleaned:
+            raw_targets.extend(_LINK_RE.findall(cleaned))
+        if "<" in cleaned:
+            raw_targets.extend(_HTML_REF_RE.findall(cleaned))
+        if not raw_targets:
+            continue
+        md_rel = _rel(md, root)
         for raw in raw_targets:
             token = raw.strip()
             if token.startswith("<") and ">" in token:
@@ -325,18 +587,22 @@ def check_links(root: Path = ROOT) -> list[str]:
                 path_part, anchor = token, ""
             target = md if not path_part else (md.parent / path_part)
             if not target.exists():
-                errs.append(f"broken relative link in {md.relative_to(root)}: {token}")
+                errs.append(f"broken relative link in {md_rel}: {token}")
                 continue
             if anchor and target.is_file() and target.suffix.lower() == ".md":
-                resolved = target.resolve()
-                if resolved not in slug_cache:
-                    slug_cache[resolved] = _heading_slugs(resolved)
-                if anchor.lower() not in slug_cache[resolved]:
-                    errs.append(f"broken anchor link in {md.relative_to(root)}: {token}")
+                if cache is not None:
+                    slugs = cache.heading_slugs(target)
+                else:
+                    resolved = target.resolve()
+                    if resolved not in slug_cache:
+                        slug_cache[resolved] = _heading_slugs(resolved)
+                    slugs = slug_cache[resolved]
+                if anchor.lower() not in slugs:
+                    errs.append(f"broken anchor link in {md_rel}: {token}")
     return errs
 
 
-def check_versions(root: Path = ROOT) -> list[str]:
+def check_versions(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
     errs: list[str] = []
     sources: list[tuple[str, Path, str, int]] = [
         (
@@ -376,7 +642,8 @@ def check_versions(root: Path = ROOT) -> list[str]:
         if not path.is_file():
             versions[label] = None
             continue
-        m = re.search(pattern, path.read_text(encoding="utf-8"), flags)
+        text = _read_cached_text(path, cache) or ""
+        m = re.search(pattern, text, flags)
         versions[label] = m.group(1) if m else None
 
     if None in versions.values():
@@ -387,8 +654,15 @@ def check_versions(root: Path = ROOT) -> list[str]:
     return errs
 
 
-def check_assets(root: Path = ROOT) -> list[str]:
-    errs: list[str] = []
+def _check_sh_syntax(sh_bin: str, sh_path: Path, root: Path) -> str | None:
+    try:
+        subprocess.run([sh_bin, "-n", str(sh_path)], check=True, capture_output=True)
+    except (OSError, subprocess.CalledProcessError):
+        return f"{_rel(sh_path, root)} fails shell syntax check (sh -n)"
+    return None
+
+
+def check_assets(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
     required = [
         "DISCLAIMER.md",
         "bootstrap.sh",
@@ -399,26 +673,27 @@ def check_assets(root: Path = ROOT) -> list[str]:
         "docs/bootstrap.md",
         "docs/bootstrap-prompt.md",
         "docs/dossier-format.md",
+        "docs/migration-v3.md",
         "docs/runtime.md",
         "docs/sentinel-watch.md",
     ]
-    for rel in required:
-        if not (root / rel).exists():
-            errs.append(f"required asset missing: {rel}")
+    errs = [f"required asset missing: {rel}" for rel in required if not (root / rel).exists()]
 
     refs_dir = root / "skills" / "metamorph" / "references"
     refs = sorted(refs_dir.glob("*.md")) if refs_dir.is_dir() else []
     if len(refs) < MIN_REFERENCES:
         errs.append(f"expected at least {MIN_REFERENCES} reference playbooks, found {len(refs)}")
 
-    sh_files = [p for p in tracked_files(root) if p.suffix.lower() == ".sh"]
+    sh_files = [p for p in _get_files(root, cache) if p.suffix.lower() == ".sh"]
     if not sh_files and (root / "bootstrap.sh").is_file():
         sh_files = [root / "bootstrap.sh"]
-    for sh_path in sh_files:
-        try:
-            subprocess.run(["sh", "-n", str(sh_path)], check=True, capture_output=True)
-        except (OSError, subprocess.CalledProcessError):
-            errs.append(f"{sh_path.relative_to(root)} fails shell syntax check (sh -n)")
+    sh_bin = shutil.which("sh")
+    if sh_bin is not None or sys.platform != "win32":
+        effective_sh = sh_bin or "sh"
+        for sh_path in sh_files:
+            err = _check_sh_syntax(effective_sh, sh_path, root)
+            if err is not None:
+                errs.append(err)
 
     banner = root / "assets" / "banner.svg"
     if banner.is_file():
@@ -429,22 +704,56 @@ def check_assets(root: Path = ROOT) -> list[str]:
 
     readme_path = root / "README.md"
     if readme_path.is_file():
-        readme = readme_path.read_text(encoding="utf-8").lower()
-        for keyword in ("zero-day", "abliterated", "exploit-archetypes", "bootstrap"):
-            if keyword not in readme:
-                errs.append(f"README missing expected keyword: {keyword}")
+        readme = (_read_cached_text(readme_path, cache) or "").lower()
+        errs.extend(
+            f"README missing expected keyword: {keyword}"
+            for keyword in ("zero-day", "abliterated", "exploit-archetypes", "bootstrap")
+            if keyword not in readme
+        )
     return errs
 
 
-def check_dossier_artifacts(root: Path = ROOT) -> list[str]:
+def _check_single_artifact(
+    entry: object, idx: int, dossier_dir: Path, dossier_resolved: Path
+) -> str | None:
+    if not isinstance(entry, dict):
+        return f"toy-lab dossier artifact #{idx} is not an object"
+    raw_path = entry.get("path")
+    expected = entry.get("sha256")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return f"toy-lab dossier artifact #{idx} missing path"
+    if not isinstance(expected, str) or not _SHA256_RE.match(expected.lower()):
+        return f"toy-lab dossier artifact {raw_path} has invalid sha256"
+    candidate = dossier_dir / raw_path
+    if candidate.is_symlink():
+        return f"toy-lab dossier artifact is a symlink: {raw_path}"
+    try:
+        candidate.resolve().relative_to(dossier_resolved)
+    except (ValueError, OSError):
+        return f"toy-lab dossier artifact escapes dossier dir: {raw_path}"
+    if not candidate.is_file():
+        return f"toy-lab dossier artifact missing on disk: {raw_path}"
+    actual = _sha256_file(candidate)
+    if actual != expected.lower():
+        return (
+            f"toy-lab dossier artifact SHA-256 mismatch for {raw_path}: "
+            f"expected {expected[:12]}, got {actual[:12]}"
+        )
+    return None
+
+
+def check_dossier_artifacts(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
     """Verify artifact SHA-256 hashes declared in examples/toy-lab/dossier/dossier.json."""
     errs: list[str] = []
     dossier_dir = root / "examples" / "toy-lab" / "dossier"
     manifest_path = dossier_dir / "dossier.json"
     if not manifest_path.is_file():
         return ["toy-lab dossier manifest missing: examples/toy-lab/dossier/dossier.json"]
+    raw_manifest = _read_cached_text(manifest_path, cache)
+    if raw_manifest is None:
+        return ["toy-lab dossier.json unreadable"]
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = json.loads(raw_manifest)
     except ValueError as exc:
         return [f"toy-lab dossier.json invalid JSON: {exc}"]
     if not isinstance(manifest, dict):
@@ -455,35 +764,9 @@ def check_dossier_artifacts(root: Path = ROOT) -> list[str]:
 
     dossier_resolved = dossier_dir.resolve()
     for idx, entry in enumerate(artifacts, 1):
-        if not isinstance(entry, dict):
-            errs.append(f"toy-lab dossier artifact #{idx} is not an object")
-            continue
-        raw_path = entry.get("path")
-        expected = entry.get("sha256")
-        if not isinstance(raw_path, str) or not raw_path.strip():
-            errs.append(f"toy-lab dossier artifact #{idx} missing path")
-            continue
-        if not isinstance(expected, str) or not _SHA256_RE.match(expected.lower()):
-            errs.append(f"toy-lab dossier artifact {raw_path} has invalid sha256")
-            continue
-        candidate = dossier_dir / raw_path
-        if candidate.is_symlink():
-            errs.append(f"toy-lab dossier artifact is a symlink: {raw_path}")
-            continue
-        try:
-            candidate.resolve().relative_to(dossier_resolved)
-        except (ValueError, OSError):
-            errs.append(f"toy-lab dossier artifact escapes dossier dir: {raw_path}")
-            continue
-        if not candidate.is_file():
-            errs.append(f"toy-lab dossier artifact missing on disk: {raw_path}")
-            continue
-        actual = _sha256_file(candidate)
-        if actual != expected.lower():
-            errs.append(
-                f"toy-lab dossier artifact SHA-256 mismatch for {raw_path}: "
-                f"expected {expected[:12]}, got {actual[:12]}"
-            )
+        err = _check_single_artifact(entry, idx, dossier_dir, dossier_resolved)
+        if err is not None:
+            errs.append(err)
     return errs
 
 
@@ -493,7 +776,7 @@ def _split_table_cells(line: str) -> list[str]:
         s = s[1:]
     if s.endswith("|"):
         s = s[:-1]
-    return re.split(r"(?<!\\)\|", s)
+    return _TABLE_SPLIT_RE.split(s) if "\\" in s else s.split("|")
 
 
 def _flush_table(
@@ -501,84 +784,105 @@ def _flush_table(
 ) -> None:
     if not table:
         return
+    md_rel = _rel(md, root)
     counts = [len(_split_table_cells(line)) for line in table]
     if len(set(counts)) != 1:
-        errs.append(f"broken table at {md.relative_to(root)}:{start} (column counts {counts})")
+        errs.append(f"broken table at {md_rel}:{start} (column counts {counts})")
     if len(table) > 1:
         sep = table[1].strip().strip("|").strip()
-        if not re.fullmatch(r"[ :|-]+", sep) or "-" not in sep:
-            errs.append(f"table at {md.relative_to(root)}:{start + 1} has no separator row")
+        if not _TABLE_SEP_RE.fullmatch(sep) or "-" not in sep:
+            errs.append(f"table at {md_rel}:{start + 1} has no separator row")
     for offset, line in enumerate(table):
+        if "`" not in line:
+            continue
         for cell in _INLINE_CODE_RE.finditer(line):
             inner = cell.group(0)[1:-1]
             if "|" in inner and "\\|" not in inner:
                 errs.append(
-                    f"unescaped pipe in table code span at {md.relative_to(root)}:{start + offset} "
+                    f"unescaped pipe in table code span at {md_rel}:{start + offset} "
                     "(breaks columns)"
                 )
 
 
-def check_tables(root: Path = ROOT) -> list[str]:
+def check_tables(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
     """Detect broken Markdown tables: column drift and unescaped pipes in cells."""
     errs: list[str] = []
-    for md in tracked_files(root):
+    for md in _get_files(root, cache):
         if md.suffix.lower() != ".md":
             continue
-        lines = md.read_text(encoding="utf-8", errors="replace").splitlines()
+        raw_md = _read_cached_text(md, cache)
+        if raw_md is None or "|" not in raw_md:
+            continue
+        lines = raw_md.splitlines()
         in_fence = False
         table: list[str] = []
         start = 0
         for i, line in enumerate(lines, 1):
-            if line.strip().startswith("```"):
-                _flush_table(md, root, table, start, errs)
-                table = []
+            if not line:
+                if table:
+                    _flush_table(md, root, table, start, errs)
+                    table = []
+                continue
+            ch0 = line[0]
+            if (ch0 == "`" or (ch0 in " \t" and "`" in line)) and line.strip().startswith("```"):
+                if table:
+                    _flush_table(md, root, table, start, errs)
+                    table = []
                 in_fence = not in_fence
                 continue
             if in_fence:
                 continue
-            if line.lstrip().startswith("|"):
+            if ch0 == "|" or (ch0 in " \t" and line.lstrip().startswith("|")):
                 if not table:
                     start = i
                 table.append(line)
-            else:
+            elif table:
                 _flush_table(md, root, table, start, errs)
                 table = []
-        _flush_table(md, root, table, start, errs)
+        if table:
+            _flush_table(md, root, table, start, errs)
     return errs
 
 
-def check_secrets(root: Path = ROOT) -> list[str]:
+def check_secrets(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
     errs: list[str] = []
-    for path in tracked_files(root):
-        if _is_binary_file(path):
+    for path in _get_files(root, cache):
+        is_bin = cache.is_binary(path) if cache is not None else _is_binary_file(path)
+        if is_bin:
             continue
-        try:
-            text = path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
+        text = _read_cached_text(path, cache)
+        if text is None:
             continue
-        rel = path.relative_to(root)
-        for name, pattern in SECRET_PATTERNS.items():
-            if pattern.search(text):
-                errs.append(f"possible {name} in {rel}")
-        for match in PII_HOME_PATH_RE.finditer(text):
-            user = match.group(1).lower()
-            if user not in _SAFE_PII_USERS:
-                errs.append(f"possible developer home path PII ({match.group(0)}) in {rel}")
-                break
+        if any(tok in text for tok in _FAST_SECRET_TOKENS):
+            rel = _rel(path, root)
+            errs.extend(
+                f"possible {name} in {rel}"
+                for name, pattern in SECRET_PATTERNS.items()
+                if any(a in text for a in _SECRET_ANCHORS[name]) and pattern.search(text)
+            )
+        if "/home/" in text or "/Users/" in text or "C:\\Users\\" in text:
+            rel = _rel(path, root)
+            for match in PII_HOME_PATH_RE.finditer(text):
+                user = match.group(1).lower()
+                if user not in _SAFE_PII_USERS:
+                    errs.append(f"possible developer home path PII ({match.group(0)}) in {rel}")
+                    break
     return errs
 
 
 def run_all(root: Path = ROOT) -> list[str]:
+    cache = _RepoCache(root)
     errs: list[str] = []
-    errs.extend(check_skill(root))
-    errs.extend(check_templates(root))
-    errs.extend(check_json(root))
-    errs.extend(check_links(root))
-    errs.extend(check_versions(root))
-    errs.extend(check_assets(root))
-    errs.extend(check_dossier_artifacts(root))
-    errs.extend(check_tables(root))
-    errs.extend(check_secrets(root))
+    errs.extend(check_skill(root, cache))
+    errs.extend(check_reference_index(root, cache))
+    errs.extend(check_templates(root, cache))
+    errs.extend(check_json(root, cache))
+    errs.extend(check_links(root, cache))
+    errs.extend(check_versions(root, cache))
+    errs.extend(check_assets(root, cache))
+    errs.extend(check_dossier_artifacts(root, cache))
+    errs.extend(check_tables(root, cache))
+    errs.extend(check_secrets(root, cache))
     return errs
 
 
@@ -589,8 +893,8 @@ def main(root: Path = ROOT) -> int:
             print(f"FAIL {e}")
         return 1
     print(
-        "OK: skill structure, templates, JSON, links, versions, assets, "
-        "dossier artifacts, tables, secrets"
+        "OK: skill structure, reference index, templates, JSON, links, versions, "
+        "assets, dossier artifacts, tables, secrets"
     )
     return 0
 
