@@ -128,6 +128,7 @@ def _table_has_filled_row(section_body: str, *, min_filled_cells: int = 2) -> bo
     for line in section_body.splitlines():
         stripped = line.strip()
         if not stripped.startswith("|"):
+            seen_header = False
             continue
         cells = [c.strip() for c in stripped.strip("|").split("|")]
         if not cells:
@@ -492,22 +493,45 @@ def parse_novelty_log(text: str) -> tuple[int, set[str]]:
     return rows, sources
 
 
-def load_hypotheses(
+def _load_hypotheses_with_source(
     d: Path | str, *, ctx: io_utils.DossierContext | None = None
-) -> list[dict[str, Any]]:
-    """Load hypotheses from hypotheses.jsonl (if non-empty) else hypotheses.json."""
+) -> tuple[list[dict[str, Any]], str]:
+    """Load hypotheses and return (rows, source_relpath), preferring non-empty hypotheses.jsonl."""
     root = Path(d)
     jsonl = root / "hypotheses.jsonl"
     if jsonl.exists():
         rows = io_utils.read_jsonl_rows(jsonl)
         if rows:
-            return rows
+            return rows, "hypotheses.jsonl"
     data = ctx.json("hypotheses.json") if ctx is not None else io_utils.load_json(
         root / "hypotheses.json"
     )
     if isinstance(data, dict):
-        return [h for h in (data.get("hypotheses") or []) if isinstance(h, dict)]
-    return []
+        return [h for h in (data.get("hypotheses") or []) if isinstance(h, dict)], "hypotheses.json"
+    return [], "hypotheses.json"
+
+
+def load_hypotheses(
+    d: Path | str, *, ctx: io_utils.DossierContext | None = None
+) -> list[dict[str, Any]]:
+    """Load hypotheses from hypotheses.jsonl (if non-empty) else hypotheses.json."""
+    rows, _ = _load_hypotheses_with_source(d, ctx=ctx)
+    return rows
+
+
+def _has_evidence(ev: Any) -> bool:
+    """Return True if hypothesis evidence contains at least one non-empty entry."""
+    if isinstance(ev, str):
+        return bool(ev.strip())
+    if isinstance(ev, list):
+        return any(
+            (isinstance(x, str) and bool(x.strip()))
+            or (isinstance(x, dict) and bool(x))
+            for x in ev
+        )
+    if isinstance(ev, dict):
+        return bool(ev)
+    return False
 
 
 def check_dossier(
@@ -627,11 +651,11 @@ def check_dossier(
         else "root-cause.md missing statement or still scaffolded",
     )
 
-    hyp_rows = load_hypotheses(root, ctx=c)
-    hyp_raw = c.text("hypotheses.json")
+    hyp_rows, hyp_src = _load_hypotheses_with_source(root, ctx=c)
+    hyp_raw = c.text(hyp_src)
     hyp_ok = (
         bool(hyp_rows)
-        and (not (root / "hypotheses.json").exists() or not config.has_placeholder(hyp_raw))
+        and not config.has_placeholder(hyp_raw)
         and any(
             bool(_str_field(h, "statement"))
             and not config.has_placeholder(_str_field(h, "statement"))
@@ -643,7 +667,7 @@ def check_dossier(
         hyp_ok,
         "at least one testable hypothesis"
         if hyp_ok
-        else "hypotheses.json missing a testable hypothesis or still scaffolded",
+        else f"{hyp_src} missing a testable hypothesis or still scaffolded",
     )
 
     lab = c.text("lab-validation.md")
@@ -682,7 +706,12 @@ def check_dossier(
     cve_raw = c.text("cve-request.json")
     cve = c.json("cve-request.json")
     cve_ok = False
-    if isinstance(cve, dict) and not config.has_placeholder(cve_raw):
+    if (
+        isinstance(cve, dict)
+        and not config.has_placeholder(cve_raw)
+        and cve.get("dataType") == "CVE_RECORD"
+        and cve.get("dataVersion") == "5.1"
+    ):
         meta = cve.get("cveMetadata")
         containers = cve.get("containers")
         cna = containers.get("cna") if isinstance(containers, dict) else None
@@ -1081,7 +1110,7 @@ def run_verify(
         h for h in hypotheses if _str_field(h, "status").lower() == "confirmed"
     ]
     evidence_missing = [
-        str(h.get("id") or "?") for h in confirmed if not h.get("evidence")
+        str(h.get("id") or "?") for h in confirmed if not _has_evidence(h.get("evidence"))
     ]
     if evidence_missing:
         vetoes.append(
@@ -1186,8 +1215,8 @@ def cmd_audit(args: Any) -> int:
     ctx = io_utils.DossierContext(d)
     manifest = ctx.json("dossier.json")
     manifest_dict = manifest if isinstance(manifest, dict) else {}
-    hypotheses = load_hypotheses(d, ctx=ctx)
-    hyp_raw = ctx.text("hypotheses.json")
+    hypotheses, hyp_src = _load_hypotheses_with_source(d, ctx=ctx)
+    hyp_raw = ctx.text(hyp_src)
     scope = ctx.text("00-scope.md")
     root = ctx.text("root-cause.md")
     lab = ctx.text("lab-validation.md")
@@ -1212,7 +1241,7 @@ def cmd_audit(args: Any) -> int:
         "falsifiable statement" if root else "root-cause.md missing",
     )
 
-    hyp_clean = not (d / "hypotheses.json").exists() or not config.has_placeholder(hyp_raw)
+    hyp_clean = not config.has_placeholder(hyp_raw)
     primitives = sorted(
         {
             _str_field(h, "primitive")

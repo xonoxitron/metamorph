@@ -1355,7 +1355,12 @@ def cmd_trap_bypass(args: Any) -> int:
             print(f"invalid trap report: {args.report}")
             return 2
     elif args.url:
-        report = trap_scan(args.url, args.crawl, args.timeout)
+        report = trap_scan(
+            args.url,
+            args.crawl,
+            args.timeout,
+            block_private=bool(getattr(args, "block_private", False)),
+        )
     else:
         config.die("trap-bypass requires a URL or --report <trap-report.json>", 2)
     plan = trap_bypass(report)

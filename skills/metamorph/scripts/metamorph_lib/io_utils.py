@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import uuid
+import weakref
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -23,8 +24,24 @@ try:
 except ImportError:  # pragma: no cover - Windows fallback
     _fcntl = None  # type: ignore[assignment]
 
+
+class _WeakLock:
+    """Thin weak-referenceable wrapper around threading.Lock for WeakValueDictionary."""
+
+    __slots__ = ("_lock", "__weakref__")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def __enter__(self) -> None:
+        self._lock.acquire()
+
+    def __exit__(self, *exc: object) -> None:
+        self._lock.release()
+
+
 _PATH_LOCKS_GUARD = threading.Lock()
-_PATH_LOCKS: dict[str, threading.Lock] = {}
+_PATH_LOCKS: weakref.WeakValueDictionary[str, _WeakLock] = weakref.WeakValueDictionary()
 
 _SENSITIVE_HEADERS: frozenset[str] = frozenset({
     "authorization",
@@ -49,11 +66,11 @@ class ResponseTooLargeError(ValueError):
     """Raised when an HTTP response exceeds the configured byte cap."""
 
 
-def _thread_lock_for(key: str) -> threading.Lock:
+def _thread_lock_for(key: str) -> _WeakLock:
     with _PATH_LOCKS_GUARD:
         lock = _PATH_LOCKS.get(key)
         if lock is None:
-            lock = threading.Lock()
+            lock = _WeakLock()
             _PATH_LOCKS[key] = lock
         return lock
 
@@ -247,23 +264,60 @@ def _inside(root: Path | str, path: Path | str) -> bool:
 
 def has_symlink_component(root: Path | str, path: Path | str) -> bool:
     """Return True if `path` or any intermediate component below `root` is a symlink."""
-    root_resolved = Path(root).resolve()
+    root_path = Path(root)
+    root_resolved = root_path.resolve()
     candidate = Path(path)
     if candidate.is_symlink():
         return True
-    try:
-        rel = (
-            candidate.relative_to(root)
-            if not candidate.is_absolute()
-            else candidate.relative_to(root_resolved)
-        )
-    except ValueError:
+
+    rel: Path | None = None
+    for base in (root_path, root_resolved):
         try:
-            rel = candidate.resolve().relative_to(root_resolved)
-        except (ValueError, OSError):
-            return True
+            rel = candidate.relative_to(base)
+            break
+        except ValueError:
+            continue
+    if rel is None:
+        cand_abs = candidate if candidate.is_absolute() else (Path.cwd() / candidate)
+        root_abs = root_path if root_path.is_absolute() else (Path.cwd() / root_path)
+        for base in (root_abs, root_resolved):
+            try:
+                rel = cand_abs.relative_to(base)
+                break
+            except ValueError:
+                continue
+        if rel is None:
+            # Match symlinked root aliases shallowest-first without dereferencing
+            # any component below `root`.
+            parts = cand_abs.parts
+            if parts:
+                prefix = Path(parts[0])
+                try:
+                    if prefix.resolve() == root_resolved:
+                        rel = Path(*parts[1:])
+                except OSError:
+                    rel = None
+                if rel is None:
+                    for idx, part in enumerate(parts[1:], 1):
+                        prefix = prefix / part
+                        try:
+                            if prefix.resolve() == root_resolved:
+                                rel = Path(*parts[idx + 1 :])
+                                break
+                        except OSError:
+                            break
+            if rel is None:
+                return True
+
     cur = root_resolved
     for part in rel.parts:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if cur == root_resolved:
+                return True
+            cur = cur.parent
+            continue
         cur = cur / part
         if cur.is_symlink():
             return True
@@ -347,16 +401,6 @@ class DossierContext:
             self._json_loaded.add(rel)
         return self._json_cache[rel]
 
-    def invalidate(self, rel: str | None = None) -> None:
-        if rel is None:
-            self._text_cache.clear()
-            self._json_cache.clear()
-            self._json_loaded.clear()
-        else:
-            self._text_cache.pop(rel, None)
-            self._json_cache.pop(rel, None)
-            self._json_loaded.discard(rel)
-
 
 # --------------------------------------------------------------------------- safe HTTP
 
@@ -374,10 +418,16 @@ def _is_loopback_host(hostname: str) -> bool:
 
 
 def _is_metadata_or_link_local_ip(ip_obj: Any) -> bool:
+    mapped = getattr(ip_obj, "ipv4_mapped", None)
+    if mapped is not None and _is_metadata_or_link_local_ip(mapped):
+        return True
     return bool(ip_obj.is_link_local or str(ip_obj) in _METADATA_HOSTS)
 
 
 def _is_private_or_internal_ip(ip_obj: Any) -> bool:
+    mapped = getattr(ip_obj, "ipv4_mapped", None)
+    if mapped is not None and _is_private_or_internal_ip(mapped):
+        return True
     return bool(
         ip_obj.is_private
         or ip_obj.is_loopback
@@ -386,6 +436,43 @@ def _is_private_or_internal_ip(ip_obj: Any) -> bool:
         or ip_obj.is_reserved
         or ip_obj.is_unspecified
     )
+
+
+def _is_public_host(hostname: str) -> bool:
+    """Return True if `hostname` is a public IP or resolves to any public IP.
+
+    Fails closed (True) on DNS errors so redirects from unknown/public hosts to
+    private/loopback/internal IPs stay blocked.
+    """
+    import ipaddress
+    import socket
+
+    host_lo = hostname.strip().lower().rstrip(".")
+    if not host_lo:
+        return True
+    if _is_loopback_host(host_lo):
+        return False
+    try:
+        ip_literal = ipaddress.ip_address(host_lo)
+    except ValueError:
+        ip_literal = None
+    if ip_literal is not None:
+        return not _is_private_or_internal_ip(ip_literal)
+    try:
+        infos = socket.getaddrinfo(host_lo, None)
+    except OSError:
+        return True
+    saw_ip = False
+    for info in infos:
+        addr = str(info[4][0])
+        try:
+            ip_obj = ipaddress.ip_address(addr.split("%", 1)[0])
+        except ValueError:
+            continue
+        saw_ip = True
+        if not _is_private_or_internal_ip(ip_obj):
+            return True
+    return not saw_ip
 
 
 def _check_host_ips(
@@ -477,22 +564,67 @@ def _read_stream_bounded(
     content_encoding: str = "",
     truncate: bool = False,
     chunk_size: int = 65536,
-) -> bytes:
-    """Read an HTTP response stream in chunks with gzip-bomb-safe byte cap."""
+) -> tuple[bytes, bool]:
+    """Read an HTTP response stream in chunks with gzip-bomb-safe byte cap.
+
+    Returns (body_bytes, was_truncated).
+    """
     import zlib
 
     is_gzip = "gzip" in content_encoding.lower()
     decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS) if is_gzip else None
     chunks: list[bytes] = []
     total = 0
+    was_truncated = False
     while True:
         remaining = max_bytes - total
         if remaining <= 0:
-            if truncate:
+            if decompressor is not None:
+                # Drain any remaining gzip trailer and reject only if extra
+                # decompressed bytes are produced (exact-size gzip bodies succeed).
+                overflow = False
+                if decompressor.unconsumed_tail:
+                    try:
+                        extra_out = decompressor.decompress(decompressor.unconsumed_tail, 1)
+                    except zlib.error as exc:
+                        raise ValueError(f"corrupt gzip response: {exc}") from exc
+                    if extra_out:
+                        overflow = True
+                extra_raw_cap = max(chunk_size, max_bytes)
+                extra_raw_read = 0
+                while not overflow:
+                    raw_tail = stream.read(chunk_size)
+                    if not raw_tail:
+                        break
+                    extra_raw_read += len(raw_tail)
+                    try:
+                        extra_out = decompressor.decompress(raw_tail, 1)
+                    except zlib.error as exc:
+                        raise ValueError(f"corrupt gzip response: {exc}") from exc
+                    if extra_out or extra_raw_read > extra_raw_cap:
+                        overflow = True
+                        break
+                if not overflow:
+                    try:
+                        flush_extra = decompressor.flush(1)
+                    except zlib.error:
+                        flush_extra = b""
+                    if flush_extra:
+                        overflow = True
+                if overflow:
+                    if truncate:
+                        was_truncated = True
+                    else:
+                        raise ResponseTooLargeError(
+                            f"decompressed response exceeded max_bytes ({max_bytes})"
+                        )
                 break
             extra = stream.read(1)
             if extra:
-                raise ResponseTooLargeError(f"response exceeded max_bytes limit ({max_bytes})")
+                if truncate:
+                    was_truncated = True
+                else:
+                    raise ResponseTooLargeError(f"response exceeded max_bytes limit ({max_bytes})")
             break
         raw_chunk = stream.read(min(chunk_size, remaining + 1) if not is_gzip else chunk_size)
         if not raw_chunk:
@@ -506,19 +638,29 @@ def _read_stream_bounded(
                 if truncate:
                     chunks.append(out[:remaining])
                     total = max_bytes
+                    was_truncated = True
                     break
                 raise ResponseTooLargeError(f"decompressed response exceeded max_bytes ({max_bytes})")
             chunks.append(out)
             total += len(out)
             if decompressor.unconsumed_tail:
-                if truncate:
-                    break
-                raise ResponseTooLargeError(f"decompressed response exceeded max_bytes ({max_bytes})")
+                try:
+                    extra_out = decompressor.decompress(decompressor.unconsumed_tail, 1)
+                except zlib.error as exc:
+                    raise ValueError(f"corrupt gzip response: {exc}") from exc
+                if extra_out:
+                    if truncate:
+                        was_truncated = True
+                        break
+                    raise ResponseTooLargeError(
+                        f"decompressed response exceeded max_bytes ({max_bytes})"
+                    )
         else:
             if len(raw_chunk) > remaining:
                 if truncate:
                     chunks.append(raw_chunk[:remaining])
                     total = max_bytes
+                    was_truncated = True
                     break
                 raise ResponseTooLargeError(f"response exceeded max_bytes limit ({max_bytes})")
             chunks.append(raw_chunk)
@@ -531,11 +673,12 @@ def _read_stream_bounded(
         if len(tail) > max_bytes - total:
             if truncate:
                 chunks.append(tail[: max_bytes - total])
+                was_truncated = True
             else:
                 raise ResponseTooLargeError(f"decompressed response exceeded max_bytes ({max_bytes})")
         elif tail:
             chunks.append(tail)
-    return b"".join(chunks)
+    return b"".join(chunks), was_truncated
 
 
 def _build_safe_opener(
@@ -631,7 +774,7 @@ def http_request(
     if not any(k.lower() == "user-agent" for k in req_headers):
         req_headers["User-Agent"] = config.UA
 
-    origin_is_public = not _is_loopback_host(parsed.hostname or "")
+    origin_is_public = _is_public_host(parsed.hostname or "")
     opener = _build_safe_opener(
         allow_redirects=allow_redirects,
         origin_is_public=origin_is_public,
@@ -641,7 +784,7 @@ def http_request(
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
     with opener.open(req, timeout=timeout) as resp:
         resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-        body = _read_stream_bounded(
+        body, _ = _read_stream_bounded(
             resp,
             max_bytes=max_bytes,
             content_encoding=resp_headers.get("content-encoding", ""),
@@ -752,7 +895,7 @@ class OriginHttpPool:
             host = parsed.hostname or ""
             port = parsed.port or (443 if scheme == "https" else 80)
             if origin_is_public is None:
-                origin_is_public = not _is_loopback_host(host)
+                origin_is_public = _is_public_host(host)
             path = parsed.path or "/"
             if parsed.query:
                 path = f"{path}?{parsed.query}"
@@ -778,18 +921,20 @@ class OriginHttpPool:
                     resp = conn.getresponse()
                     resp_status = int(resp.status)
                     resp_headers = {k.lower(): v for k, v in resp.getheaders()}
-                    resp_body = _read_stream_bounded(
+                    resp_body, was_truncated = _read_stream_bounded(
                         resp,
                         max_bytes=max_bytes,
                         content_encoding=resp_headers.get("content-encoding", ""),
                         truncate=truncate,
                     )
                     conn_hdr = resp_headers.get("connection", "").lower()
+                    resp_closed = getattr(resp, "isclosed", lambda: True)()
                     reusable = (
                         not resp.will_close
                         and conn_hdr != "close"
                         and getattr(resp, "version", 10) >= 11
-                        and not truncate
+                        and not was_truncated
+                        and bool(resp_closed)
                     )
                     last_exc = None
                     break

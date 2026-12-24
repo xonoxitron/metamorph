@@ -26,6 +26,9 @@ __attribute__((used)) void win(void)
     puts("[+] control flow hijacked: win() reached");
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 int frame_parse(const unsigned char *in, size_t n, struct frame *out)
 {
     if (n < 2)

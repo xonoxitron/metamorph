@@ -11,7 +11,31 @@ from typing import Any, NoReturn, TypedDict
 
 VERSION = "2.5.0"
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "metamorph.py"
-ROOT = SCRIPT_PATH.parent.parent
+
+
+def _resolve_root() -> Path:
+    """Locate the skill root containing assets/templates and references.
+
+    Checks the checkout / bootstrap layout first (`skills/metamorph`), then
+    falls back to installed wheel data under `<prefix>/share/metamorph`.
+    """
+    checkout_root = SCRIPT_PATH.parent.parent
+    if (checkout_root / "assets" / "templates").is_dir():
+        return checkout_root
+    candidates: list[Path] = [
+        Path(sys.prefix) / "share" / "metamorph",
+        Path(sys.base_prefix) / "share" / "metamorph",
+    ]
+    resolved_file = Path(__file__).resolve()
+    if len(resolved_file.parents) > 4:
+        candidates.append(resolved_file.parents[4] / "share" / "metamorph")
+    for candidate in candidates:
+        if (candidate / "assets" / "templates").is_dir():
+            return candidate
+    return checkout_root
+
+
+ROOT = _resolve_root()
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
 CACHE = Path(os.environ.get("METAMORPH_CACHE", str(Path.home() / ".cache" / "metamorph")))
@@ -151,7 +175,10 @@ PROTECTED_DOSSIER_FILES: frozenset[str] = frozenset({
     "orchestration.json",
     "trap-preflight.json",
     "memory.jsonl",
+    "memory.archive.jsonl",
     "agents.jsonl",
+    "handoffs.jsonl",
+    "verifier-report.json",
 })
 
 # Environment variables stripped before agent shell execution.

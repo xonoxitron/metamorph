@@ -43,6 +43,11 @@ dev = [
 where = ["skills/metamorph/scripts"]
 include = ["metamorph_lib*"]
 
+[tool.setuptools.data-files]
+"share/metamorph" = ["skills/metamorph/SKILL.md"]
+"share/metamorph/assets/templates" = ["skills/metamorph/assets/templates/*"]
+"share/metamorph/references" = ["skills/metamorph/references/*.md"]
+
 [tool.ruff]
 target-version = "py39"
 line-length = 100

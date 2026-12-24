@@ -87,6 +87,11 @@ def _reg_trap_bypass(p: argparse.ArgumentParser) -> None:
     p.add_argument("--out")
     p.add_argument("--json", action="store_true")
     p.add_argument("--fail-on-uncovered", action="store_true")
+    p.add_argument(
+        "--block-private",
+        action="store_true",
+        help="block private/loopback IP destinations",
+    )
 
 
 def _reg_stealth(p: argparse.ArgumentParser) -> None:
@@ -542,3 +547,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "init" and not args.name:
         args.name = Path(args.dir).resolve().name
     return _dispatch_lazy(args._mod, args._func, args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

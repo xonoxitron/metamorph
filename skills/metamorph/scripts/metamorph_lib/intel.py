@@ -608,7 +608,10 @@ def find_variants(
 
     prefilter: re.Pattern[str] | None = None
     if len(compiled) > 1:
-        prefilter = re.compile("|".join(f"(?:{rx.pattern})" for _, rx in compiled))
+        try:
+            prefilter = re.compile("|".join(f"(?:{rx.pattern})" for _, rx in compiled))
+        except re.error:
+            prefilter = None
 
     root_path = Path(root)
     is_single_file = root_path.is_file() and not root_path.is_symlink()
@@ -1158,6 +1161,7 @@ def cmd_sentinel_watch(args: Any) -> int:
                     if not _sha_ok(sha):
                         raise RuntimeError(f"invalid commit sha from API: {sha}")
                     entry_dict["baseline"] = sha
+                    entry_dict.pop("etag", None)
             except RuntimeError as exc:
                 print(f"{repo}: ERROR {exc}")
                 return 2
@@ -1224,8 +1228,12 @@ def cmd_sentinel_watch(args: Any) -> int:
                     raw_entry = {"repo": raw_entry, "baseline": None}
                     data["repos"][idx] = raw_entry
                 if isinstance(raw_entry, dict):
-                    raw_entry["baseline"] = result.get("newest")
-                    if result.get("etag"):
+                    old_baseline = raw_entry.get("baseline")
+                    new_baseline = result.get("newest")
+                    raw_entry["baseline"] = new_baseline
+                    if new_baseline != old_baseline:
+                        raw_entry.pop("etag", None)
+                    elif result.get("etag"):
                         raw_entry["etag"] = result["etag"]
 
         report = {

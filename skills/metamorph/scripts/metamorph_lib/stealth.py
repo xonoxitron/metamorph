@@ -284,7 +284,11 @@ def cmd_stealth(args: Any) -> int:
         p_errors = persona_errors(plan.get("persona") or {})
         problems = list(p_errors)
         raw_chain = plan.get("behavior_chain")
-        chain = raw_chain if isinstance(raw_chain, list) else []
+        if not isinstance(raw_chain, list) or not raw_chain:
+            problems.append("behavior_chain is empty or missing")
+            chain: list[Any] = []
+        else:
+            chain = raw_chain
         delays: list[float] = []
         for step in chain:
             if isinstance(step, dict) and step.get("delay_s") is not None:
@@ -292,6 +296,8 @@ def cmd_stealth(args: Any) -> int:
                     delays.append(float(step["delay_s"]))
                 except (TypeError, ValueError):
                     problems.append("non-numeric delay_s in behavior_chain")
+        if chain and not delays:
+            problems.append("behavior_chain has no valid delay_s values")
         computed_cv = _delay_cv(delays) if delays else None
         computed_run = _max_const_run(delays) if delays else None
         raw_entropy = plan.get("entropy")
@@ -1321,6 +1327,38 @@ def _pow_mine_range(
     return None
 
 
+_POW_STOP: Any = None
+
+
+def _pow_worker_init(stop_flag: Any) -> None:
+    global _POW_STOP
+    _POW_STOP = stop_flag
+
+
+def _pow_mine_chunk(
+    challenge: str,
+    difficulty: int,
+    start: int,
+    stop: int,
+    nonce_format: str,
+) -> tuple[str | None, str | None, int]:
+    """Mine [start, stop) in 4096-nonce slices, honoring the shared stop flag."""
+    checked = 0
+    step = 4096
+    for sub_start in range(start, stop, step):
+        if _POW_STOP is not None and _POW_STOP.value:
+            return None, None, checked
+        sub_stop = min(sub_start + step, stop)
+        res = _pow_mine_range(challenge, difficulty, sub_start, sub_stop, nonce_format)
+        if res is not None:
+            nonce, digest, sub_checked = res
+            if _POW_STOP is not None:
+                _POW_STOP.value = 1
+            return nonce, digest, checked + sub_checked
+        checked += sub_stop - sub_start
+    return None, None, checked
+
+
 def pow_solve(
     challenge: str,
     difficulty: int,
@@ -1341,42 +1379,71 @@ def pow_solve(
     started = time.perf_counter()
     workers = min(4, os.cpu_count() or 1)
     if diff >= 18 and max_attempts >= 200_000 and workers > 1:
-        from concurrent.futures import Future, ProcessPoolExecutor, as_completed
+        import multiprocessing as mp
+        from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 
-        chunk_size = max(50_000, min(250_000, max_attempts // (workers * 2)))
+        chunk_size = max(16_384, min(50_000, max_attempts // (workers * 2)))
+        pool_exhausted = False
+        hit: tuple[str, str] | None = None
+        total_checked = 0
         try:
-            with ProcessPoolExecutor(max_workers=workers) as pool:
+            mp_ctx = mp.get_context()
+            stop_flag: Any = mp_ctx.RawValue("b", 0)
+            with ProcessPoolExecutor(
+                max_workers=workers,
+                mp_context=mp_ctx,
+                initializer=_pow_worker_init,
+                initargs=(stop_flag,),
+            ) as pool:
                 next_start = 0
-                in_flight: dict[Future[tuple[str, str, int] | None], int] = {}
+                in_flight: set[Future[tuple[str | None, str | None, int]]] = set()
                 while len(in_flight) < workers and next_start < max_attempts:
                     stop = min(next_start + chunk_size, max_attempts)
-                    fut = pool.submit(_pow_mine_range, challenge, diff, next_start, stop, nonce_format)
-                    in_flight[fut] = stop - next_start
-                    next_start = stop
-                total_checked = 0
-                while in_flight:
-                    done_iter = as_completed(list(in_flight))
-                    fut = next(done_iter)
-                    span = in_flight.pop(fut)
-                    res = fut.result()
-                    if res is not None:
-                        nonce, digest, checked = res
-                        for pending in in_flight:
-                            pending.cancel()
-                        elapsed = int((time.perf_counter() - started) * 1000)
-                        return nonce, digest, total_checked + checked, elapsed
-                    total_checked += span
-                    if next_start < max_attempts:
-                        stop = min(next_start + chunk_size, max_attempts)
-                        nfut = pool.submit(
-                            _pow_mine_range, challenge, diff, next_start, stop, nonce_format
+                    in_flight.add(
+                        pool.submit(
+                            _pow_mine_chunk, challenge, diff, next_start, stop, nonce_format
                         )
-                        in_flight[nfut] = stop - next_start
-                        next_start = stop
-            raise RuntimeError(f"no nonce found within {max_attempts} attempts")
-        except (OSError, PermissionError):
+                    )
+                    next_start = stop
+
+                while in_flight:
+                    done, in_flight = wait(in_flight, return_when=FIRST_COMPLETED)
+                    for fut in done:
+                        if fut.cancelled():
+                            continue
+                        nonce, digest, checked = fut.result()
+                        total_checked += checked
+                        if nonce is not None and digest is not None and hit is None:
+                            hit = (nonce, digest)
+                            stop_flag.value = 1
+                            for pending in in_flight:
+                                pending.cancel()
+                    if hit is None:
+                        while len(in_flight) < workers and next_start < max_attempts:
+                            stop = min(next_start + chunk_size, max_attempts)
+                            in_flight.add(
+                                pool.submit(
+                                    _pow_mine_chunk,
+                                    challenge,
+                                    diff,
+                                    next_start,
+                                    stop,
+                                    nonce_format,
+                                )
+                            )
+                            next_start = stop
+                if hit is None:
+                    pool_exhausted = True
+        except (OSError, PermissionError, RuntimeError):
             # Fallback to single-process if spawning workers is restricted.
-            pass
+            hit = None
+            pool_exhausted = False
+
+        if hit is not None:
+            elapsed = int((time.perf_counter() - started) * 1000)
+            return hit[0], hit[1], total_checked, elapsed
+        if pool_exhausted:
+            raise RuntimeError(f"no nonce found within {max_attempts} attempts")
 
     found = _pow_mine_range(challenge, diff, 0, max_attempts, nonce_format)
     if found is not None:

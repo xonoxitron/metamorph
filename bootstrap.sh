@@ -178,21 +178,33 @@ case "$DEST" in
 esac
 
 resolve_path() {
-    _rp_target="$1"
-    if [ -d "$_rp_target" ]; then
-        (CDPATH='' cd -- "$_rp_target" 2>/dev/null && pwd -P) || printf '%s\n' "$_rp_target"
-    else
-        _rp_parent=$(dirname -- "$_rp_target")
-        _rp_base=$(basename -- "$_rp_target")
-        if [ -d "$_rp_parent" ]; then
-            _rp_pdir=$(CDPATH='' cd -- "$_rp_parent" 2>/dev/null && pwd -P) || _rp_pdir="$_rp_parent"
-            case "$_rp_pdir" in
-                /) printf '/%s\n' "$_rp_base" ;;
-                *) printf '%s/%s\n' "$_rp_pdir" "$_rp_base" ;;
-            esac
-        else
-            printf '%s\n' "$_rp_target"
+    _rp_cur="$1"
+    _rp_tail=""
+    while [ ! -d "$_rp_cur" ]; do
+        _rp_base=$(basename -- "$_rp_cur")
+        _rp_parent=$(dirname -- "$_rp_cur")
+        if [ "$_rp_parent" = "$_rp_cur" ]; then
+            break
         fi
+        if [ -z "$_rp_tail" ]; then
+            _rp_tail="$_rp_base"
+        else
+            _rp_tail="${_rp_base}/${_rp_tail}"
+        fi
+        _rp_cur="$_rp_parent"
+    done
+    if [ -d "$_rp_cur" ]; then
+        _rp_base_dir=$(CDPATH='' cd -- "$_rp_cur" 2>/dev/null && pwd -P) || _rp_base_dir="$_rp_cur"
+    else
+        _rp_base_dir="$_rp_cur"
+    fi
+    if [ -z "$_rp_tail" ]; then
+        printf '%s\n' "$_rp_base_dir"
+    else
+        case "$_rp_base_dir" in
+            /) printf '/%s\n' "$_rp_tail" ;;
+            *) printf '%s/%s\n' "$_rp_base_dir" "$_rp_tail" ;;
+        esac
     fi
 }
 
@@ -248,6 +260,11 @@ case "$SRC_REAL" in
         die "refusing self-install into source directory or ancestor: $DEST"
         ;;
 esac
+case "$DEST_REAL" in
+    "$SRC_REAL"/*)
+        die "refusing self-install into descendant of source directory: $DEST"
+        ;;
+esac
 
 prune_backups() {
     _pb_dest="$1"
@@ -297,9 +314,9 @@ say "installed: $DEST"
 
 if [ "$DOCTOR" -eq 1 ]; then
     say ""
-    python3 "$DEST/scripts/metamorph.py" doctor
+    PYTHONDONTWRITEBYTECODE=1 python3 -B "$DEST/scripts/metamorph.py" doctor
 else
-    python3 "$DEST/scripts/metamorph.py" --version
+    PYTHONDONTWRITEBYTECODE=1 python3 -B "$DEST/scripts/metamorph.py" --version
     say "doctor skipped (--no-doctor)"
 fi
 

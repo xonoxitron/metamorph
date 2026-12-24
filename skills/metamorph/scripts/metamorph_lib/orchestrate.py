@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import http.client
 import json
 import os
 import shlex
+import signal
 import stat
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -94,6 +97,7 @@ def _run_bounded_shell(
         env=_scrubbed_env(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        start_new_session=(sys.platform != "win32"),
     )
     out_sink: list[bytes] = []
     err_sink: list[bytes] = []
@@ -108,7 +112,15 @@ def _run_bounded_shell(
     try:
         rc = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        proc.kill()
+        if sys.platform != "win32":
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                with contextlib.suppress(OSError):
+                    proc.kill()
+        else:
+            with contextlib.suppress(OSError):
+                proc.kill()
         proc.wait()
         t_out.join(timeout=2)
         t_err.join(timeout=2)
@@ -127,6 +139,8 @@ def _is_protected_write_target(d: Path, target: Path) -> bool:
         return True
     rel_posix = rel.as_posix().lower()
     if rel_posix in config.PROTECTED_DOSSIER_FILES:
+        return True
+    if rel.parts and rel.parts[0].lower() == "agents":
         return True
     return rel.name.lower().endswith(".lock")
 

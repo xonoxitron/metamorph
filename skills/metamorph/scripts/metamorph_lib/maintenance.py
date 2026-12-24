@@ -379,10 +379,23 @@ def _run_toy_regression(repo: Path) -> dict[str, Any]:
                     "*.pyc",
                 ),
             )
-            return _run_subprocess_check(
-                work_dir, "toy regression", ["make", "-C", str(work_dir), "regression"], 10
+            proc = subprocess.run(
+                ["make", "-C", str(work_dir), "regression"],
+                cwd=str(work_dir),
+                capture_output=True,
+                text=True,
+                timeout=180,
+                check=False,
             )
-    except OSError as exc:
+            ok = proc.returncode == 0
+            lines = (proc.stdout or proc.stderr).strip().splitlines()
+            pass_line = next(
+                (ln.strip() for ln in reversed(lines) if ln.strip().startswith("PASS:")),
+                None,
+            )
+            detail = pass_line or (lines[-1] if lines else "no output")
+            return {"check": "toy regression", "ok": ok, "weight": 10, "detail": detail}
+    except (OSError, subprocess.TimeoutExpired) as exc:
         return {
             "check": "toy regression",
             "ok": False,
