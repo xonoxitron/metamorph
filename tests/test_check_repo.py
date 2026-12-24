@@ -231,6 +231,18 @@ class CheckRepoTests(unittest.TestCase):
         errs = cr.check_versions(root)
         self.assertTrue(any("version mismatch" in e for e in errs))
 
+        # Also catches pyproject.toml / metamorph_lib/config.py drift when present.
+        (root / "skills" / "metamorph" / "SKILL.md").write_text(
+            '  version: "2.5.0"\n', encoding="utf-8"
+        )
+        (root / "skills" / "metamorph" / "scripts" / "metamorph_lib").mkdir(parents=True)
+        (root / "skills" / "metamorph" / "scripts" / "metamorph_lib" / "config.py").write_text(
+            'VERSION = "2.5.0"\n', encoding="utf-8"
+        )
+        (root / "pyproject.toml").write_text('version = "2.4.9"\n', encoding="utf-8")
+        errs_pyp = cr.check_versions(root)
+        self.assertTrue(any("version mismatch" in e and "pyproject" in e for e in errs_pyp))
+
     def test_real_repo_passes_all_checks(self) -> None:
         self.assertEqual(cr.run_all(cr.ROOT), [])
 
