@@ -1,9 +1,11 @@
 #!/bin/sh
 # Regression: vulnerable build must trip ASan stack-buffer-overflow in frame_parse;
-# fixed build must accept valid boundary frames (len=2, 256) and reject oversized
-# frames (len=257, 480) with "parse error" (exit 2).
+# fixed build must accept valid boundary frames (len=0, 1, 2, 256) and reject
+# truncated payloads (n-2 < len) and oversized frames (len=257, 480, 65535)
+# with "parse error" (exit 2).
 set -eu
 
+PYTHON="${PYTHON:-python3}"
 LAB_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 TMP=$(mktemp -d 2>/dev/null || mktemp -d -t morphd-reg)
 
@@ -27,7 +29,7 @@ if [ ! -x "$LAB_DIR/morphd-fixed-asan" ]; then
 fi
 
 # 1. Vulnerable build must crash with ASan stack-buffer-overflow in frame_parse.
-python3 "$LAB_DIR/trigger.py" --len 480 --fill A > "$TMP/oversized-480.bin"
+"$PYTHON" "$LAB_DIR/trigger.py" --len 480 --fill A > "$TMP/oversized-480.bin"
 
 rc=0
 "$LAB_DIR/morphd-asan" < "$TMP/oversized-480.bin" > "$TMP/vuln.out" 2> "$TMP/vuln.err" || rc=$?
@@ -46,12 +48,12 @@ if ! grep -q "frame_parse" "$TMP/vuln.err"; then
     exit 1
 fi
 
-# 2. Fixed build must accept valid boundary frames (len=2 and len=256).
+# 2. Fixed build must accept valid boundary frames (len=0, 1, 2, 256).
 check_valid_frame() {
     _len="$1"
     _fill="$2"
     _hex="$3"
-    python3 "$LAB_DIR/trigger.py" --len "$_len" --fill "$_fill" > "$TMP/valid-${_len}.bin"
+    "$PYTHON" "$LAB_DIR/trigger.py" --len "$_len" --fill "$_fill" > "$TMP/valid-${_len}.bin"
     _rc=0
     "$LAB_DIR/morphd-fixed-asan" < "$TMP/valid-${_len}.bin" > "$TMP/valid-${_len}.out" 2> "$TMP/valid-${_len}.err" || _rc=$?
     if [ "$_rc" -ne 0 ]; then
@@ -67,24 +69,39 @@ check_valid_frame() {
     fi
 }
 
+check_valid_frame 0 A 0000
+check_valid_frame 1 A 4100
 check_valid_frame 2 A 4141
 check_valid_frame 256 B 4242
 
-# 3. Fixed build must reject oversized frames (len=257 and len=480) with rc=2 and "parse error".
-for bad_len in 257 480; do
-    python3 "$LAB_DIR/trigger.py" --len "$bad_len" --fill A > "$TMP/bad-${bad_len}.bin"
-    rc=0
-    "$LAB_DIR/morphd-fixed-asan" < "$TMP/bad-${bad_len}.bin" > "$TMP/fixed-${bad_len}.out" 2> "$TMP/fixed-${bad_len}.err" || rc=$?
-    if [ "$rc" -ne 2 ]; then
-        echo "FAIL: fixed build exit code $rc on len=$bad_len (expected 2)" >&2
-        cat "$TMP/fixed-${bad_len}.err" >&2
+# 3. Fixed build must reject truncated frames (n < 2 and n-2 < len) with rc=2 and "parse error".
+check_rejected_file() {
+    _label="$1"
+    _input="$2"
+    _rc=0
+    "$LAB_DIR/morphd-fixed-asan" < "$_input" > "$TMP/rej-${_label}.out" 2> "$TMP/rej-${_label}.err" || _rc=$?
+    if [ "$_rc" -ne 2 ]; then
+        echo "FAIL: fixed build exit code $_rc on $_label (expected 2)" >&2
+        cat "$TMP/rej-${_label}.err" >&2
         exit 1
     fi
-    if ! grep -q "parse error" "$TMP/fixed-${bad_len}.err"; then
-        echo "FAIL: fixed build did not report parse error on len=$bad_len" >&2
-        cat "$TMP/fixed-${bad_len}.err" >&2
+    if ! grep -q "parse error" "$TMP/rej-${_label}.err"; then
+        echo "FAIL: fixed build did not report parse error on $_label" >&2
+        cat "$TMP/rej-${_label}.err" >&2
         exit 1
     fi
+}
+
+"$PYTHON" -c 'import sys; sys.stdout.buffer.write(b"\x00")' > "$TMP/trunc-header.bin"
+check_rejected_file "truncated-header" "$TMP/trunc-header.bin"
+
+"$PYTHON" -c 'import sys; sys.stdout.buffer.write(b"\x00\x10AAAA")' > "$TMP/trunc-payload.bin"
+check_rejected_file "truncated-payload" "$TMP/trunc-payload.bin"
+
+# 4. Fixed build must reject oversized frames (len=257, 480, 65535) with rc=2 and "parse error".
+for bad_len in 257 480 65535; do
+    "$PYTHON" "$LAB_DIR/trigger.py" --len "$bad_len" --fill A > "$TMP/bad-${bad_len}.bin"
+    check_rejected_file "oversized-${bad_len}" "$TMP/bad-${bad_len}.bin"
 done
 
-echo "PASS: vulnerable build trips ASan in frame_parse; fixed build accepts len=2,256 and rejects len=257,480 (rc=2)"
+echo "PASS: vulnerable build trips ASan in frame_parse; fixed build accepts len=0,1,2,256 and rejects truncated and len=257,480,65535 (rc=2)"

@@ -1,0 +1,30 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: ruff check
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy type check
+        entry: mypy skills/metamorph/scripts examples/toy-lab tests
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: shellcheck
+        name: shellcheck
+        entry: shellcheck
+        language: system
+        files: \.sh$
+      - id: sh-syntax
+        name: POSIX sh syntax check (sh -n)
+        entry: sh -n
+        language: system
+        files: \.sh$
+      - id: check-repo
+        name: repository checks (tests/check_repo.py)
+        entry: python3 tests/check_repo.py
+        language: system
+        pass_filenames: false
+        always_run: true

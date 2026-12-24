@@ -1,7 +1,9 @@
 UNAME_S    := $(shell uname -s)
+UNAME_M    := $(shell uname -m)
 PREFIX_MAP := -ffile-prefix-map=$(CURDIR)=.
 
 CC      ?= cc
+PYTHON  ?= python3
 CFLAGS  ?= -O2 -Wall -Wextra
 ASAN    := -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1 $(PREFIX_MAP)
 
@@ -39,7 +41,7 @@ fixed: morphd-fixed-asan
 trigger: trigger.bin
 
 trigger.bin: trigger.py
-	python3 trigger.py --len 480 --fill A > $@
+	$(PYTHON) trigger.py --len 480 --fill A > $@
 	@wc -c $@
 
 clean:
@@ -58,16 +60,25 @@ test: morphd-asan trigger.bin
 	cat "$$out"; \
 	grep -q "AddressSanitizer: stack-buffer-overflow" "$$out"
 
-# Demonstrate control flow hijack on the weak build.
+# Demonstrate control flow hijack on the weak build (x86_64/amd64 only).
+ifeq ($(filter x86_64 amd64,$(UNAME_M)),)
+pwn:
+	@printf '%s\n' \
+		"pwn demo unsupported on architecture '$(UNAME_M)' (OS: $(UNAME_S))." \
+		"The synthetic ret2win chain in exploit.py targets x86_64/amd64 fixed-address (-no-pie) builds." \
+		"On arm64/aarch64 (including Apple Silicon with PIE/PAC), run 'make test' or 'make regression' to verify the ASan overflow and fix." >&2
+	@exit 1
+else
 pwn: morphd-nopt
-	python3 exploit.py --info --out exploit.bin
+	$(PYTHON) exploit.py --info --out exploit.bin
 	@set -eu; \
 	out=$$(mktemp); \
 	trap 'rm -f "$$out"' EXIT; \
 	$(STDBUF) ./morphd-nopt < exploit.bin >"$$out" 2>&1 || true; \
 	cat "$$out"; \
 	grep -q "control flow hijacked: win() reached" "$$out"
+endif
 
-# Regression: vulnerable build crashes under ASan, fixed build passes valid frames and rejects oversized frames.
+# Regression: vulnerable build crashes under ASan, fixed build passes valid frames and rejects malformed/oversized frames.
 regression: morphd-asan morphd-fixed-asan
-	sh regression.sh
+	PYTHON="$(PYTHON)" sh regression.sh

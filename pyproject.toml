@@ -1,13 +1,14 @@
 [build-system]
-requires = ["setuptools>=64"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
 
 [project]
 name = "metamorph"
 version = "3.0.0"
 description = "Autonomous vulnerability research methodology, dossier gates, and zero-dependency CLI."
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.9"
 dependencies = []
 keywords = ["security", "vulnerability-research", "cve", "appsec", "red-team"]
@@ -27,43 +28,96 @@ classifiers = [
 [project.urls]
 Homepage = "https://github.com/xonoxitron/metamorph"
 Repository = "https://github.com/xonoxitron/metamorph"
+Documentation = "https://github.com/xonoxitron/metamorph#readme"
+Changelog = "https://github.com/xonoxitron/metamorph/blob/main/CHANGELOG.md"
+Issues = "https://github.com/xonoxitron/metamorph/issues"
 
 [project.scripts]
 metamorph = "metamorph_lib.cli:main"
 
 [project.optional-dependencies]
 dev = [
+    "build",
     "ruff",
     "mypy",
     "pytest",
     "coverage",
 ]
 
-[tool.setuptools.packages.find]
-where = ["skills/metamorph/scripts"]
-include = ["metamorph_lib*"]
+[tool.hatch.build.targets.wheel]
+packages = ["skills/metamorph/scripts/metamorph_lib"]
 
-[tool.setuptools.data-files]
-"share/metamorph" = ["skills/metamorph/SKILL.md"]
-"share/metamorph/assets/templates" = ["skills/metamorph/assets/templates/*"]
-"share/metamorph/references" = ["skills/metamorph/references/*.md"]
+[tool.hatch.build.targets.wheel.force-include]
+"skills/metamorph/SKILL.md" = "metamorph_lib/_skill_data/SKILL.md"
+"skills/metamorph/assets/templates" = "metamorph_lib/_skill_data/assets/templates"
+"skills/metamorph/references" = "metamorph_lib/_skill_data/references"
+"DISCLAIMER.md" = "metamorph_lib/_skill_data/DISCLAIMER.md"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "skills/metamorph",
+    "LICENSE",
+    "DISCLAIMER.md",
+    "README.md",
+    "pyproject.toml",
+    "docs",
+    "tests",
+    "examples/toy-lab",
+    "bootstrap.sh",
+]
 
 [tool.ruff]
 target-version = "py39"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = [
+    "E4",
+    "E7",
+    "E9",
+    "F",
+    "B",
+    "RUF012",
+    "UP",
+    "I",
+    "C4",
+    "A",
+    "DTZ",
+    "SIM",
+    "PERF",
+    "S",
+]
+ignore = [
+    # Stdlib CLI and test harness invoke subprocesses with explicit argument lists and PATH tools.
+    "S603",
+    "S607",
+    # urllib.request calls pass through io_utils.validate_http_url and pinned http/https-only openers.
+    "S310",
+    # Deterministic seeded pacing/jitter plans intentionally use non-cryptographic random.Random.
+    "S311",
+    # Best-effort cleanup paths (socket close, temp unlink) intentionally suppress teardown errors.
+    "S110",
+]
 
 [tool.ruff.lint.per-file-ignores]
 # metamorph.py fast-paths --version before stdlib imports to keep cold startup minimal.
 "skills/metamorph/scripts/metamorph.py" = ["E402"]
+# orchestrate.py implements opt-in --allow-run / --shell execution through a bounded shell runner.
+"skills/metamorph/scripts/metamorph_lib/orchestrate.py" = ["S602"]
+# intel.py uses env-var names (e.g. token_env="GITHUB_TOKEN") as defaults, not secret values.
+"skills/metamorph/scripts/metamorph_lib/intel.py" = ["S107"]
+# check_repo.py parses the repo's own tracked assets/banner.svg using stdlib xml.etree.
+"tests/check_repo.py" = ["S314"]
+# Tests use assert, synthetic tokens/keys, and local temporary fixtures.
+"tests/*" = ["S101", "S105", "S106", "S107", "S108"]
 
 [tool.mypy]
 # mypy 2.x minimum target; Python 3.9 runtime compatibility is enforced by ruff and CI matrix.
 python_version = "3.10"
 mypy_path = "skills/metamorph/scripts"
+disallow_any_generics = true
 warn_unused_ignores = true
+no_implicit_optional = true
 
 [tool.coverage.run]
 source = ["skills/metamorph/scripts"]

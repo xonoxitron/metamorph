@@ -1,0 +1,121 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify tag matches package version
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          base_tag = tag.lstrip("v").split("-", 1)[0]
+          pyproject = Path("pyproject.toml").read_text(encoding="utf-8")
+          m = re.search(r'^version = "([0-9]+\.[0-9]+\.[0-9]+)"', pyproject, re.M)
+          if not m:
+              raise SystemExit("version not found in pyproject.toml")
+          pkg_ver = m.group(1)
+          if base_tag != pkg_ver:
+              raise SystemExit(f"tag {tag!r} does not match pyproject.toml version {pkg_ver!r}")
+          print(f"Verified tag {tag} matches package version {pkg_ver}")
+          PY
+
+      - name: Unit tests and repository checks
+        run: |
+          python -m unittest discover -s tests -v
+          python tests/check_repo.py
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build wheel, sdist, and standalone skill tarball
+        run: |
+          OUT="$RUNNER_TEMP/release-artifacts"
+          mkdir -p "$OUT"
+          python -m pip install --upgrade pip
+          python -m pip install build
+          python -m build --sdist --wheel --outdir "$OUT"
+
+          TAR_NAME="metamorph-skill-${GITHUB_REF_NAME}.tar.gz"
+          tar --sort=name --owner=0 --group=0 --numeric-owner \
+            -czf "$OUT/$TAR_NAME" \
+            skills/metamorph LICENSE DISCLAIMER.md
+
+          (
+            cd "$OUT"
+            sha256sum -- *.whl *.tar.gz > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+
+      - name: Smoke-test release wheel and offline skill tarball
+        run: |
+          OUT="$RUNNER_TEMP/release-artifacts"
+          WHEEL=$(find "$OUT" -maxdepth 1 -name '*.whl' | head -n 1)
+          test -n "$WHEEL"
+          python -m venv "$RUNNER_TEMP/release-venv"
+          "$RUNNER_TEMP/release-venv/bin/pip" install --no-deps "$WHEEL"
+          (
+            cd "$RUNNER_TEMP"
+            "$RUNNER_TEMP/release-venv/bin/metamorph" --version
+            "$RUNNER_TEMP/release-venv/bin/metamorph" doctor
+            "$RUNNER_TEMP/release-venv/bin/metamorph" eval --standalone
+          )
+
+          TAR_PATH="$OUT/metamorph-skill-${GITHUB_REF_NAME}.tar.gz"
+          TAR_SUM=$(sha256sum "$TAR_PATH" | awk '{print $1}')
+          sh bootstrap.sh --from-tarball "$TAR_PATH" --sha256 "$TAR_SUM" --dir "$RUNNER_TEMP/release-skill" --no-doctor
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OUT="$RUNNER_TEMP/release-artifacts"
+          EXTRA_FLAGS=""
+          case "$GITHUB_REF_NAME" in
+            *-*) EXTRA_FLAGS="--prerelease" ;;
+          esac
+          # shellcheck disable=SC2086
+          gh release create "$GITHUB_REF_NAME" \
+            "$OUT"/*.whl \
+            "$OUT"/*.tar.gz \
+            "$OUT/SHA256SUMS.txt" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            $EXTRA_FLAGS
