@@ -1,0 +1,3 @@
+* text=auto eol=lf
+*.sh text eol=lf
+examples/toy-lab/dossier/evidence/* -text

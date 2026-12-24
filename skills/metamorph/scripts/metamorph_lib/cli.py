@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import argparse
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 
 RegisterFn = Callable[["argparse.ArgumentParser"], None]
 

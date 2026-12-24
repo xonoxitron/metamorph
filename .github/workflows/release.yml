@@ -34,7 +34,9 @@ jobs:
           from pathlib import Path
 
           tag = os.environ["GITHUB_REF_NAME"]
-          base_tag = tag.lstrip("v").split("-", 1)[0]
+          if not tag.startswith("v"):
+              raise SystemExit(f"tag {tag!r} must start with 'v'")
+          base_tag = tag.removeprefix("v").split("-", 1)[0]
           pyproject = Path("pyproject.toml").read_text(encoding="utf-8")
           m = re.search(r'^version = "([0-9]+\.[0-9]+\.[0-9]+)"', pyproject, re.M)
           if not m:
@@ -91,9 +93,16 @@ jobs:
           test -n "$WHEEL"
           python -m venv "$RUNNER_TEMP/release-venv"
           "$RUNNER_TEMP/release-venv/bin/pip" install --no-deps "$WHEEL"
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          TAG_VER="${TAG_VER%%-*}"
           (
             cd "$RUNNER_TEMP"
-            "$RUNNER_TEMP/release-venv/bin/metamorph" --version
+            VER=$("$RUNNER_TEMP/release-venv/bin/metamorph" --version)
+            echo "$VER"
+            if [ "$VER" != "metamorph $TAG_VER" ]; then
+              echo "expected 'metamorph $TAG_VER', got '$VER'" >&2
+              exit 1
+            fi
             "$RUNNER_TEMP/release-venv/bin/metamorph" doctor
             "$RUNNER_TEMP/release-venv/bin/metamorph" eval --standalone
           )
@@ -101,6 +110,7 @@ jobs:
           TAR_PATH="$OUT/metamorph-skill-${GITHUB_REF_NAME}.tar.gz"
           TAR_SUM=$(sha256sum "$TAR_PATH" | awk '{print $1}')
           sh bootstrap.sh --from-tarball "$TAR_PATH" --sha256 "$TAR_SUM" --dir "$RUNNER_TEMP/release-skill" --no-doctor
+          test -f "$RUNNER_TEMP/release-skill/DISCLAIMER.md"
 
       - name: Create GitHub Release
         env:

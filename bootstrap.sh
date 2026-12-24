@@ -346,22 +346,33 @@ with tf:
         if not parts:
             continue
 
-        # Accept either skills/metamorph/... or <top-dir>/skills/metamorph/...
+        # Accept either skills/metamorph/... or <top-dir>/skills/metamorph/...,
+        # plus root DISCLAIMER.md (or <top-dir>/DISCLAIMER.md) bundled into the skill root.
         rel_parts = None
+        is_root_disclaimer = False
         if len(parts) >= 2 and parts[0] == "skills" and parts[1] == "metamorph":
             rel_parts = parts[2:]
         elif len(parts) >= 3 and parts[1] == "skills" and parts[2] == "metamorph":
             rel_parts = parts[3:]
+        elif parts == ["DISCLAIMER.md"] or (
+            len(parts) == 2 and parts[0] != "skills" and parts[1] == "DISCLAIMER.md"
+        ):
+            rel_parts = ["DISCLAIMER.md"]
+            is_root_disclaimer = True
         else:
             continue
 
-        matched_any = True
         if member.issym() or member.islnk() or member.isdev() or member.ischr() or member.isblk() or member.isfifo():
             print(f"error: refusing special/link entry in tarball: {member.name}", file=sys.stderr)
             raise SystemExit(1)
         if not (member.isdir() or member.isfile()):
             print(f"error: refusing unsupported tar member type: {member.name}", file=sys.stderr)
             raise SystemExit(1)
+        if is_root_disclaimer:
+            if not member.isfile():
+                continue
+        else:
+            matched_any = True
 
         if not rel_parts:
             target_root.mkdir(parents=True, exist_ok=True)
@@ -422,6 +433,7 @@ fi
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 SRC=""
+DISCLAIMER_SRC=""
 INSTALL_SOURCE="remote"
 
 if [ -n "$TARBALL" ]; then
@@ -443,6 +455,9 @@ if [ -n "$TARBALL" ]; then
 elif [ -z "$REF" ] && [ -d "$SCRIPT_DIR/skills/metamorph" ]; then
     INSTALL_SOURCE="local"
     SRC="$SCRIPT_DIR/skills/metamorph"
+    if [ -f "$SCRIPT_DIR/DISCLAIMER.md" ] && [ ! -L "$SCRIPT_DIR/DISCLAIMER.md" ]; then
+        DISCLAIMER_SRC="$SCRIPT_DIR/DISCLAIMER.md"
+    fi
     say "source: local checkout ($SRC)"
 else
     command -v git >/dev/null 2>&1 || die "git is required for remote install"
@@ -495,6 +510,9 @@ else
         fi
     fi
     SRC="$CLONE_DIR/skills/metamorph"
+    if [ -f "$CLONE_DIR/DISCLAIMER.md" ] && [ ! -L "$CLONE_DIR/DISCLAIMER.md" ]; then
+        DISCLAIMER_SRC="$CLONE_DIR/DISCLAIMER.md"
+    fi
 fi
 
 SRC="${SRC%/}"
@@ -545,6 +563,9 @@ while [ -e "$STAGE" ] || [ -L "$STAGE" ]; do
 done
 
 cp -R -- "$SRC" "$STAGE"
+if [ -n "$DISCLAIMER_SRC" ] && [ ! -e "$STAGE/DISCLAIMER.md" ] && [ ! -L "$STAGE/DISCLAIMER.md" ]; then
+    cp -- "$DISCLAIMER_SRC" "$STAGE/DISCLAIMER.md"
+fi
 find "$STAGE" -depth -type d -name "__pycache__" -exec rm -rf -- {} + 2>/dev/null || true
 find "$STAGE" -type f \( -name "*.pyc" -o -name "*.pyo" \) -exec rm -f -- {} + 2>/dev/null || true
 chmod +x "$STAGE/scripts/metamorph.py" 2>/dev/null || true

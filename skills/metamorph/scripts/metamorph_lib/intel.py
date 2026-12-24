@@ -245,7 +245,10 @@ def cmd_fetch(args: Any) -> int:
                 block_private=block_private,
             )
     except urllib.error.HTTPError as exc:
-        config.die(f"HTTP {exc.code} for {args.url}", 2)
+        code = exc.code
+        with contextlib.suppress(Exception):
+            exc.close()
+        config.die(f"HTTP {code} for {args.url}", 2)
     except (
         urllib.error.URLError,
         http.client.HTTPException,
@@ -267,7 +270,7 @@ def cmd_fetch(args: Any) -> int:
     lint = lint_text(data[:_LINT_MAX_BYTES].decode("latin-1"), str(artifact))
     headers_ci = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
     rel_path = (
-        str(artifact.relative_to(out.parent))
+        artifact.relative_to(out.parent).as_posix()
         if out.parent in artifact.parents
         else str(artifact)
     )
@@ -696,7 +699,7 @@ def find_variants(
         elif prefilter is not None and not prefilter.search(text):
             continue
 
-        rel_label = path.name if is_single_file else str(path.relative_to(root_path))
+        rel_label = path.name if is_single_file else path.relative_to(root_path).as_posix()
         for line_no, raw_line in enumerate(text.splitlines(), 1):
             if not regex:
                 if not any(p in raw_line for p in patterns):
@@ -973,15 +976,19 @@ def _github_request(
             resp_headers.get("etag"),
         )
     except urllib.error.HTTPError as exc:
-        if exc.code == 304:
-            return 304, None, etag
-        detail = io_utils.redact_secrets(
-            io_utils.read_http_error_body(exc, max_bytes=4096).decode(
-                "utf-8", errors="replace"
-            )[:300],
-            extra_secrets,
-        )
-        raise RuntimeError(f"GitHub HTTP {exc.code}: {detail}") from exc
+        try:
+            if exc.code == 304:
+                return 304, None, etag
+            detail = io_utils.redact_secrets(
+                io_utils.read_http_error_body(exc, max_bytes=4096).decode(
+                    "utf-8", errors="replace"
+                )[:300],
+                extra_secrets,
+            )
+            raise RuntimeError(f"GitHub HTTP {exc.code}: {detail}") from exc
+        finally:
+            with contextlib.suppress(Exception):
+                exc.close()
     except (
         urllib.error.URLError,
         http.client.HTTPException,

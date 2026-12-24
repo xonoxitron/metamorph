@@ -287,21 +287,25 @@ def trap_fetch(
             "body": raw.decode("utf-8", errors="replace"),
         }
     except urllib.error.HTTPError as exc:
-        err_body = io_utils.read_http_error_body(exc, max_bytes=64 * 1024).decode(
-            "utf-8", errors="replace"
-        )
-        exc_headers = (
-            {k.lower(): v for k, v in exc.headers.items()}
-            if exc.headers is not None
-            else {}
-        )
-        final = exc.geturl() if hasattr(exc, "geturl") and exc.geturl() else url
-        return {
-            "status": int(exc.code),
-            "url": final,
-            "headers": exc_headers,
-            "body": err_body,
-        }
+        try:
+            err_body = io_utils.read_http_error_body(exc, max_bytes=64 * 1024).decode(
+                "utf-8", errors="replace"
+            )
+            exc_headers = (
+                {k.lower(): v for k, v in exc.headers.items()}
+                if exc.headers is not None
+                else {}
+            )
+            final = exc.geturl() if hasattr(exc, "geturl") and exc.geturl() else url
+            return {
+                "status": int(exc.code),
+                "url": final,
+                "headers": exc_headers,
+                "body": err_body,
+            }
+        finally:
+            with contextlib.suppress(Exception):
+                exc.close()
     except (
         urllib.error.URLError,
         http.client.HTTPException,

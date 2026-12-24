@@ -145,11 +145,12 @@ def ensure_private_dir(path: Path | str, mode: int = 0o700) -> Path:
 
 
 def _thread_lock_for(key: str) -> _WeakLock:
+    norm_key = os.path.normcase(key)
     with _PATH_LOCKS_GUARD:
-        lock = _PATH_LOCKS.get(key)
+        lock = _PATH_LOCKS.get(norm_key)
         if lock is None:
             lock = _WeakLock()
-            _PATH_LOCKS[key] = lock
+            _PATH_LOCKS[norm_key] = lock
         return lock
 
 
@@ -191,18 +192,19 @@ def file_lock(path: Path | str) -> Iterator[None]:
     """Acquire an in-process thread lock and cross-process advisory file lock (POSIX + Windows)."""
     target = Path(path).resolve()
     lock_path = target.parent / f".{target.name}.lock"
-    tlock = _thread_lock_for(str(lock_path))
+    tlock = _thread_lock_for(os.path.normcase(str(lock_path.resolve())))
     with tlock:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        fh = lock_path.open("a+b")
+        fh = lock_path.open("a+b", buffering=0)
         win_locked = False
         try:
             if _fcntl is not None:
                 _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX)
             elif _msvcrt is not None:  # pragma: no cover - Windows fallback
+                fh.seek(0, os.SEEK_END)
                 if fh.tell() == 0:
-                    fh.write(b"\0")
-                    fh.flush()
+                    with contextlib.suppress(OSError):
+                        fh.write(b"\0")
                 win_locked = _windows_lock_acquire(fh)
             yield
         finally:
@@ -1407,50 +1409,60 @@ def _build_safe_opener(
                     headers,
                     fp,
                 )
-            self._count += 1
-            if self._count > max_redirects:
-                raise HttpSecurityError(f"too many redirects (>{max_redirects})")
-            old_parsed = urllib.parse.urlparse(req.full_url)
-            resolved_new = urllib.parse.urljoin(req.full_url, newurl)
-            eff_block_priv = block_private or origin_is_public
-            new_parsed = validate_http_url(
-                resolved_new,
-                block_private=eff_block_priv,
-                block_metadata=block_metadata,
-                resolve_dns=False,
-            )
-            new_host = (new_parsed.hostname or "").lower().rstrip(".")
-            new_port = new_parsed.port or (443 if new_parsed.scheme.lower() == "https" else 80)
-            eps, _ = _resolve_and_validate_ips(
-                new_host,
-                new_port,
-                block_private=eff_block_priv,
-                block_metadata=block_metadata,
-            )
-            active_map[(new_host, new_port)] = eps
-            origin_changed = (
-                old_parsed.scheme.lower() != new_parsed.scheme.lower()
-                or (old_parsed.hostname or "").lower() != (new_parsed.hostname or "").lower()
-                or old_parsed.port != new_parsed.port
-            )
-            if origin_changed and code in (307, 308) and req.data is not None:
-                raise HttpSecurityError("refusing cross-origin 307/308 redirect with request body")
-            new_req = super().redirect_request(req, fp, code, msg, headers, resolved_new)
-            if new_req is None:
-                return None
-            if origin_changed:
-                for hdr_dict in (new_req.headers, new_req.unredirected_hdrs):
-                    for key in [k for k in hdr_dict if k.lower() in _SENSITIVE_HEADERS]:
-                        del hdr_dict[key]
-            if code in (301, 302, 303):
-                for hdr_dict in (new_req.headers, new_req.unredirected_hdrs):
-                    for key in [
-                        k
-                        for k in hdr_dict
-                        if k.lower() in ("content-length", "content-type", "transfer-encoding")
-                    ]:
-                        del hdr_dict[key]
-            return new_req
+            try:
+                self._count += 1
+                if self._count > max_redirects:
+                    raise HttpSecurityError(f"too many redirects (>{max_redirects})")
+                old_parsed = urllib.parse.urlparse(req.full_url)
+                resolved_new = urllib.parse.urljoin(req.full_url, newurl)
+                eff_block_priv = block_private or origin_is_public
+                new_parsed = validate_http_url(
+                    resolved_new,
+                    block_private=eff_block_priv,
+                    block_metadata=block_metadata,
+                    resolve_dns=False,
+                )
+                new_host = (new_parsed.hostname or "").lower().rstrip(".")
+                new_port = new_parsed.port or (
+                    443 if new_parsed.scheme.lower() == "https" else 80
+                )
+                eps, _ = _resolve_and_validate_ips(
+                    new_host,
+                    new_port,
+                    block_private=eff_block_priv,
+                    block_metadata=block_metadata,
+                )
+                active_map[(new_host, new_port)] = eps
+                origin_changed = (
+                    old_parsed.scheme.lower() != new_parsed.scheme.lower()
+                    or (old_parsed.hostname or "").lower() != (new_parsed.hostname or "").lower()
+                    or old_parsed.port != new_parsed.port
+                )
+                if origin_changed and code in (307, 308) and req.data is not None:
+                    raise HttpSecurityError(
+                        "refusing cross-origin 307/308 redirect with request body"
+                    )
+                new_req = super().redirect_request(req, fp, code, msg, headers, resolved_new)
+                if new_req is None:
+                    return None
+                if origin_changed:
+                    for hdr_dict in (new_req.headers, new_req.unredirected_hdrs):
+                        for key in [k for k in hdr_dict if k.lower() in _SENSITIVE_HEADERS]:
+                            del hdr_dict[key]
+                if code in (301, 302, 303):
+                    for hdr_dict in (new_req.headers, new_req.unredirected_hdrs):
+                        for key in [
+                            k
+                            for k in hdr_dict
+                            if k.lower()
+                            in ("content-length", "content-type", "transfer-encoding")
+                        ]:
+                            del hdr_dict[key]
+                return new_req
+            except BaseException:
+                with contextlib.suppress(Exception):
+                    fp.close()
+                raise
 
     # Construct OpenerDirector explicitly: ProxyHandler({}) disables env proxies,
     # and FileHandler / FTPHandler / DataHandler are excluded altogether.
@@ -1952,6 +1964,8 @@ def retry_http_call(
                     if exc.headers is not None
                     else {}
                 )
+                with contextlib.suppress(Exception):
+                    exc.close()
                 ra = parse_retry_after(hdrs)
                 base = min(pol.max_delay_s, pol.base_delay_s * (2**attempt))
                 jitter = base * pol.jitter_ratio * rng.random()

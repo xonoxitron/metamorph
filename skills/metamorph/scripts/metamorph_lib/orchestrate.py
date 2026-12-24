@@ -305,7 +305,7 @@ def execute_tool(
                     if query in line:
                         hits.append(
                             {
-                                "file": str(path.relative_to(root)),
+                                "file": path.relative_to(root).as_posix(),
                                 "line": number,
                                 "text": line.strip()[:200],
                             }
@@ -866,7 +866,7 @@ def agent_loop(
             "finished": finished,
             "error": io_utils.redact_secrets(error, extra_secrets) if error else None,
             "ready": ready,
-            "transcript": str(transcript_path.relative_to(root)),
+            "transcript": transcript_path.relative_to(root).as_posix(),
             "usage": total_usage.to_dict(),
             "cost_usd": total_usage.estimated_cost_usd,
             "elapsed_s": elapsed_s,
@@ -1027,6 +1027,21 @@ def _orch_prompt(args: Any) -> int:
     return 0
 
 
+def _split_cmd_args(cmd: str, *, posix: bool | None = None) -> list[str]:
+    """Split a command string into argv tokens, stripping matching outer quotes on Windows."""
+    is_posix = (os.name != "nt") if posix is None else posix
+    tokens = shlex.split(cmd, posix=is_posix)
+    if is_posix:
+        return tokens
+    cleaned: list[str] = []
+    for tok in tokens:
+        if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ('"', "'"):
+            cleaned.append(tok[1:-1])
+        else:
+            cleaned.append(tok)
+    return cleaned
+
+
 def _orch_run(args: Any) -> int:
     d = Path(args.dir)
     provider_config: config.ProviderConfig | None = None
@@ -1045,7 +1060,7 @@ def _orch_run(args: Any) -> int:
     elif args.cmd:
         if not args.shell:
             try:
-                parsed_cmd = shlex.split(args.cmd, posix=(os.name != "nt"))
+                parsed_cmd = _split_cmd_args(args.cmd)
             except ValueError as exc:
                 config.die(f"invalid --cmd quoting: {exc}", 2)
             if not parsed_cmd:
@@ -1138,8 +1153,8 @@ def _orch_run(args: Any) -> int:
             "cmd": io_utils.redact_secrets(str(cmd_label), extra_secrets),
             "exit": rc,
             "seconds": elapsed,
-            "log": str(log.relative_to(d)),
-            "response": str(response_path.relative_to(d)) if response_path else None,
+            "log": log.relative_to(d).as_posix(),
+            "response": response_path.relative_to(d).as_posix() if response_path else None,
         },
     )
     completed = False
@@ -1149,7 +1164,10 @@ def _orch_run(args: Any) -> int:
         if current and current["key"] == claimed_stage and current["ready"]:
             mark_stage_complete(d, claimed_stage)
             completed = True
-    print(f"{args.role}/{claimed_stage} exit={rc} in {elapsed:.2f}s log={log.relative_to(d)}")
+    print(
+        f"{args.role}/{claimed_stage} exit={rc} in {elapsed:.2f}s "
+        f"log={log.relative_to(d).as_posix()}"
+    )
     if rc != 0:
         return 1
     if args.advance and not completed:

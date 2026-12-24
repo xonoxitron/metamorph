@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NoReturn, TypedDict
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "metamorph.py"
 VERBOSITY: int = 0
 
@@ -73,7 +73,7 @@ def cli_command(*args: str) -> tuple[list[str], dict[str, str]]:
 ROOT = _resolve_root()
 REPO_ROOT = ROOT.parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
-CACHE = Path(os.environ.get("METAMORPH_CACHE", str(Path.home() / ".cache" / "metamorph")))
+CACHE = Path(os.environ.get("METAMORPH_CACHE") or str(Path.home() / ".cache" / "metamorph"))
 UA = f"metamorph/{VERSION} (authorized vulnerability research)"
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 
@@ -252,12 +252,19 @@ SAFE_ENV_ALLOWLIST: frozenset[str] = frozenset({
     "PATH",
     "HOME",
     "USER",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
     "LANG",
     "TERM",
     "TMPDIR",
     "TEMP",
     "TMP",
+    "SYSTEMDRIVE",
     "SYSTEMROOT",
+    "WINDIR",
     "COMSPEC",
     "PATHEXT",
     "PYTHONPATH",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
@@ -241,13 +242,17 @@ def _provider_post(
                 breaker=_PROVIDER_BREAKER,
             )
     except urllib.error.HTTPError as exc:
-        detail = io_utils.redact_secrets(
-            io_utils.read_http_error_body(exc, max_bytes=4096).decode(
-                "utf-8", errors="replace"
-            )[:500],
-            extra_secrets,
-        )
-        raise ProviderError(f"HTTP {exc.code} from {safe_url}: {detail}") from exc
+        try:
+            detail = io_utils.redact_secrets(
+                io_utils.read_http_error_body(exc, max_bytes=4096).decode(
+                    "utf-8", errors="replace"
+                )[:500],
+                extra_secrets,
+            )
+            raise ProviderError(f"HTTP {exc.code} from {safe_url}: {detail}") from exc
+        finally:
+            with contextlib.suppress(Exception):
+                exc.close()
     except (
         urllib.error.URLError,
         http.client.HTTPException,
