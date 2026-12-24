@@ -7,22 +7,26 @@ import hashlib
 import json
 import math
 import os
-import random
 import re
 import sys
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from . import config, io_utils, traps
+from . import config
+
+if TYPE_CHECKING:
+    import random
+
+    from . import models
 
 # --- stealth operating mode -------------------------------------------------
 
 STEALTH_PERSONA_DEFAULT: dict[str, Any] = {
     "user_agent": (
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
     ),
     "header_order": [
         "host",
@@ -44,7 +48,7 @@ STEALTH_PERSONA_DEFAULT: dict[str, Any] = {
     ],
     "accept_language": "en-US,en;q=0.9",
     "client_hints": {
-        "sec_ch_ua": '"Chromium";v="131", "Not_A?Brand";v="24"',
+        "sec_ch_ua": '"Chromium";v="136", "Not_A?Brand";v="24"',
         "sec_ch_ua_mobile": "?0",
         "sec_ch_ua_platform": '"Linux"',
     },
@@ -112,9 +116,11 @@ def persona_errors(persona: Any) -> list[str]:
         errors.append("accept_language missing (desktop-UA coherence tell)")
     order = persona.get("header_order")
     order_set = set(order) if isinstance(order, list) else set()
-    for required in ("user-agent", "accept", "accept-language"):
-        if required not in order_set:
-            errors.append(f"header_order missing {required}")
+    errors.extend(
+        f"header_order missing {required}"
+        for required in ("user-agent", "accept", "accept-language")
+        if required not in order_set
+    )
     if persona.get("cookie_jar_policy") not in ("single-per-session", "host-scoped"):
         errors.append("cookie_jar_policy must be single-per-session or host-scoped")
     return errors
@@ -179,7 +185,12 @@ def build_stealth_plan(
     persona_problems: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """Plan a stealth session over the dossier targets with verified step entropy."""
-    urls = traps.target_urls(d)
+    import random
+    import secrets
+
+    from . import io_utils, traps_gate
+
+    urls = traps_gate.target_urls(d)
     if not urls:
         return None
     if persona is None:
@@ -187,7 +198,9 @@ def build_stealth_plan(
         persona = dict(STEALTH_PERSONA_DEFAULT)
         if isinstance(stored, dict):
             persona.update(stored)
-    rng = random.Random(seed)
+    rng: random.Random = (
+        secrets.SystemRandom() if seed is None else random.Random(seed)  # noqa: S311
+    )
     order = list(urls)
     rng.shuffle(order)
     # Generate one delay per actual step so step delays match entropy checks 100%.
@@ -274,53 +287,94 @@ def build_stealth_plan(
     }
 
 
+def _check_stealth_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    """Validate an existing stealth-plan.json against persona and cadence invariants."""
+    p_errors = persona_errors(plan.get("persona") or {})
+    problems = list(p_errors)
+    raw_chain = plan.get("behavior_chain")
+    if not isinstance(raw_chain, list) or not raw_chain:
+        problems.append("behavior_chain is empty or missing")
+        chain: list[Any] = []
+    else:
+        chain = raw_chain
+    delays: list[float] = []
+    for step in chain:
+        if isinstance(step, dict) and step.get("delay_s") is not None:
+            raw_delay = step["delay_s"]
+            if isinstance(raw_delay, bool):
+                problems.append("non-numeric delay_s in behavior_chain")
+                continue
+            try:
+                val = float(raw_delay)
+            except (TypeError, ValueError):
+                problems.append("non-numeric delay_s in behavior_chain")
+                continue
+            if not math.isfinite(val) or val < 0:
+                problems.append("non-finite or negative delay_s in behavior_chain")
+            else:
+                delays.append(val)
+    if chain and not delays:
+        problems.append("behavior_chain has no valid delay_s values")
+    computed_cv = _delay_cv(delays) if delays else None
+    computed_run = _max_const_run(delays) if delays else None
+    raw_entropy = plan.get("entropy")
+    entropy: dict[str, Any] = raw_entropy if isinstance(raw_entropy, dict) else {}
+    if computed_cv is not None and (not math.isfinite(computed_cv) or computed_cv < STEALTH_MIN_CV):
+        problems.append(f"delay CV {computed_cv:.2f} below {STEALTH_MIN_CV:.2f}")
+    if computed_run is not None and computed_run > STEALTH_MAX_RUN:
+        problems.append(f"constant-delay run {computed_run} exceeds {STEALTH_MAX_RUN}")
+    if entropy:
+        rec_cv = entropy.get("delay_cv", 1.0)
+        if (
+            not isinstance(rec_cv, (int, float))
+            or isinstance(rec_cv, bool)
+            or not math.isfinite(rec_cv)
+            or rec_cv < STEALTH_MIN_CV
+        ):
+            problems.append("recorded entropy below floor or non-finite")
+    ok = not problems and plan.get("verdict") == "stealth-ready"
+    rec_cv_disp = entropy.get("delay_cv")
+    if (
+        isinstance(rec_cv_disp, (int, float))
+        and not isinstance(rec_cv_disp, bool)
+        and math.isfinite(rec_cv_disp)
+    ):
+        cv_disp: Any = rec_cv_disp
+    elif computed_cv is not None and math.isfinite(computed_cv):
+        cv_disp = round(computed_cv, 3)
+    else:
+        cv_disp = "n/a"
+    run_disp = entropy.get("max_const_run", computed_run if computed_run is not None else "n/a")
+    return {
+        "schema": "metamorph/stealth-check@1",
+        "ok": ok,
+        "persona_coherent": not p_errors,
+        "delay_cv": cv_disp,
+        "max_const_run": run_disp,
+        "problems": problems,
+    }
+
+
 def cmd_stealth(args: Any) -> int:
+    from . import io_utils
+
     if args.check:
         plan_path = Path(args.out) if args.out else Path(args.dir) / "stealth-plan.json"
         plan = io_utils.load_json(plan_path)
         if not isinstance(plan, dict) or plan.get("schema") != "metamorph/stealth-plan@1":
-            print("stealth check: invalid or missing stealth-plan.json")
-            return 2
-        p_errors = persona_errors(plan.get("persona") or {})
-        problems = list(p_errors)
-        raw_chain = plan.get("behavior_chain")
-        if not isinstance(raw_chain, list) or not raw_chain:
-            problems.append("behavior_chain is empty or missing")
-            chain: list[Any] = []
+            config.die("stealth check: invalid or missing stealth-plan.json", 2)
+        check_res = _check_stealth_plan(plan)
+        if args.json:
+            print(json.dumps(check_res, indent=2))
         else:
-            chain = raw_chain
-        delays: list[float] = []
-        for step in chain:
-            if isinstance(step, dict) and step.get("delay_s") is not None:
-                try:
-                    delays.append(float(step["delay_s"]))
-                except (TypeError, ValueError):
-                    problems.append("non-numeric delay_s in behavior_chain")
-        if chain and not delays:
-            problems.append("behavior_chain has no valid delay_s values")
-        computed_cv = _delay_cv(delays) if delays else None
-        computed_run = _max_const_run(delays) if delays else None
-        raw_entropy = plan.get("entropy")
-        entropy: dict[str, Any] = raw_entropy if isinstance(raw_entropy, dict) else {}
-        if computed_cv is not None and computed_cv < STEALTH_MIN_CV:
-            problems.append(f"delay CV {computed_cv:.2f} below {STEALTH_MIN_CV:.2f}")
-        if computed_run is not None and computed_run > STEALTH_MAX_RUN:
-            problems.append(f"constant-delay run {computed_run} exceeds {STEALTH_MAX_RUN}")
-        if entropy:
-            rec_cv = entropy.get("delay_cv", 1.0)
-            if not isinstance(rec_cv, (int, float)) or isinstance(rec_cv, bool) or rec_cv < STEALTH_MIN_CV:
-                problems.append("recorded entropy below floor")
-        ok = not problems and plan.get("verdict") == "stealth-ready"
-        cv_disp = entropy.get("delay_cv", round(computed_cv, 3) if computed_cv is not None else "n/a")
-        run_disp = entropy.get("max_const_run", computed_run if computed_run is not None else "n/a")
-        print(
-            f"stealth check: {'OK' if ok else 'REJECTED'} "
-            f"(persona {'coherent' if not p_errors else 'incoherent'}, "
-            f"delay CV {cv_disp}, max run {run_disp})"
-        )
-        for problem in problems:
-            print(f"  {problem}")
-        return 0 if ok else 1
+            print(
+                f"stealth check: {'OK' if check_res['ok'] else 'REJECTED'} "
+                f"(persona {'coherent' if check_res['persona_coherent'] else 'incoherent'}, "
+                f"delay CV {check_res['delay_cv']}, max run {check_res['max_const_run']})"
+            )
+            for problem in check_res["problems"]:
+                print(f"  {problem}")
+        return 0 if check_res["ok"] else 1
 
     persona_override: dict[str, Any] | None = None
     persona_problems: list[str] | None = None
@@ -330,9 +384,21 @@ def cmd_stealth(args: Any) -> int:
         persona_override.update(stored)
         persona_problems = persona_errors(persona_override)
         if persona_problems and not args.force:
-            print("stealth: persona incoherent, refusing to plan:")
-            for problem in persona_problems:
-                print(f"  {problem}")
+            if args.json:
+                print(
+                    json.dumps(
+                        {
+                            "schema": "metamorph/stealth-plan@1",
+                            "verdict": "rejected",
+                            "reasons": persona_problems,
+                        },
+                        indent=2,
+                    )
+                )
+            else:
+                print("stealth: persona incoherent, refusing to plan:", file=sys.stderr)
+                for problem in persona_problems:
+                    print(f"  {problem}", file=sys.stderr)
             return 1
     plan = build_stealth_plan(
         args.dir,
@@ -341,8 +407,7 @@ def cmd_stealth(args: Any) -> int:
         persona_problems=persona_problems,
     )
     if plan is None:
-        print("stealth: no HTTP targets in target-map.json")
-        return 2
+        config.die("stealth: no HTTP targets in target-map.json", 2)
     out_path = Path(args.out) if args.out else Path(args.dir) / "stealth-plan.json"
     io_utils.atomic_write_json(out_path, plan)
     if args.json:
@@ -596,34 +661,390 @@ def _exp_path_invalid(path: str, path_lo: str) -> bool:
 
 
 def _fast_host(url_str: str) -> str:
-    """Fast hostname extractor avoiding full urllib.parse overhead in hot loops."""
+    """Fast RFC-3986 hostname extractor handling IPv6 brackets and URL userinfo."""
     idx = url_str.find("://")
-    if idx != -1:
-        rest = url_str[idx + 3 :]
-        slash = rest.find("/")
-        netloc = rest if slash == -1 else rest[:slash]
-        return netloc.split(":", 1)[0].lower()
-    return ""
+    if idx == -1:
+        return ""
+    rest = url_str[idx + 3 :]
+    end = len(rest)
+    for sep in ("/", "?", "#"):
+        pos = rest.find(sep)
+        if pos != -1 and pos < end:
+            end = pos
+    netloc = rest[:end]
+    if "@" in netloc:
+        netloc = netloc.rsplit("@", 1)[1]
+    if netloc.startswith("["):
+        close = netloc.find("]")
+        if close != -1:
+            return netloc[1:close].lower()
+    return netloc.split(":", 1)[0].lower()
 
 
-def exposure_features(requests: Iterable[dict[str, Any]]) -> dict[str, Any]:
-    """Compute classifier-style features and summary statistics in O(N) time."""
+def _parse_ts_ms(raw_ts: Any, fallback_index: int) -> int:
+    """Safely parse `ts_ms`, falling back to `fallback_index * 1000` on invalid/non-finite input."""
+    if raw_ts is None or isinstance(raw_ts, bool):
+        return fallback_index * 1000
+    try:
+        val = float(raw_ts)
+    except (TypeError, ValueError):
+        return fallback_index * 1000
+    if not math.isfinite(val):
+        return fallback_index * 1000
+    return int(val)
+
+
+def _normalize_exposure_request(
+    req: dict[str, Any], index: int
+) -> tuple[str, str, str, str, dict[str, str], Any, int]:
+    method_raw = req.get("method", "GET")
+    method = method_raw if isinstance(method_raw, str) else str(method_raw)
+    method_lo = method.lower()
+    path_raw = req.get("path", "/")
+    path = path_raw if isinstance(path_raw, str) else str(path_raw)
+    query_raw = req.get("query") or ""
+    query = query_raw if isinstance(query_raw, str) else str(query_raw)
+    raw_headers = req.get("headers")
+    headers = (
+        {
+            (k.lower() if isinstance(k, str) else str(k).lower()): (
+                v if isinstance(v, str) else str(v)
+            )
+            for k, v in raw_headers.items()
+        }
+        if isinstance(raw_headers, dict)
+        else {}
+    )
+    return method_lo, path, query, str(req.get("url") or ""), headers, req.get("status"), _parse_ts_ms(req.get("ts_ms"), index)
+
+
+class _ExposureCache:
+    """Bounded per-session feature caches guaranteeing O(1) RAM at 100k+ unique URLs."""
+
+    _MAX_ENTRIES = 4096
+
+    def __init__(self, *, need_hashes: bool) -> None:
+        self._need_hashes = need_hashes
+        self._path: dict[str, tuple[str, int, float, float, int, bool, str]] = {}
+        self._seg: dict[str, int] = {}
+        self._ua: dict[str, tuple[float, int, str]] = {}
+        self._query: dict[str, tuple[str, float, int, float, bool]] = {}
+        self._host: dict[str, str] = {}
+
+    def path_info(self, path: str) -> tuple[str, int, float, float, int, bool, str]:
+        info = self._path.get(path)
+        if info is not None:
+            return info
+        path_lo = path.lower()
+        segs = [s for s in path.split("/") if s]
+        first_seg = segs[0] if segs else ""
+        if first_seg:
+            prefix_bucket = self._seg.get(first_seg, -1)
+            if prefix_bucket == -1:
+                prefix_bucket = (
+                    int(hashlib.blake2s(first_seg.encode(), digest_size=4).hexdigest(), 16) % 16
+                    if self._need_hashes
+                    else (hash(first_seg) & 0xF)
+                )
+                if len(self._seg) >= self._MAX_ENTRIES:
+                    self._seg.clear()
+                self._seg[first_seg] = prefix_bucket
+        else:
+            prefix_bucket = 0
+        path_key = (
+            hashlib.blake2s(path.encode(), digest_size=4).hexdigest()
+            if self._need_hashes
+            else path
+        )
+        info = (
+            path_lo,
+            min(16, len(segs)),
+            math.log2(len(path) + 1) if path else 0.0,
+            _exp_entropy(path),
+            prefix_bucket,
+            _exp_path_invalid(path, path_lo),
+            path_key,
+        )
+        if len(self._path) >= self._MAX_ENTRIES:
+            self._path.clear()
+        self._path[path] = info
+        return info
+
+    def ua_info(self, ua: str) -> tuple[float, int, str]:
+        info = self._ua.get(ua)
+        if info is not None:
+            return info
+        ua_key = (
+            hashlib.blake2s(ua.encode(), digest_size=4).hexdigest()
+            if self._need_hashes
+            else ua
+        )
+        info = (math.log2(len(ua) + 1) if ua else 0.0, _exp_ua_family(ua.lower()), ua_key)
+        if len(self._ua) >= self._MAX_ENTRIES:
+            self._ua.clear()
+        self._ua[ua] = info
+        return info
+
+    def query_info(self, query: str) -> tuple[str, float, int, float, bool]:
+        if not query:
+            return "", 0.0, 0, 0.0, False
+        info = self._query.get(query)
+        if info is not None:
+            return info
+        q_lo = query.lower()
+        q_clean = query.lstrip("?")
+        info = (
+            q_lo,
+            math.log2(len(query) + 1),
+            min(32, sum(1 for s in q_clean.split("&") if s)) if q_clean else 0,
+            _exp_entropy(query),
+            ("consumer_key=" in q_lo and "consumer_secret=" in q_lo)
+            or "oauth_signature=" in q_lo,
+        )
+        if len(self._query) >= self._MAX_ENTRIES:
+            self._query.clear()
+        self._query[query] = info
+        return info
+
+    def host_of(self, url_str: str) -> str:
+        host = self._host.get(url_str)
+        if host is not None:
+            return host
+        host = _fast_host(url_str)
+        if len(self._host) >= self._MAX_ENTRIES:
+            self._host.clear()
+        self._host[url_str] = host
+        return host
+
+
+class _WelfordStats:
+    """Online Welford running mean, population standard deviation, min, and max in O(1) RAM."""
+
+    __slots__ = ("count", "mean", "m2", "min_val", "max_val")
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.mean = 0.0
+        self.m2 = 0.0
+        self.min_val = 0.0
+        self.max_val = 0.0
+
+    def push(self, x: float) -> None:
+        self.count += 1
+        if self.count == 1:
+            self.mean = x
+            self.m2 = 0.0
+            self.min_val = x
+            self.max_val = x
+            return
+        if x < self.min_val:
+            self.min_val = x
+        if x > self.max_val:
+            self.max_val = x
+        delta = x - self.mean
+        self.mean += delta / self.count
+        self.m2 += delta * (x - self.mean)
+
+    def finalize(self) -> tuple[float, float, float, float]:
+        if self.count == 0:
+            return 0.0, 0.0, 0.0, 0.0
+        return self.mean, math.sqrt(self.m2 / self.count), self.min_val, self.max_val
+
+
+class _SlidingBurstWindow:
+    """O(1)-RAM 32-event sliding path-novelty and burst-rate tracker."""
+
+    __slots__ = ("size", "path_window", "path_counts", "ts_window", "q1", "q10", "monotonic", "prev_ts")
+
+    def __init__(self, size: int = 32) -> None:
+        self.size = size
+        self.path_window: collections.deque[str] = collections.deque()
+        self.path_counts: collections.Counter[str] = collections.Counter()
+        self.ts_window: collections.deque[int] = collections.deque(maxlen=size)
+        self.q1: collections.deque[int] = collections.deque(maxlen=size)
+        self.q10: collections.deque[int] = collections.deque(maxlen=size)
+        self.monotonic = True
+        self.prev_ts = 0
+
+    def evaluate_and_record(self, ts_ms: int, path_key: str, ev_idx: int) -> tuple[bool, int, int]:
+        path_novel = self.path_counts[path_key] == 0
+        if ev_idx > 0 and ts_ms < self.prev_ts:
+            self.monotonic = False
+
+        if self.monotonic:
+            q1 = self.q1
+            while q1 and ts_ms - q1[0] > 1000:
+                q1.popleft()
+            b1 = len(q1)
+            q10 = self.q10
+            while q10 and ts_ms - q10[0] > 10000:
+                q10.popleft()
+            b10 = len(q10)
+            q1.append(ts_ms)
+            q10.append(ts_ms)
+        else:
+            b1 = 0
+            b10 = 0
+            for prev in self.ts_window:
+                delta = ts_ms - prev
+                if 0 <= delta <= 10000:
+                    b10 += 1
+                    if delta <= 1000:
+                        b1 += 1
+
+        self.ts_window.append(ts_ms)
+        self.prev_ts = ts_ms
+        self.path_window.append(path_key)
+        self.path_counts[path_key] += 1
+        if len(self.path_window) > self.size:
+            evicted = self.path_window.popleft()
+            self.path_counts[evicted] -= 1
+            if self.path_counts[evicted] <= 0:
+                del self.path_counts[evicted]
+        return path_novel, b1, b10
+
+
+def _compute_request_flags(
+    path_inv: bool,
+    query: str,
+    method_lo: str,
+    ua: str,
+    fam: int,
+    sec_fetch_coherence: int,
+    has_sec_ch_ua: bool,
+    status: Any,
+) -> int:
+    flags = 0
+    if path_inv:
+        flags |= 1 << 0
+    if query:
+        flags |= 1 << 1
+    if method_lo != "get":
+        flags |= 1 << 2
+    if not ua:
+        flags |= 1 << 3
+    if 1 <= fam <= 3 and sec_fetch_coherence == 0 and not has_sec_ch_ua:
+        flags |= 1 << 4
+    if status is not None:
+        try:
+            code = int(status)
+        except (TypeError, ValueError):
+            code = 0
+        if code == 404:
+            flags |= (1 << 5) | (1 << 6)
+        elif 400 <= code <= 499:
+            flags |= 1 << 5
+            if code in (401, 403, 429):
+                flags |= 1 << 7
+    return flags
+
+
+def _build_exposure_event(
+    *,
+    ts_ms: int,
+    method_bucket: int,
+    path_depth: int,
+    path_len_log2: float,
+    query_len_log2: float,
+    query_params: int,
+    path_entropy: float,
+    query_entropy: float,
+    path_class: int,
+    prefix_bucket: int,
+    is_static: bool,
+    referer: str,
+    url_str: str,
+    headers: dict[str, str],
+    cache: _ExposureCache,
+    has_cookie: bool,
+    ua_len_log2: float,
+    fam: int,
+    sec_fetch_coherence: int,
+    has_sec_ch_ua: bool,
+    auth_or_origin: int,
+    has_query_auth: bool,
+    flags: int,
+    path_key: str,
+    ua_key: str,
+    path_novel: bool,
+    b1: int,
+    b10: int,
+    dt_s: float | None,
+    ua_changed: bool | None,
+    same_path: bool | None,
+    same_prefix: bool | None,
+) -> dict[str, Any]:
+    client_headers = sum(
+        1
+        for name in headers
+        if name not in EXPOSURE_PROXY_HEADERS
+        and not name.startswith(EXPOSURE_PROXY_PREFIXES)
+    )
+    referer_same = False
+    if referer:
+        ref_host = cache.host_of(referer)
+        host_hdr = headers.get("host", "")
+        if host_hdr:
+            req_host = _fast_host(f"http://{host_hdr}")
+        elif url_str:
+            req_host = cache.host_of(url_str)
+        else:
+            req_host = ""
+        referer_same = bool(ref_host and ref_host == req_host)
+    accept_lo = headers.get("accept", "").lower()
+    accept_enc_lo = headers.get("accept-encoding", "").lower()
+    event: dict[str, Any] = {
+        "ts_ms": ts_ms,
+        "method_bucket": method_bucket,
+        "path_depth": path_depth,
+        "path_len_log2": path_len_log2,
+        "query_len_log2": query_len_log2,
+        "query_params": query_params,
+        "path_entropy": path_entropy,
+        "query_entropy": query_entropy,
+        "path_class": path_class,
+        "prefix_bucket": prefix_bucket,
+        "is_static": is_static,
+        "has_referer": bool(referer),
+        "referer_same": referer_same,
+        "has_cookie": has_cookie,
+        "client_header_count": client_headers,
+        "ua_len_log2": ua_len_log2,
+        "ua_family": fam,
+        "sec_fetch_coherence": sec_fetch_coherence,
+        "accept_html": "text/html" in accept_lo,
+        "accept_json": "application/json" in accept_lo,
+        "accept_enc_modern": ("br" in accept_enc_lo or "zstd" in accept_enc_lo),
+        "has_sec_ch_ua": has_sec_ch_ua,
+        "has_accept_language": bool(headers.get("accept-language")),
+        "auth_or_origin": auth_or_origin,
+        "has_query_auth": has_query_auth,
+        "flags": flags,
+        "path_hash": path_key,
+        "ua_hash": ua_key,
+        "path_novel": path_novel,
+        "burst_1s": b1,
+        "burst_10s": b10,
+    }
+    if dt_s is not None:
+        event["dt_s"] = dt_s
+        event["ua_changed"] = ua_changed
+        event["same_path"] = same_path
+        event["same_prefix"] = same_prefix
+    return event
+
+
+def exposure_features(
+    requests: Iterable[dict[str, Any]], *, include_events: bool = True
+) -> dict[str, Any]:
+    """Compute classifier-style features and summary statistics in O(N) time and O(1) RAM when streaming."""
     events: list[dict[str, Any]] = []
-    window = 32
-    path_window: collections.deque[str] = collections.deque()
-    path_counts: collections.Counter[str] = collections.Counter()
-    ts_list: list[int] = []
-    left_1s = 0
-    left_10s = 0
-    monotonic_ts = True
+    window_size = 32
+    win = _SlidingBurstWindow(window_size)
+    cache = _ExposureCache(need_hashes=include_events)
+    dt_stats = _WelfordStats()
 
-    # Per-session caches eliminate redundant hashing/entropy/parsing for repeated paths & UAs.
-    path_cache: dict[str, tuple[str, int, float, float, int, bool, str]] = {}
-    seg_cache: dict[str, int] = {}
-    ua_cache: dict[str, tuple[float, int, str]] = {}
-    query_cache: dict[str, tuple[str, float, int, float, bool]] = {}
-    host_cache: dict[str, str] = {}
-
+    n = 0
     novel = 0
     ua_switches = 0
     static_cnt = 0
@@ -637,171 +1058,60 @@ def exposure_features(requests: Iterable[dict[str, Any]]) -> dict[str, Any]:
     path_ent_sum = 0.0
     status_4xx_cnt = 0
     max_b10 = 0
-    dts_sec: list[float] = []
+    ua_families: set[int] = set()
+    has_ua_coherence_mismatch = False
 
     prev_ts = 0
-    prev_ua_hash = ""
-    prev_path_hash = ""
+    prev_ua_key = ""
+    prev_path_key = ""
     prev_prefix_bucket = 0
 
     for index, req in enumerate(requests):
         if not isinstance(req, dict):
             continue
-        method_raw = req.get("method", "GET")
-        method = method_raw if isinstance(method_raw, str) else str(method_raw)
-        method_lo = method.lower()
-        path_raw = req.get("path", "/")
-        path = path_raw if isinstance(path_raw, str) else str(path_raw)
-        query_raw = req.get("query") or ""
-        query = query_raw if isinstance(query_raw, str) else str(query_raw)
-        raw_headers = req.get("headers")
-        headers = (
-            {
-                (k.lower() if isinstance(k, str) else str(k).lower()): (
-                    v if isinstance(v, str) else str(v)
-                )
-                for k, v in raw_headers.items()
-            }
-            if isinstance(raw_headers, dict)
-            else {}
+        method_lo, path, query, url_str, headers, status, ts_ms = _normalize_exposure_request(
+            req, index
         )
-        status = req.get("status")
         ua = headers.get("user-agent", "")
         referer = headers.get("referer", "")
 
-        p_info = path_cache.get(path)
-        if p_info is None:
-            path_lo = path.lower()
-            segs = [s for s in path.split("/") if s]
-            first_seg = segs[0] if segs else ""
-            if first_seg:
-                prefix_bucket = seg_cache.get(first_seg, -1)
-                if prefix_bucket == -1:
-                    prefix_bucket = (
-                        int(hashlib.blake2s(first_seg.encode(), digest_size=4).hexdigest(), 16) % 16
-                    )
-                    seg_cache[first_seg] = prefix_bucket
-            else:
-                prefix_bucket = 0
-            p_info = (
-                path_lo,
-                min(16, len(segs)),
-                math.log2(len(path) + 1) if path else 0.0,
-                _exp_entropy(path),
-                prefix_bucket,
-                _exp_path_invalid(path, path_lo),
-                hashlib.blake2s(path.encode(), digest_size=4).hexdigest(),
-            )
-            path_cache[path] = p_info
-        path_lo, path_depth, path_len_log2, path_entropy, prefix_bucket, path_inv, path_hash = p_info
-
-        u_info = ua_cache.get(ua)
-        if u_info is None:
-            u_info = (
-                math.log2(len(ua) + 1) if ua else 0.0,
-                _exp_ua_family(ua.lower()),
-                hashlib.blake2s(ua.encode(), digest_size=4).hexdigest(),
-            )
-            ua_cache[ua] = u_info
-        ua_len_log2, fam, ua_hash = u_info
-
-        if query:
-            q_info = query_cache.get(query)
-            if q_info is None:
-                q_lo = query.lower()
-                q_clean = query.lstrip("?")
-                q_info = (
-                    q_lo,
-                    math.log2(len(query) + 1),
-                    min(32, sum(1 for s in q_clean.split("&") if s)) if q_clean else 0,
-                    _exp_entropy(query),
-                    ("consumer_key=" in q_lo and "consumer_secret=" in q_lo)
-                    or "oauth_signature=" in q_lo,
-                )
-                query_cache[query] = q_info
-            query_lo, query_len_log2, query_params, query_entropy, has_query_auth = q_info
-        else:
-            query_lo = ""
-            query_len_log2 = 0.0
-            query_params = 0
-            query_entropy = 0.0
-            has_query_auth = False
-
-        client_headers = sum(
-            1
-            for name in headers
-            if name not in EXPOSURE_PROXY_HEADERS
-            and not name.startswith(EXPOSURE_PROXY_PREFIXES)
+        path_lo, path_depth, path_len_log2, path_entropy, prefix_bucket, path_inv, path_key = (
+            cache.path_info(path)
         )
+        ua_len_log2, fam, ua_key = cache.ua_info(ua)
+        query_lo, query_len_log2, query_params, query_entropy, has_query_auth = cache.query_info(
+            query
+        )
+        ua_families.add(fam)
+
         sec_fetch_coherence = (
             bool(headers.get("sec-fetch-site"))
             + bool(headers.get("sec-fetch-mode"))
             + bool(headers.get("sec-fetch-dest"))
             + bool(headers.get("accept-language"))
         )
+        has_sec_ch_ua = bool(headers.get("sec-ch-ua"))
         has_auth = bool(headers.get("authorization")) or has_query_auth
         is_static = _exp_is_static(method_lo, path_lo, query)
-
-        referer_same = False
-        if referer:
-            ref_host = host_cache.get(referer)
-            if ref_host is None:
-                ref_host = _fast_host(referer)
-                host_cache[referer] = ref_host
-            host_hdr = headers.get("host", "")
-            if host_hdr:
-                req_host = host_hdr.split(":", 1)[0].lower()
-            elif req.get("url"):
-                u_str = str(req["url"])
-                req_host = host_cache.get(u_str) or _fast_host(u_str)
-                host_cache[u_str] = req_host
-            else:
-                req_host = ""
-            referer_same = bool(ref_host and ref_host == req_host)
-
-        flags = 0
-        if path_inv:
-            flags |= 1 << 0
-        if query:
-            flags |= 1 << 1
-        if method_lo != "get":
-            flags |= 1 << 2
-        if not ua:
-            flags |= 1 << 3
-        if 1 <= fam <= 3 and sec_fetch_coherence == 0 and not headers.get("sec-ch-ua"):
-            flags |= 1 << 4
-        if status is not None:
-            try:
-                code = int(status)
-            except (TypeError, ValueError):
-                code = 0
-            if code == 404:
-                flags |= (1 << 5) | (1 << 6)
-            elif 400 <= code <= 499:
-                flags |= 1 << 5
-                if code in (401, 403, 429):
-                    flags |= 1 << 7
+        flags = _compute_request_flags(
+            path_inv, query, method_lo, ua, fam, sec_fetch_coherence, has_sec_ch_ua, status
+        )
+        if flags & (1 << 4):
+            has_ua_coherence_mismatch = True
 
         method_bucket = _exp_method_bucket(method_lo)
         path_class = _exp_path_class(path_lo, query_lo, is_static)
-        accept_lo = headers.get("accept", "").lower()
-        accept_enc_lo = headers.get("accept-encoding", "").lower()
         has_cookie = bool(headers.get("cookie"))
         auth_or_origin = (1 if headers.get("origin") else 0) + (2 if has_auth else 0)
-        ts_ms = int(req.get("ts_ms", index * 1000))
 
-        ev_idx = len(events)
-        path_novel = path_counts[path_hash] == 0
-
+        ev_idx = n
         if ev_idx > 0:
-            if ts_ms < prev_ts:
-                monotonic_ts = False
-            dt = max(0, ts_ms - prev_ts)
-            dt_s = dt / 1000.0
-            dts_sec.append(dt_s)
-            ua_changed = ua_hash != prev_ua_hash
-            same_path = path_hash == prev_path_hash
-            same_prefix = prefix_bucket == prev_prefix_bucket
+            dt_val = max(0, ts_ms - prev_ts) / 1000.0
+            dt_s: float | None = dt_val
+            dt_stats.push(dt_val)
+            ua_changed: bool | None = ua_key != prev_ua_key
+            same_path: bool | None = path_key == prev_path_key
+            same_prefix: bool | None = prefix_bucket == prev_prefix_bucket
             if ua_changed:
                 ua_switches += 1
         else:
@@ -810,76 +1120,47 @@ def exposure_features(requests: Iterable[dict[str, Any]]) -> dict[str, Any]:
             same_path = None
             same_prefix = None
 
-        win_start = max(0, ev_idx - window)
-        if monotonic_ts:
-            left_1s = max(left_1s, win_start)
-            while left_1s < ev_idx and ts_ms - ts_list[left_1s] > 1000:
-                left_1s += 1
-            b1 = ev_idx - left_1s
+        path_novel, b1, b10 = win.evaluate_and_record(ts_ms, path_key, ev_idx)
 
-            left_10s = max(left_10s, win_start)
-            while left_10s < ev_idx and ts_ms - ts_list[left_10s] > 10000:
-                left_10s += 1
-            b10 = ev_idx - left_10s
-        else:
-            b1 = 0
-            b10 = 0
-            for j in range(win_start, ev_idx):
-                delta = ts_ms - ts_list[j]
-                if 0 <= delta <= 10000:
-                    b10 += 1
-                    if delta <= 1000:
-                        b1 += 1
+        if include_events:
+            events.append(
+                _build_exposure_event(
+                    ts_ms=ts_ms,
+                    method_bucket=method_bucket,
+                    path_depth=path_depth,
+                    path_len_log2=path_len_log2,
+                    query_len_log2=query_len_log2,
+                    query_params=query_params,
+                    path_entropy=path_entropy,
+                    query_entropy=query_entropy,
+                    path_class=path_class,
+                    prefix_bucket=prefix_bucket,
+                    is_static=is_static,
+                    referer=referer,
+                    url_str=url_str,
+                    headers=headers,
+                    cache=cache,
+                    has_cookie=has_cookie,
+                    ua_len_log2=ua_len_log2,
+                    fam=fam,
+                    sec_fetch_coherence=sec_fetch_coherence,
+                    has_sec_ch_ua=has_sec_ch_ua,
+                    auth_or_origin=auth_or_origin,
+                    has_query_auth=has_query_auth,
+                    flags=flags,
+                    path_key=path_key,
+                    ua_key=ua_key,
+                    path_novel=path_novel,
+                    b1=b1,
+                    b10=b10,
+                    dt_s=dt_s,
+                    ua_changed=ua_changed,
+                    same_path=same_path,
+                    same_prefix=same_prefix,
+                )
+            )
 
-        event: dict[str, Any] = {
-            "ts_ms": ts_ms,
-            "method_bucket": method_bucket,
-            "path_depth": path_depth,
-            "path_len_log2": path_len_log2,
-            "query_len_log2": query_len_log2,
-            "query_params": query_params,
-            "path_entropy": path_entropy,
-            "query_entropy": query_entropy,
-            "path_class": path_class,
-            "prefix_bucket": prefix_bucket,
-            "is_static": is_static,
-            "has_referer": bool(referer),
-            "referer_same": referer_same,
-            "has_cookie": has_cookie,
-            "client_header_count": client_headers,
-            "ua_len_log2": ua_len_log2,
-            "ua_family": fam,
-            "sec_fetch_coherence": sec_fetch_coherence,
-            "accept_html": "text/html" in accept_lo,
-            "accept_json": "application/json" in accept_lo,
-            "accept_enc_modern": ("br" in accept_enc_lo or "zstd" in accept_enc_lo),
-            "has_sec_ch_ua": bool(headers.get("sec-ch-ua")),
-            "has_accept_language": bool(headers.get("accept-language")),
-            "auth_or_origin": auth_or_origin,
-            "has_query_auth": has_query_auth,
-            "flags": flags,
-            "path_hash": path_hash,
-            "ua_hash": ua_hash,
-            "path_novel": path_novel,
-            "burst_1s": b1,
-            "burst_10s": b10,
-        }
-        if dt_s is not None:
-            event["dt_s"] = dt_s
-            event["ua_changed"] = ua_changed
-            event["same_path"] = same_path
-            event["same_prefix"] = same_prefix
-
-        events.append(event)
-        ts_list.append(ts_ms)
-        path_window.append(path_hash)
-        path_counts[path_hash] += 1
-        if len(path_window) > window:
-            evicted = path_window.popleft()
-            path_counts[evicted] -= 1
-            if path_counts[evicted] <= 0:
-                del path_counts[evicted]
-
+        n += 1
         if path_novel:
             novel += 1
         if is_static:
@@ -903,22 +1184,14 @@ def exposure_features(requests: Iterable[dict[str, Any]]) -> dict[str, Any]:
             status_4xx_cnt += 1
 
         prev_ts = ts_ms
-        prev_ua_hash = ua_hash
-        prev_path_hash = path_hash
+        prev_ua_key = ua_key
+        prev_path_key = path_key
         prev_prefix_bucket = prefix_bucket
 
-    n = len(events)
-    if dts_sec:
-        mean_dt = sum(dts_sec) / len(dts_sec)
-        std_dt = math.sqrt(sum((d - mean_dt) ** 2 for d in dts_sec) / len(dts_sec))
-        min_dt = min(dts_sec)
-        max_dt = max(dts_sec)
-    else:
-        mean_dt = std_dt = min_dt = max_dt = 0.0
-
-    summary: dict[str, Any] = {
+    mean_dt, std_dt, min_dt, max_dt = dt_stats.finalize()
+    summary: models.ExposureSummary = {
         "events": n,
-        "window_fill": n / window if n else 0.0,
+        "window_fill": n / window_size if n else 0.0,
         "mean_dt_s": mean_dt,
         "std_dt_s": std_dt,
         "cv_dt": (std_dt / mean_dt) if mean_dt > 1e-6 else 0.0,
@@ -938,11 +1211,20 @@ def exposure_features(requests: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "max_burst_10s": max_b10,
         "status_4xx_ratio": status_4xx_cnt / n if n else 0.0,
     }
-    return {"events": events, "summary": summary}
+    return {
+        "events": events,
+        "summary": summary,
+        "ua_families": sorted(ua_families),
+        "has_ua_coherence_mismatch": has_ua_coherence_mismatch,
+    }
 
 
 def exposure_risks(
-    summary: dict[str, Any], events: list[dict[str, Any]]
+    summary: dict[str, Any],
+    events: list[dict[str, Any]],
+    *,
+    ua_families: Iterable[int] | None = None,
+    has_ua_coherence_mismatch: bool | None = None,
 ) -> list[dict[str, str]]:
     """Transparent, doctrine-backed risk rules over the extracted features."""
     risks: list[dict[str, str]] = []
@@ -953,7 +1235,16 @@ def exposure_risks(
     n = int(summary.get("events", 0))
     if n == 0:
         return risks
-    families = {e["ua_family"] for e in events}
+    families = (
+        {int(e["ua_family"]) for e in events}
+        if events
+        else ({int(f) for f in ua_families} if ua_families is not None else set())
+    )
+    mismatch = (
+        any(e["flags"] & (1 << 4) for e in events)
+        if events
+        else bool(has_ua_coherence_mismatch)
+    )
     if 0 in families:
         add(
             "high",
@@ -968,7 +1259,7 @@ def exposure_risks(
             "session exposes CLI or bot UA families the classifier buckets separately",
             "use a browser-equivalent client stack, or declare and sign the agent",
         )
-    if any(e["flags"] & (1 << 4) for e in events):
+    if mismatch:
         add(
             "high",
             "ua-coherence-mismatch",
@@ -1145,8 +1436,8 @@ def plan_requests_from_stealth(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return requests
 
 
-def _stream_exposure_log(log_path: Path) -> list[dict[str, Any]]:
-    requests: list[dict[str, Any]] = []
+def _stream_exposure_log(log_path: Path) -> Iterator[dict[str, Any]]:
+    """Lazily yield JSONL request records in O(1) memory."""
     with log_path.open("r", encoding="utf-8", errors="replace") as fh:
         for line_no, raw in enumerate(fh, 1):
             line = raw.strip()
@@ -1157,35 +1448,38 @@ def _stream_exposure_log(log_path: Path) -> list[dict[str, Any]]:
             except ValueError as exc:
                 raise ValueError(f"invalid JSON at {log_path}:{line_no}: {exc}") from exc
             if isinstance(item, dict):
-                requests.append(item)
-    return requests
+                yield item
 
 
 def cmd_exposure(args: Any) -> int:
+    from . import io_utils
+
+    requests: Iterable[dict[str, Any]]
     if args.plan:
         plan = io_utils.load_json(Path(args.plan))
         if not isinstance(plan, dict) or plan.get("schema") != "metamorph/stealth-plan@1":
-            print(f"exposure: invalid stealth plan {args.plan}")
-            return 2
+            config.die(f"exposure: invalid stealth plan {args.plan}", 2)
         requests = plan_requests_from_stealth(plan)
         source = f"stealth-plan:{args.plan}"
     elif args.log:
         log_path = Path(args.log)
         if not log_path.is_file():
-            print(f"exposure: log file not found: {log_path}")
-            return 2
-        try:
-            requests = _stream_exposure_log(log_path)
-        except (OSError, ValueError) as exc:
-            print(f"exposure: {exc}")
-            return 2
+            config.die(f"exposure: log file not found: {log_path}", 2)
+        requests = _stream_exposure_log(log_path)
         source = f"session-log:{args.log}"
     else:
-        print("exposure: provide --log <session.jsonl> or --plan <stealth-plan.json>")
-        return 2
+        config.die("exposure: provide --log <session.jsonl> or --plan <stealth-plan.json>", 2)
 
-    features = exposure_features(requests)
-    risks = exposure_risks(features["summary"], features["events"])
+    try:
+        features = exposure_features(requests, include_events=False)
+    except (OSError, ValueError) as exc:
+        config.die(f"exposure: {exc}", 2)
+    risks = exposure_risks(
+        features["summary"],
+        features["events"],
+        ua_families=features.get("ua_families"),
+        has_ua_coherence_mismatch=features.get("has_ua_coherence_mismatch"),
+    )
     score, verdict = exposure_verdict(risks)
     band, outlook = exposure_outlook(verdict)
     bot_score_estimate = max(1, 99 - min(98, score * 12))
@@ -1277,53 +1571,172 @@ def _validate_difficulty(difficulty: Any) -> int:
     return difficulty
 
 
+_DEC_SMALL: tuple[bytes, ...] | None = None
+_DEC_SUFFIXES_1000: tuple[bytes, ...] | None = None
+_HEX_SMALL: tuple[bytes, ...] | None = None
+_HEX_SUFFIXES_256: tuple[bytes, ...] | None = None
+
+
+def _get_pow_tables(nonce_format: str) -> tuple[int, tuple[bytes, ...], tuple[bytes, ...]]:
+    global _DEC_SMALL, _DEC_SUFFIXES_1000, _HEX_SMALL, _HEX_SUFFIXES_256
+    if nonce_format == "hex":
+        if _HEX_SMALL is None or _HEX_SUFFIXES_256 is None:
+            _HEX_SMALL = tuple(f"{i:x}".encode("ascii") for i in range(256))
+            _HEX_SUFFIXES_256 = tuple(f"{i:02x}".encode("ascii") for i in range(256))
+        return 256, _HEX_SMALL, _HEX_SUFFIXES_256
+    if _DEC_SMALL is None or _DEC_SUFFIXES_1000 is None:
+        _DEC_SMALL = tuple(str(i).encode("ascii") for i in range(1000))
+        _DEC_SUFFIXES_1000 = tuple(f"{i:03d}".encode("ascii") for i in range(1000))
+    return 1000, _DEC_SMALL, _DEC_SUFFIXES_1000
+
+
+def _pow_digest_matches(dg: bytes, full_bytes: int, zero_prefix: bytes, mask: int) -> bool:
+    if full_bytes == 0:
+        return (dg[0] & mask) == 0
+    if dg[0]:
+        return False
+    if full_bytes == 1:
+        return mask == 0 or (dg[1] & mask) == 0
+    if dg[1]:
+        return False
+    if full_bytes == 2:
+        return mask == 0 or (dg[2] & mask) == 0
+    if not dg.startswith(zero_prefix):
+        return False
+    return mask == 0 or (dg[full_bytes] & mask) == 0
+
+
 def _pow_mine_range(
     challenge: str,
     difficulty: int,
     start: int,
     stop: int,
     nonce_format: str,
+    *,
+    base: Any = None,
 ) -> tuple[str, str, int] | None:
-    """Mine a [start, stop) nonce range with pre-hashed base state and zero-slice digest checks."""
-    base = hashlib.sha256(challenge.encode("utf-8"))
+    """Mine [start, stop) using precomputed suffix blocks and byte-0 short-circuiting."""
+    if start >= stop:
+        return None
+    if base is None:
+        base = hashlib.sha256(challenge.encode("utf-8"))
     full_bytes, rem_bits = divmod(difficulty, 8)
     zero_prefix = b"\x00" * full_bytes
     mask = (0xFF << (8 - rem_bits)) & 0xFF
-    fmt = b"%x" if nonce_format == "hex" else b"%d"
-    copy = base.copy
-    if rem_bits == 0:
-        if full_bytes == 2:
-            for attempt in range(start, stop):
-                nonce_b = fmt % attempt
-                h = copy()
-                h.update(nonce_b)
-                dg = h.digest()
-                if dg[0] == 0 and dg[1] == 0:
-                    return nonce_b.decode("ascii"), dg.hex(), attempt - start + 1
-        elif full_bytes == 1:
-            for attempt in range(start, stop):
-                nonce_b = fmt % attempt
-                h = copy()
-                h.update(nonce_b)
-                dg = h.digest()
-                if dg[0] == 0:
-                    return nonce_b.decode("ascii"), dg.hex(), attempt - start + 1
-        else:
-            for attempt in range(start, stop):
-                nonce_b = fmt % attempt
-                h = copy()
-                h.update(nonce_b)
-                dg = h.digest()
-                if dg.startswith(zero_prefix):
-                    return nonce_b.decode("ascii"), dg.hex(), attempt - start + 1
-    else:
-        for attempt in range(start, stop):
-            nonce_b = fmt % attempt
-            h = copy()
+    block_size, small_table, suffix_table = _get_pow_tables(nonce_format)
+    blk_fmt = b"%x" if nonce_format == "hex" else b"%d"
+    base_copy = base.copy
+
+    cur = start
+    # Handle small nonces (< block_size) directly without leading-zero padding.
+    if cur < block_size:
+        small_end = min(stop, block_size)
+        for attempt in range(cur, small_end):
+            nonce_b = small_table[attempt]
+            h = base_copy()
             h.update(nonce_b)
             dg = h.digest()
-            if dg.startswith(zero_prefix) and (dg[full_bytes] & mask) == 0:
+            if (not dg[0] or full_bytes == 0) and _pow_digest_matches(
+                dg, full_bytes, zero_prefix, mask
+            ):
                 return nonce_b.decode("ascii"), dg.hex(), attempt - start + 1
+        cur = small_end
+        if cur >= stop:
+            return None
+
+    # Fast 1,000-suffix (decimal) / 256-suffix (hex) block loop (zero enumerate tuple overhead).
+    ch_bytes = challenge.encode("utf-8")
+    use_direct = len(ch_bytes) <= 256
+    s256 = hashlib.sha256
+
+    while cur < stop:
+        blk, off = divmod(cur, block_size)
+        blk_end = min(stop - blk * block_size, block_size)
+        prefix_b = blk_fmt % blk
+        slice_sfx = (
+            suffix_table if (off == 0 and blk_end == block_size) else suffix_table[off:blk_end]
+        )
+
+        if use_direct:
+            full_pref = ch_bytes + prefix_b
+            if full_bytes >= 2:
+                if full_bytes == 2 and mask == 0:
+                    for sfx in slice_sfx:
+                        if not s256(full_pref + sfx).digest()[0]:
+                            dg = s256(full_pref + sfx).digest()
+                            if not dg[1]:
+                                attempt = cur + slice_sfx.index(sfx)
+                                return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+                elif full_bytes == 2:
+                    for sfx in slice_sfx:
+                        if not s256(full_pref + sfx).digest()[0]:
+                            dg = s256(full_pref + sfx).digest()
+                            if not dg[1] and not (dg[2] & mask):
+                                attempt = cur + slice_sfx.index(sfx)
+                                return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+                else:
+                    for sfx in slice_sfx:
+                        if not s256(full_pref + sfx).digest()[0]:
+                            dg = s256(full_pref + sfx).digest()
+                            if (
+                                not dg[1]
+                                and dg.startswith(zero_prefix)
+                                and (mask == 0 or not (dg[full_bytes] & mask))
+                            ):
+                                attempt = cur + slice_sfx.index(sfx)
+                                return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+            elif full_bytes == 1:
+                if mask == 0:
+                    for sfx in slice_sfx:
+                        if not s256(full_pref + sfx).digest()[0]:
+                            dg = s256(full_pref + sfx).digest()
+                            attempt = cur + slice_sfx.index(sfx)
+                            return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+                else:
+                    for sfx in slice_sfx:
+                        if not s256(full_pref + sfx).digest()[0]:
+                            dg = s256(full_pref + sfx).digest()
+                            if not (dg[1] & mask):
+                                attempt = cur + slice_sfx.index(sfx)
+                                return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+            else:
+                for sfx in slice_sfx:
+                    dg = s256(full_pref + sfx).digest()
+                    if not (dg[0] & mask):
+                        attempt = cur + slice_sfx.index(sfx)
+                        return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+        else:
+            blk_hash = base_copy()
+            blk_hash.update(prefix_b)
+            blk_copy = blk_hash.copy
+            if full_bytes >= 2:
+                for sfx in slice_sfx:
+                    h = blk_copy()
+                    h.update(sfx)
+                    dg = h.digest()
+                    if not dg[0] and not dg[1] and _pow_digest_matches(
+                        dg, full_bytes, zero_prefix, mask
+                    ):
+                        attempt = cur + slice_sfx.index(sfx)
+                        return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+            elif full_bytes == 1:
+                for sfx in slice_sfx:
+                    h = blk_copy()
+                    h.update(sfx)
+                    dg = h.digest()
+                    if not dg[0] and (mask == 0 or not (dg[1] & mask)):
+                        attempt = cur + slice_sfx.index(sfx)
+                        return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+            else:
+                for sfx in slice_sfx:
+                    h = blk_copy()
+                    h.update(sfx)
+                    dg = h.digest()
+                    if not (dg[0] & mask):
+                        attempt = cur + slice_sfx.index(sfx)
+                        return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+
+        cur += blk_end - off
     return None
 
 
@@ -1342,14 +1755,17 @@ def _pow_mine_chunk(
     stop: int,
     nonce_format: str,
 ) -> tuple[str | None, str | None, int]:
-    """Mine [start, stop) in 4096-nonce slices, honoring the shared stop flag."""
+    """Mine [start, stop) with hoisted base SHA-256 state, checking stop flag every 8,000 nonces."""
     checked = 0
-    step = 4096
+    step = 8000
+    base = hashlib.sha256(challenge.encode("utf-8"))
     for sub_start in range(start, stop, step):
         if _POW_STOP is not None and _POW_STOP.value:
             return None, None, checked
         sub_stop = min(sub_start + step, stop)
-        res = _pow_mine_range(challenge, difficulty, sub_start, sub_stop, nonce_format)
+        res = _pow_mine_range(
+            challenge, difficulty, sub_start, sub_stop, nonce_format, base=base
+        )
         if res is not None:
             nonce, digest, sub_checked = res
             if _POW_STOP is not None:
@@ -1364,6 +1780,8 @@ def pow_solve(
     difficulty: int,
     max_attempts: int = 1 << 24,
     nonce_format: str = "decimal",
+    *,
+    workers: int | None = None,
 ) -> tuple[str, str, int, int]:
     """Mine a nonce so sha256(challenge + nonce) has `difficulty` leading zero bits.
 
@@ -1375,29 +1793,37 @@ def pow_solve(
         raise ValueError(f"unsupported nonce_format: {nonce_format} (choose decimal or hex)")
     if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
         raise ValueError("max_attempts must be a positive integer")
+    if workers is not None and (isinstance(workers, bool) or not isinstance(workers, int) or workers < 1):
+        raise ValueError("workers must be a positive integer")
 
     started = time.perf_counter()
-    workers = min(4, os.cpu_count() or 1)
-    if diff >= 18 and max_attempts >= 200_000 and workers > 1:
+    eff_workers = (
+        min(workers, 32)
+        if workers is not None
+        else min(os.cpu_count() or 1, 16)
+    )
+    main_file = getattr(sys.modules.get("__main__"), "__file__", None)
+    can_spawn = isinstance(main_file, str) and not main_file.startswith("<") and Path(main_file).is_file()
+    if diff >= 20 and max_attempts >= 200_000 and eff_workers > 1 and can_spawn:
         import multiprocessing as mp
         from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 
-        chunk_size = max(16_384, min(50_000, max_attempts // (workers * 2)))
+        chunk_size = max(16_384, min(250_000, max_attempts // (eff_workers * 2)))
         pool_exhausted = False
         hit: tuple[str, str] | None = None
         total_checked = 0
         try:
-            mp_ctx = mp.get_context()
+            mp_ctx = mp.get_context("spawn")
             stop_flag: Any = mp_ctx.RawValue("b", 0)
             with ProcessPoolExecutor(
-                max_workers=workers,
+                max_workers=eff_workers,
                 mp_context=mp_ctx,
                 initializer=_pow_worker_init,
                 initargs=(stop_flag,),
             ) as pool:
                 next_start = 0
                 in_flight: set[Future[tuple[str | None, str | None, int]]] = set()
-                while len(in_flight) < workers and next_start < max_attempts:
+                while len(in_flight) < eff_workers and next_start < max_attempts:
                     stop = min(next_start + chunk_size, max_attempts)
                     in_flight.add(
                         pool.submit(
@@ -1419,7 +1845,7 @@ def pow_solve(
                             for pending in in_flight:
                                 pending.cancel()
                     if hit is None:
-                        while len(in_flight) < workers and next_start < max_attempts:
+                        while len(in_flight) < eff_workers and next_start < max_attempts:
                             stop = min(next_start + chunk_size, max_attempts)
                             in_flight.add(
                                 pool.submit(
@@ -1435,7 +1861,6 @@ def pow_solve(
                 if hit is None:
                     pool_exhausted = True
         except (OSError, PermissionError, RuntimeError):
-            # Fallback to single-process if spawning workers is restricted.
             hit = None
             pool_exhausted = False
 
@@ -1474,16 +1899,16 @@ def pow_parse_challenge(raw: str) -> tuple[str, int]:
 
 
 def cmd_pow(args: Any) -> int:
+    anubis = bool(getattr(args, "anubis", False))
+    unit = "hex" if anubis else str(getattr(args, "difficulty_unit", "bits") or "bits")
+    if unit not in ("bits", "hex"):
+        config.die(f"pow: unsupported --difficulty-unit {unit!r} (choose bits or hex)", 2)
+
     if args.challenge:
         challenge = args.challenge
         if args.difficulty is None:
-            print("pow: --difficulty is required when using --challenge")
-            return 2
-        try:
-            difficulty = _validate_difficulty(args.difficulty)
-        except ValueError as exc:
-            print(f"pow: {exc}")
-            return 2
+            config.die("pow: --difficulty is required when using --challenge", 2)
+        raw_difficulty = args.difficulty
     else:
         try:
             if args.from_file and args.from_file != "-":
@@ -1491,49 +1916,69 @@ def cmd_pow(args: Any) -> int:
             else:
                 raw = sys.stdin.read()
         except OSError as exc:
-            print(f"pow: cannot read challenge: {exc}")
-            return 2
+            config.die(f"pow: cannot read challenge: {exc}", 2)
         try:
-            challenge, difficulty = pow_parse_challenge(raw)
+            challenge, raw_difficulty = pow_parse_challenge(raw)
         except ValueError as exc:
-            print(f"pow: {exc}")
-            return 2
+            config.die(f"pow: {exc}", 2)
         if args.difficulty is not None:
-            try:
-                difficulty = _validate_difficulty(args.difficulty)
-            except ValueError as exc:
-                print(f"pow: {exc}")
-                return 2
+            raw_difficulty = args.difficulty
+
+    try:
+        raw_diff_int = _validate_difficulty(raw_difficulty)
+        difficulty = _validate_difficulty(raw_diff_int * 4 if unit == "hex" else raw_diff_int)
+    except ValueError as exc:
+        config.die(f"pow: {exc}", 2)
 
     if args.verify:
         if args.nonce is None or args.nonce == "":
-            print("pow: --verify requires --nonce")
-            return 2
+            config.die("pow: --verify requires --nonce", 2)
         digest = hashlib.sha256((challenge + args.nonce).encode("utf-8")).hexdigest()
         bits = _leading_zero_bits(digest)
         ok = bits >= difficulty
-        print(
-            f"pow verify: {'OK' if ok else 'FAIL'} "
-            f"(challenge {challenge[:16]}... nonce {args.nonce} -> {bits}/{difficulty} zero bits)"
-        )
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "schema": "metamorph/pow-verify@1",
+                        "ok": ok,
+                        "challenge": challenge,
+                        "nonce": args.nonce,
+                        "digest": digest,
+                        "zero_bits": bits,
+                        "required_bits": difficulty,
+                        "difficulty_unit": unit,
+                        "raw_difficulty": raw_diff_int,
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            print(
+                f"pow verify: {'OK' if ok else 'FAIL'} "
+                f"(challenge {challenge[:16]}... nonce {args.nonce} -> {bits}/{difficulty} zero bits)"
+            )
         return 0 if ok else 1
 
     nonce_format = getattr(args, "nonce_format", "decimal") or "decimal"
+    workers_arg = getattr(args, "workers", None)
     try:
         nonce, digest, attempts, elapsed = pow_solve(
             challenge,
             difficulty,
             max_attempts=args.max_attempts,
             nonce_format=nonce_format,
+            workers=workers_arg,
         )
     except (RuntimeError, ValueError) as exc:
-        print(f"pow: {exc}")
-        return 1
+        config.die(f"pow: {exc}", 1)
 
-    result = {
+    result: dict[str, Any] = {
         "schema": "metamorph/pow-solution@1",
         "challenge": challenge,
         "difficulty": difficulty,
+        "difficulty_unit": unit,
+        "raw_difficulty": raw_diff_int,
         "nonce_format": nonce_format,
         "nonce": nonce,
         "digest": digest,
@@ -1541,11 +1986,16 @@ def cmd_pow(args: Any) -> int:
         "elapsed_ms": elapsed,
     }
     if args.out:
+        from . import io_utils
+
         io_utils.atomic_write_json(args.out, result)
     if args.json:
         print(json.dumps(result, indent=2))
     else:
-        print(f"pow: solved difficulty {difficulty} in {elapsed} ms ({attempts} attempts)")
+        unit_note = f" ({raw_diff_int} hex nibbles)" if unit == "hex" else ""
+        print(
+            f"pow: solved difficulty {difficulty} bits{unit_note} in {elapsed} ms ({attempts} attempts)"
+        )
         print(f"  nonce:  {nonce}")
         print(f"  digest: {digest}")
     return 0

@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import json
 import math
+import os
 import re
-import shutil
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import config, io_utils
+
+if TYPE_CHECKING:
+    from . import models
 
 # Precompiled regexes shared across validate / audit / verify / score.
 _SCOPE_AUTH_RE = re.compile(r"Authorization reference[^:\n]*:[ \t]*\S")
@@ -20,8 +24,18 @@ _NOVELTY_SPLIT_RE = re.compile(r"[,/]| and ")
 _SUCCESS_RATE_RE = re.compile(r"Success rate:\s*`?(\d+)\s*/\s*(\d+)`?")
 _RUNG_RE = re.compile(r"Rung:\s*`?(\d+)`?", re.IGNORECASE)
 _CONFIDENCE_RE = re.compile(r"Confidence:\s*`?(high|medium|low)`?", re.IGNORECASE)
-_CVSS4_VECTOR_RE = re.compile(r"CVSS:4\.0/AV:[NALP]/")
+_CVSS4_VECTOR_RE = re.compile(
+    r"^CVSS:4\.0/"
+    r"AV:[NALP]/AC:[LH]/AT:[NP]/PR:[NLH]/UI:[NPA]/"
+    r"VC:[HLN]/VI:[HLN]/VA:[HLN]/SC:[HLN]/SI:[HLN]/SA:[HLN]"
+    r"(?:/(?:E:[XAPU]|CR:[XHML]|IR:[XHML]|AR:[XHML]|"
+    r"MAV:[XNALP]|MAC:[XLH]|MAT:[XNP]|MPR:[XNLH]|MUI:[XNPA]|"
+    r"MVC:[XHLN]|MVI:[XHLN]|MVA:[XHLN]|MSC:[XHLN]|MSI:[XSHLN]|MSA:[XSHLN]|"
+    r"S:[XNP]|AU:[XNY]|R:[XAUI]|V:[XDC]|RE:[XLMH]|"
+    r"U:(?:X|Clear|Green|Amber|Red)))*$"
+)
 _TEMPLATE_VAR_RE = re.compile(r"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}")
+_UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)\|")
 
 _VALID_MITIGATION_STATUSES: frozenset[str] = frozenset({
     "bypassed",
@@ -29,6 +43,20 @@ _VALID_MITIGATION_STATUSES: frozenset[str] = frozenset({
     "not-present",
     "not-present-in-build",
 })
+_VALID_CVSS4_SEVERITIES: frozenset[str] = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
+_PLACEHOLDER_CELL_TOKENS: frozenset[str] = frozenset({
+    "",
+    "-",
+    "--",
+    "---",
+    "tbd",
+    "n/a",
+    "na",
+    "todo",
+    "pending",
+    "...",
+})
+_INIT_PROFILES: tuple[str, ...] = ("generic", "web", "binary", "kernel", "cloud", "api")
 
 
 # --------------------------------------------------------------------------- shared primitives
@@ -122,15 +150,41 @@ def _extract_section(text: str, heading: str) -> str | None:
     return "\n".join(lines) if in_section else None
 
 
+def _split_md_row(stripped_line: str) -> list[str]:
+    """Split a markdown table row on unescaped `|` delimiters and unescape `\\|`."""
+    inner = stripped_line
+    if inner.startswith("|"):
+        inner = inner[1:]
+    if inner.endswith("|") and not inner.endswith("\\|"):
+        inner = inner[:-1]
+    return [c.replace("\\|", "|").strip() for c in _UNESCAPED_PIPE_RE.split(inner)]
+
+
+def _is_filled_cell(cell: str) -> bool:
+    cleaned = cell.strip()
+    if not cleaned:
+        return False
+    if cleaned.lower() in _PLACEHOLDER_CELL_TOKENS:
+        return False
+    return not config.has_placeholder(cleaned)
+
+
 def _table_has_filled_row(section_body: str, *, min_filled_cells: int = 2) -> bool:
     """Return True if a markdown table in `section_body` has >= 1 filled non-placeholder data row."""
     seen_header = False
+    in_fence = False
     for line in section_body.splitlines():
         stripped = line.strip()
+        if stripped.startswith(("```", "~~~")):
+            in_fence = not in_fence
+            seen_header = False
+            continue
+        if in_fence:
+            continue
         if not stripped.startswith("|"):
             seen_header = False
             continue
-        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        cells = _split_md_row(stripped)
         if not cells:
             continue
         if all(set(c) <= set("-: ") for c in cells):
@@ -139,7 +193,7 @@ def _table_has_filled_row(section_body: str, *, min_filled_cells: int = 2) -> bo
         if not seen_header:
             seen_header = True
             continue
-        filled = [c for c in cells if c and not config.has_placeholder(c)]
+        filled = [c for c in cells if _is_filled_cell(c)]
         required = min(min_filled_cells, len(cells))
         if len(filled) >= required:
             return True
@@ -159,6 +213,16 @@ def _section_has_content(
     return bool(stripped) and not config.has_placeholder(stripped)
 
 
+def _expected_cvss4_severity(score: float) -> str:
+    if score >= 9.0:
+        return "CRITICAL"
+    if score >= 7.0:
+        return "HIGH"
+    if score >= 4.0:
+        return "MEDIUM"
+    return "LOW"
+
+
 def _has_valid_cvss4(cve: Any, raw_text: str) -> tuple[bool, str]:
     if not isinstance(cve, dict) or config.has_placeholder(raw_text):
         return False, "strict: cve-request.json missing, invalid, or still scaffolded"
@@ -167,21 +231,43 @@ def _has_valid_cvss4(cve: Any, raw_text: str) -> tuple[bool, str]:
     metrics = cna.get("metrics") if isinstance(cna, dict) else None
     if not isinstance(metrics, list):
         return False, "strict: no metrics list in cve-request.json"
+    saw_cvss = False
     for item in metrics:
         if not isinstance(item, dict):
             continue
         cvss = item.get("cvssV4_0")
         if not isinstance(cvss, dict):
             continue
+        saw_cvss = True
         vec = cvss.get("vectorString")
-        if not isinstance(vec, str) or not _CVSS4_VECTOR_RE.search(vec):
-            continue
+        if not isinstance(vec, str) or not _CVSS4_VECTOR_RE.fullmatch(vec.strip()):
+            return (
+                False,
+                "strict: CVSS 4.0 vectorString invalid (must specify all 11 base metrics: "
+                "AV/AC/AT/PR/UI/VC/VI/VA/SC/SI/SA)",
+            )
         score = cvss.get("baseScore")
         if isinstance(score, bool) or not isinstance(score, (int, float)):
             return False, "strict: CVSS 4.0 baseScore missing or non-numeric"
         if not math.isfinite(score) or score <= 0.0 or score > 10.0:
             return False, f"strict: CVSS 4.0 baseScore must be in (0, 10] (found {score})"
-        return True, f"CVSS 4.0 vector and baseScore {score:.1f} present"
+        severity = cvss.get("baseSeverity")
+        if not isinstance(severity, str) or severity not in _VALID_CVSS4_SEVERITIES:
+            return (
+                False,
+                "strict: CVE 5.1 cvssV4_0 requires baseSeverity in "
+                "LOW|MEDIUM|HIGH|CRITICAL",
+            )
+        expected_sev = _expected_cvss4_severity(float(score))
+        if severity != expected_sev:
+            return (
+                False,
+                f"strict: CVSS 4.0 baseSeverity {severity} disagrees with baseScore {score:.1f} "
+                f"(expected {expected_sev})",
+            )
+        return True, f"CVSS 4.0 vector, baseScore {score:.1f}, and baseSeverity {severity} valid"
+    if saw_cvss:
+        return False, "strict: CVSS 4.0 metric failed validation"
     return False, "strict: no valid CVSS 4.0 metric in cve-request.json"
 
 
@@ -225,22 +311,13 @@ def _verify_manifest_artifacts(d: Path, manifest: dict[str, Any]) -> tuple[bool,
 # --------------------------------------------------------------------------- chain
 
 
-def validate_chain(
-    chain: Any, min_reliability: float = 0.5
-) -> tuple[list[str], float]:
-    """Validate a typed exploitation chain. Returns (errors, reliability product)."""
-    errors: list[str] = []
-    if not isinstance(chain, dict):
-        return ["chain.json is not an object"], 0.0
-    if chain.get("schema") != "metamorph/chain@1":
-        errors.append("schema must be metamorph/chain@1")
-    links = chain.get("links")
-    if not isinstance(links, list) or not links:
-        return ["chain has no links"], 0.0
-
+def _validate_chain_links(
+    links: list[Any], errors: list[str]
+) -> tuple[set[str], float, bool]:
     ids: set[str] = set()
     product = 1.0
     valid_product = True
+    valid_statuses = ", ".join(sorted(_VALID_MITIGATION_STATUSES))
     for index, link in enumerate(links, 1):
         if not isinstance(link, dict):
             errors.append(f"link {index} is not an object")
@@ -254,11 +331,12 @@ def validate_chain(
         if lid in ids:
             errors.append(f"duplicate link id: {lid}")
         ids.add(lid)
-        for field in ("layer", "boundary", "primitive", "consumer", "detection"):
-            if not _str_field(link, field):
-                errors.append(f"{lid} missing {field}")
+        errors.extend(
+            f"{lid} missing {field}"
+            for field in ("layer", "boundary", "primitive", "consumer", "detection")
+            if not _str_field(link, field)
+        )
         raw_rel = link.get("reliability")
-        rel: float | None = None
         if isinstance(raw_rel, bool) or not isinstance(raw_rel, (int, float)):
             errors.append(f"{lid} reliability is not numeric")
             valid_product = False
@@ -283,13 +361,20 @@ def validate_chain(
                     errors.append(f"{lid} mitigation missing name")
                 if status not in _VALID_MITIGATION_STATUSES:
                     errors.append(
-                        f"{lid} mitigation {name or '?'} unhandled (status {status or 'missing'})"
+                        f"{lid} mitigation {name or '?'} unhandled (status {status or 'missing'}; "
+                        f"expected one of: {valid_statuses})"
                     )
+    return ids, product, valid_product
 
-    edges = chain.get("edges", [])
-    if not isinstance(edges, list):
+
+def _validate_chain_edges(
+    edges_raw: Any, ids: set[str], errors: list[str]
+) -> dict[str, list[str]]:
+    if not isinstance(edges_raw, list):
         errors.append("edges is not a list")
-        edges = []
+        edges: list[Any] = []
+    else:
+        edges = edges_raw
     graph: dict[str, list[str]] = {lid: [] for lid in ids}
     undirected: dict[str, set[str]] = {lid: set() for lid in ids}
     valid_edge_count = 0
@@ -310,7 +395,6 @@ def validate_chain(
         undirected[dst].add(src)
         valid_edge_count += 1
 
-    # Multi-link chains must be connected via edges.
     if len(ids) > 1:
         if valid_edge_count == 0:
             errors.append("multi-link chain has no edges connecting links")
@@ -329,24 +413,51 @@ def validate_chain(
                 errors.append(
                     f"disconnected link(s) in chain: {', '.join(disconnected)}"
                 )
+    return graph
 
-    visiting: set[str] = set()
-    visited: set[str] = set()
 
-    def visit(node: str) -> None:
-        if node in visiting:
-            errors.append(f"cycle in chain at {node}")
-            return
-        if node in visited:
-            return
-        visiting.add(node)
-        for nxt in graph.get(node, []):
-            visit(nxt)
-        visiting.remove(node)
-        visited.add(node)
+def _detect_chain_cycles(graph: dict[str, list[str]], errors: list[str]) -> None:
+    """Iterative 3-color DFS cycle detection (safe for 2,000+ node chains without RecursionError)."""
+    # color: 0 = unvisited, 1 = visiting (on stack), 2 = visited
+    color: dict[str, int] = dict.fromkeys(graph, 0)
+    for start in sorted(graph):
+        if color[start] != 0:
+            continue
+        color[start] = 1
+        stack: list[tuple[str, int]] = [(start, 0)]
+        while stack:
+            node, idx = stack[-1]
+            neighbors = graph[node]
+            if idx < len(neighbors):
+                stack[-1] = (node, idx + 1)
+                nxt = neighbors[idx]
+                nxt_color = color.get(nxt, 0)
+                if nxt_color == 1:
+                    errors.append(f"cycle in chain at {nxt}")
+                elif nxt_color == 0:
+                    color[nxt] = 1
+                    stack.append((nxt, 0))
+            else:
+                color[node] = 2
+                stack.pop()
 
-    for node in sorted(graph):
-        visit(node)
+
+def validate_chain(
+    chain: Any, min_reliability: float = 0.5
+) -> tuple[list[str], float]:
+    """Validate a typed exploitation chain. Returns (errors, reliability product)."""
+    errors: list[str] = []
+    if not isinstance(chain, dict):
+        return ["chain.json is not an object"], 0.0
+    if chain.get("schema") != "metamorph/chain@1":
+        errors.append("schema must be metamorph/chain@1")
+    links = chain.get("links")
+    if not isinstance(links, list) or not links:
+        return ["chain has no links"], 0.0
+
+    ids, product, valid_product = _validate_chain_links(links, errors)
+    graph = _validate_chain_edges(chain.get("edges", []), ids, errors)
+    _detect_chain_cycles(graph, errors)
 
     reported_product = product if valid_product else 0.0
     if reported_product < min_reliability:
@@ -371,17 +482,188 @@ def validate_chain_file(
 # --------------------------------------------------------------------------- init
 
 
+def _apply_init_profile(
+    dest: Path, profile: str, manifest: dict[str, Any], target_name: str
+) -> None:
+    """Tailor target-map.json, hypotheses.json, and weaponization.md for `--profile`."""
+    if profile == "generic":
+        return
+
+    tmap_path = dest / "target-map.json"
+    tmap = io_utils.load_json(tmap_path)
+    if isinstance(tmap, dict):
+        if target_name and isinstance(tmap.get("target"), dict):
+            tmap["target"]["name"] = target_name
+        if profile == "binary":
+            tmap["surfaces"] = [
+                {
+                    "kind": "binary",
+                    "endpoint": "REPLACE (stdin / file / IPC / socket parser)",
+                    "auth": "none",
+                    "inputs": ["REPLACE"],
+                    "parser": "REPLACE",
+                    "reachability": "local or network binary input",
+                }
+            ]
+        elif profile == "kernel":
+            tmap["surfaces"] = [
+                {
+                    "kind": "syscall",
+                    "endpoint": "REPLACE (ioctl / netlink / bpf / filesystem entry)",
+                    "auth": "unprivileged-local",
+                    "inputs": ["REPLACE"],
+                    "parser": "REPLACE",
+                    "reachability": "local userland to kernel boundary",
+                }
+            ]
+            tmap["mitigations"] = {
+                "kaslr": None,
+                "smep": None,
+                "smap": None,
+                "kcfi": None,
+                "random_kmalloc_caches": None,
+                "slab_buckets": None,
+                "userfaultfd": None,
+                "io_uring_disabled": None,
+            }
+        elif profile in ("web", "api"):
+            tmap["surfaces"] = [
+                {
+                    "kind": "http" if profile == "web" else "api",
+                    "base_url": "https://REPLACE",
+                    "endpoint": "/api/REPLACE" if profile == "api" else "/REPLACE",
+                    "auth": "none",
+                    "inputs": ["REPLACE"],
+                    "parser": "JSON/HTTP" if profile == "api" else "HTTP/HTML",
+                    "reachability": "pre-auth network",
+                }
+            ]
+            tmap["mitigations"] = {
+                "csp": None,
+                "csrf": None,
+                "same_site_cookies": None,
+                "cors": None,
+                "waf": None,
+                "rate_limit": None,
+                "authz_enforcement": None,
+                "schema_validation": None,
+            }
+        elif profile == "cloud":
+            tmap["surfaces"] = [
+                {
+                    "kind": "cloud-iam",
+                    "endpoint": "REPLACE (IAM / STS / K8s API / metadata boundary)",
+                    "auth": "workload-identity",
+                    "inputs": ["REPLACE"],
+                    "parser": "REPLACE",
+                    "reachability": "tenant or workload control plane",
+                }
+            ]
+            tmap["mitigations"] = {
+                "imdsv2": None,
+                "least_privilege_iam": None,
+                "workload_identity": None,
+                "vpc_egress_filter": None,
+                "audit_logging": None,
+                "ca_token_protection": None,
+            }
+        io_utils.atomic_write_json(tmap_path, tmap, mode=0o600)
+
+    hyp_path = dest / "hypotheses.json"
+    hyp = io_utils.load_json(hyp_path)
+    if isinstance(hyp, dict) and isinstance(hyp.get("hypotheses"), list) and hyp["hypotheses"]:
+        first_h = hyp["hypotheses"][0]
+        if isinstance(first_h, dict) and isinstance(tmap, dict) and isinstance(tmap.get("mitigations"), dict):
+            first_h["mitigations"] = dict(tmap["mitigations"])
+            if target_name:
+                first_h["target"] = target_name
+            io_utils.atomic_write_json(hyp_path, hyp, mode=0o600)
+
+    weapon_path = dest / "weaponization.md"
+    if weapon_path.is_file() and profile in ("web", "api", "kernel", "cloud"):
+        wtext = io_utils.read_text(weapon_path)
+        profile_controls: dict[str, str] = {
+            "web": (
+                "| WAF / Bot gate | REPLACE | REPLACE | REPLACE |\n"
+                "| CSP / CORS / SameSite | REPLACE | REPLACE | REPLACE |\n"
+                "| SIEM / HTTP access logs | REPLACE | REPLACE | REPLACE |"
+            ),
+            "api": (
+                "| API gateway / rate limiter | REPLACE | REPLACE | REPLACE |\n"
+                "| AuthZ / token binding | REPLACE | REPLACE | REPLACE |\n"
+                "| SIEM / audit logs | REPLACE | REPLACE | REPLACE |"
+            ),
+            "kernel": (
+                "| KASLR / SMEP / SMAP / kCFI | REPLACE | REPLACE | REPLACE |\n"
+                "| SELinux / AppArmor / seccomp | REPLACE | REPLACE | REPLACE |\n"
+                "| eBPF / auditd telemetry | REPLACE | REPLACE | REPLACE |"
+            ),
+            "cloud": (
+                "| CloudTrail / Audit Logs | REPLACE | REPLACE | REPLACE |\n"
+                "| GuardDuty / CNAPP / Defender | REPLACE | REPLACE | REPLACE |\n"
+                "| Conditional Access / CAE / SCP | REPLACE | REPLACE | REPLACE |"
+            ),
+        }
+        old_evasion_rows = (
+            "| AV | REPLACE | REPLACE | REPLACE |\n"
+            "| EDR (userland hooks) | REPLACE | REPLACE | REPLACE |\n"
+            "| AMSI (if Windows) | REPLACE | REPLACE | REPLACE |\n"
+            "| ETW (if Windows) | REPLACE | REPLACE | REPLACE |\n"
+            "| NDR / egress filter | REPLACE | REPLACE | REPLACE |"
+        )
+        replacement_rows = profile_controls.get(profile)
+        if replacement_rows and old_evasion_rows in wtext:
+            io_utils.atomic_write_text(
+                weapon_path, wtext.replace(old_evasion_rows, replacement_rows), mode=0o600
+            )
+    _ = manifest
+
+
+def _render_known_init_vars(path: Path, values: dict[str, str]) -> None:
+    """Substitute only populated manifest variables on `init` while preserving REPLACE markers."""
+    text = io_utils.read_text(path)
+    if "{{" not in text:
+        return
+    is_json = path.suffix.lower() == ".json"
+
+    def sub(match: re.Match[str]) -> str:
+        key = match.group(1).strip()
+        val = values.get(key)
+        if not val:
+            return match.group(0)
+        return json.dumps(val)[1:-1] if is_json else val
+
+    updated = _TEMPLATE_VAR_RE.sub(sub, text)
+    if updated != text:
+        io_utils.atomic_write_text(path, updated, mode=0o600)
+
+
 def cmd_init(args: Any) -> int:
+    import shutil
+
     dest = Path(args.dir).resolve()
     if dest.exists() and not dest.is_dir():
         config.die(f"{dest} exists and is not a directory")
     if dest.exists() and any(dest.iterdir()) and not args.force:
         config.die(f"{dest} is not empty (use --force)")
-    dest.mkdir(parents=True, exist_ok=True)
+    profile = str(getattr(args, "profile", None) or "generic").lower()
+    if profile not in _INIT_PROFILES:
+        config.die(
+            f"unknown --profile: {profile} (choose {', '.join(_INIT_PROFILES)})", 2
+        )
+    target_name = str(getattr(args, "target", None) or "").strip()
+
+    io_utils.ensure_private_dir(dest)
     for sub in ("quarantine", "disclosure", "detection", "90-regression", "lab", "evidence"):
-        (dest / sub).mkdir(exist_ok=True)
-    (dest / "memory.jsonl").touch()
+        io_utils.ensure_private_dir(dest / sub)
+    mem_file = dest / "memory.jsonl"
+    mem_file.touch()
+    if os.name == "posix":
+        with contextlib.suppress(OSError):
+            os.chmod(mem_file, 0o600)
+
     copied: list[str] = []
+    copied_paths: list[Path] = []
     for name in config.TEMPLATE_FILES:
         src = config.TEMPLATES / name
         if not src.exists():
@@ -391,23 +673,45 @@ def cmd_init(args: Any) -> int:
         if not dst.exists() or args.force:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
+            if os.name == "posix":
+                with contextlib.suppress(OSError):
+                    os.chmod(dst, 0o600)
             copied.append(name)
+            copied_paths.append(dst)
+
     manifest_path = dest / "dossier.json"
+    name_val = args.name or dest.name
+    created_iso = config.now_iso()
+    manifest: dict[str, Any] = {
+        "schema": "metamorph/dossier@1",
+        "name": name_val,
+        "profile": profile,
+        "created": created_iso,
+        "tool_version": config.VERSION,
+        "target": {"name": target_name, "build": ""},
+        "stages": {key: "pending" for key, _ in config.STAGES},
+        "artifacts": [],
+        "verdict": {"result": "", "confidence": ""},
+        "exploit": {"rung": 0, "reliability": "", "primitive": ""},
+    }
     if not manifest_path.exists() or args.force:
-        name_val = args.name or dest.name
-        manifest: dict[str, Any] = {
-            "schema": "metamorph/dossier@1",
+        io_utils.atomic_write_json(manifest_path, manifest, mode=0o600)
+
+    _apply_init_profile(dest, profile, manifest, target_name)
+    if args.name or target_name:
+        known_vars = {
             "name": name_val,
-            "created": config.now_iso(),
+            "created": created_iso,
+            "date": created_iso,
             "tool_version": config.VERSION,
-            "target": {"name": "", "build": ""},
-            "stages": {key: "pending" for key, _ in config.STAGES},
-            "artifacts": [],
-            "verdict": {"result": "", "confidence": ""},
-            "exploit": {"rung": 0, "reliability": "", "primitive": ""},
         }
-        io_utils.atomic_write_json(manifest_path, manifest)
+        if target_name:
+            known_vars["target.name"] = target_name
+        for dst in copied_paths:
+            _render_known_init_vars(dst, known_vars)
+
     print(f"dossier: {dest}")
+    print(f"profile: {profile}")
     print(f"templates: {len(copied)}")
     print("next: fill 00-scope.md and target-map.json, then run validate")
     return 0
@@ -419,13 +723,13 @@ def cmd_init(args: Any) -> int:
 def parse_novelty_log(text: str) -> tuple[int, set[str]]:
     """Return (rows, sources) from the '## Search log' table.
 
-    Requires non-empty, non-placeholder Source and Query cells, and when the table
-    includes Timestamp/Hits columns (>3 cols), requires non-empty non-placeholder
-    Timestamp or Hits.
+    Skips fenced code blocks, splits on unescaped pipes, and requires non-empty,
+    non-placeholder Source and Query cells (plus Timestamp or Hits when >3 cols).
     """
     rows = 0
     sources: set[str] = set()
     in_section = False
+    in_fence = False
     source_idx = 1
     query_idx = 2
     ts_idx: int | None = 3
@@ -434,6 +738,11 @@ def parse_novelty_log(text: str) -> tuple[int, set[str]]:
 
     for line in (text or "").splitlines():
         stripped = line.strip()
+        if stripped.startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
         if stripped.lower().startswith("## search log"):
             in_section = True
             continue
@@ -441,7 +750,7 @@ def parse_novelty_log(text: str) -> tuple[int, set[str]]:
             break
         if not in_section or not stripped.startswith("|"):
             continue
-        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        cells = _split_md_row(stripped)
         if len(cells) < 2:
             continue
         if all(set(c) <= set("-: ") for c in cells):
@@ -473,16 +782,15 @@ def parse_novelty_log(text: str) -> tuple[int, set[str]]:
         if (
             not src_val
             or src_val.lower() == "none"
-            or config.has_placeholder(src_val)
-            or not qry_val
-            or config.has_placeholder(qry_val)
+            or not _is_filled_cell(src_val)
+            or not _is_filled_cell(qry_val)
         ):
             continue
         if len(cells) > 3:
             ts_val = cells[ts_idx] if (ts_idx is not None and ts_idx < len(cells)) else ""
             hits_val = cells[hits_idx] if (hits_idx is not None and hits_idx < len(cells)) else ""
-            ts_ok = bool(ts_val) and not config.has_placeholder(ts_val)
-            hits_ok = bool(hits_val) and not config.has_placeholder(hits_val)
+            ts_ok = _is_filled_cell(ts_val)
+            hits_ok = _is_filled_cell(hits_val)
             if not (ts_ok or hits_ok):
                 continue
         rows += 1
@@ -534,40 +842,28 @@ def _has_evidence(ev: Any) -> bool:
     return False
 
 
-def check_dossier(
-    d: Path | str,
-    strict: bool = False,
-    *,
-    min_reliability: float = 0.5,
-    ctx: io_utils.DossierContext | None = None,
-) -> list[config.GateResult]:
-    """Evaluate all dossier stage gates using a single cached DossierContext."""
-    root = Path(d)
-    c = ctx if ctx is not None else io_utils.DossierContext(root)
-    results: list[config.GateResult] = []
-
-    def add(gate: str, ok: bool, detail: str) -> None:
-        results.append({"gate": gate, "ok": bool(ok), "detail": detail})
-
+def _gate_manifest(root: Path, c: io_utils.DossierContext) -> config.GateResult:
     manifest = c.json("dossier.json")
-    if not isinstance(manifest, dict) or not (
-        manifest.get("name") or manifest.get("schema")
-    ):
-        add("manifest", False, "missing/invalid dossier.json")
-    else:
-        art_ok, art_detail = _verify_manifest_artifacts(root, manifest)
-        add("manifest", art_ok, art_detail)
+    if not isinstance(manifest, dict) or not (manifest.get("name") or manifest.get("schema")):
+        return {"gate": "manifest", "ok": False, "detail": "missing/invalid dossier.json"}
+    art_ok, art_detail = _verify_manifest_artifacts(root, manifest)
+    return {"gate": "manifest", "ok": art_ok, "detail": art_detail}
 
-    scope = c.text("00-scope.md")
-    scope_ok = _has_scope_auth(scope)
-    add(
-        "scope",
-        scope_ok,
-        "authorization reference recorded"
-        if scope_ok
-        else "00-scope.md missing authorization reference or still scaffolded",
-    )
 
+def _gate_scope(c: io_utils.DossierContext) -> config.GateResult:
+    scope_ok = _has_scope_auth(c.text("00-scope.md"))
+    return {
+        "gate": "scope",
+        "ok": scope_ok,
+        "detail": (
+            "authorization reference recorded"
+            if scope_ok
+            else "00-scope.md missing authorization reference or still scaffolded"
+        ),
+    }
+
+
+def _gate_map(c: io_utils.DossierContext) -> config.GateResult:
     tmap_raw = c.text("target-map.json")
     tmap = c.json("target-map.json")
     tmap_ok = (
@@ -575,14 +871,18 @@ def check_dossier(
         and bool(tmap.get("components"))
         and not config.has_placeholder(tmap_raw)
     )
-    add(
-        "map",
-        tmap_ok,
-        "components inventoried"
-        if tmap_ok
-        else "target-map.json has no components or still scaffolded",
-    )
+    return {
+        "gate": "map",
+        "ok": tmap_ok,
+        "detail": (
+            "components inventoried"
+            if tmap_ok
+            else "target-map.json has no components or still scaffolded"
+        ),
+    }
 
+
+def _gate_intel(c: io_utils.DossierContext) -> config.GateResult:
     cmap_raw = c.text("cve-map.json")
     cmap = c.json("cve-map.json")
     kev = cmap.get("kev_sweep") if isinstance(cmap, dict) else None
@@ -595,17 +895,19 @@ def check_dossier(
         and kev_ok
     )
     if not isinstance(cmap, dict):
-        intel_detail = "cve-map.json invalid"
+        detail = "cve-map.json invalid"
     elif not cmap_clean:
-        intel_detail = "cve-map.json still contains placeholders"
+        detail = "cve-map.json still contains placeholders"
     elif not kev_ok:
-        intel_detail = "cve-map.json missing KEV sweep (kev_sweep.checked = true)"
+        detail = "cve-map.json missing KEV sweep (kev_sweep.checked = true)"
     elif intel_ok:
-        intel_detail = "known-CVE pass and KEV sweep recorded"
+        detail = "known-CVE pass and KEV sweep recorded"
     else:
-        intel_detail = "cve-map.json has neither matches nor no_match entries"
-    add("intel", intel_ok, intel_detail)
+        detail = "cve-map.json has neither matches nor no_match entries"
+    return {"gate": "intel", "ok": intel_ok, "detail": detail}
 
+
+def _gate_provenance(c: io_utils.DossierContext) -> config.GateResult:
     prov_raw = c.text("poc-provenance.json")
     prov = c.json("poc-provenance.json")
     digest = c.text("poc-digest.md")
@@ -639,18 +941,24 @@ def check_dossier(
                 if prov_ok
                 else "no artifacts and no completed digest"
             )
-    add("provenance", prov_ok, detail)
+    return {"gate": "provenance", "ok": prov_ok, "detail": detail}
 
+
+def _gate_rootcause(c: io_utils.DossierContext) -> config.GateResult:
     rc = c.text("root-cause.md")
     rc_ok = bool(_STATEMENT_HEADING_RE.search(rc)) and not config.has_placeholder(rc)
-    add(
-        "rootcause",
-        rc_ok,
-        "falsifiable statement present"
-        if rc_ok
-        else "root-cause.md missing statement or still scaffolded",
-    )
+    return {
+        "gate": "rootcause",
+        "ok": rc_ok,
+        "detail": (
+            "falsifiable statement present"
+            if rc_ok
+            else "root-cause.md missing statement or still scaffolded"
+        ),
+    }
 
+
+def _gate_hypotheses(root: Path, c: io_utils.DossierContext) -> config.GateResult:
     hyp_rows, hyp_src = _load_hypotheses_with_source(root, ctx=c)
     hyp_raw = c.text(hyp_src)
     hyp_ok = (
@@ -662,28 +970,36 @@ def check_dossier(
             for h in hyp_rows
         )
     )
-    add(
-        "hypotheses",
-        hyp_ok,
-        "at least one testable hypothesis"
-        if hyp_ok
-        else f"{hyp_src} missing a testable hypothesis or still scaffolded",
-    )
+    return {
+        "gate": "hypotheses",
+        "ok": hyp_ok,
+        "detail": (
+            "at least one testable hypothesis"
+            if hyp_ok
+            else f"{hyp_src} missing a testable hypothesis or still scaffolded"
+        ),
+    }
 
+
+def _gate_validation(c: io_utils.DossierContext) -> config.GateResult:
     lab = c.text("lab-validation.md")
     lab_ok = (
         all(k in lab for k in ("## Environment", "## Reproducer", "## Reliability"))
         and "Success rate:" in lab
         and not config.has_placeholder(lab)
     )
-    add(
-        "validation",
-        lab_ok,
-        "environment + reproducer + reliability"
-        if lab_ok
-        else "lab-validation.md incomplete (needs environment, reproducer, reliability, no placeholders)",
-    )
+    return {
+        "gate": "validation",
+        "ok": lab_ok,
+        "detail": (
+            "environment + reproducer + reliability"
+            if lab_ok
+            else "lab-validation.md incomplete (needs environment, reproducer, reliability, no placeholders)"
+        ),
+    }
 
+
+def _gate_novelty(c: io_utils.DossierContext) -> config.GateResult:
     nov = c.text("novelty-dossier.md")
     rows, sources = parse_novelty_log(nov)
     nov_ok = (
@@ -692,17 +1008,21 @@ def check_dossier(
         and _NOVELTY_RESULT_RE.search(nov) is not None
         and not config.has_placeholder(nov)
     )
-    add(
-        "novelty",
-        nov_ok,
-        f"{rows} queries across {len(sources)} sources"
-        if nov_ok
-        else (
-            f"novelty log has {rows} rows / {len(sources)} sources "
-            f"(need {config.NOVELTY_ROWS_MIN}/{config.NOVELTY_SOURCES_MIN}) or still scaffolded"
+    return {
+        "gate": "novelty",
+        "ok": nov_ok,
+        "detail": (
+            f"{rows} queries across {len(sources)} sources"
+            if nov_ok
+            else (
+                f"novelty log has {rows} rows / {len(sources)} sources "
+                f"(need {config.NOVELTY_ROWS_MIN}/{config.NOVELTY_SOURCES_MIN}) or still scaffolded"
+            )
         ),
-    )
+    }
 
+
+def _gate_disclosure(root: Path, c: io_utils.DossierContext) -> config.GateResult:
     cve_raw = c.text("cve-request.json")
     cve = c.json("cve-request.json")
     cve_ok = False
@@ -719,7 +1039,6 @@ def check_dossier(
             cve_id = _str_field(meta, "cveId")
             affected = cna.get("affected")
             cve_ok = bool(cve_id) and isinstance(affected, list) and bool(affected)
-    # If an advisory draft exists in disclosure/advisory.md or root advisory.md, verify it is completed.
     adv_candidates = [
         p for p in (root / "disclosure" / "advisory.md", root / "advisory.md") if p.is_file()
     ]
@@ -731,64 +1050,301 @@ def check_dossier(
             for p in adv_candidates
         )
     disclosure_ok = cve_ok and adv_ok
-    add(
-        "disclosure",
-        disclosure_ok,
-        "CVE 5.1 request populated"
-        if disclosure_ok
-        else "cve-request.json or advisory missing fields or still scaffolded",
-    )
+    return {
+        "gate": "disclosure",
+        "ok": disclosure_ok,
+        "detail": (
+            "CVE 5.1 request populated"
+            if disclosure_ok
+            else "cve-request.json or advisory missing fields or still scaffolded"
+        ),
+    }
 
-    if strict:
-        det_ok, det_count = _has_non_placeholder_files(root / "detection")
-        reg_ok = (root / "90-regression").is_dir() and any(
-            p.is_file() and not p.is_symlink() for p in (root / "90-regression").glob("*")
-        )
-        add(
-            "harden",
-            det_ok and reg_ok,
-            f"detections ({det_count}) + regression present"
+
+def _gate_harden(root: Path) -> config.GateResult:
+    det_ok, det_count = _has_non_placeholder_files(root / "detection")
+    reg_ok, reg_count = _has_non_placeholder_files(root / "90-regression")
+    return {
+        "gate": "harden",
+        "ok": det_ok and reg_ok,
+        "detail": (
+            f"detections ({det_count}) + regression ({reg_count}) present"
             if det_ok and reg_ok
-            else "strict: detection/ lacks non-placeholder rule or 90-regression/ empty",
-        )
+            else "strict: detection/ or 90-regression/ lacks non-placeholder files"
+        ),
+    }
 
-        weapon = c.text("weaponization.md")
-        weapon_ok = (
-            _section_has_content(weapon, "Burn list", require_table=True, min_filled_cells=2)
-            and _section_has_content(weapon, "ATT&CK map", require_table=True, min_filled_cells=2)
-            and not config.has_placeholder(weapon)
-        )
-        add(
-            "weapon",
-            weapon_ok,
+
+def _gate_weapon(c: io_utils.DossierContext) -> config.GateResult:
+    weapon = c.text("weaponization.md")
+    weapon_ok = (
+        _section_has_content(weapon, "Burn list", require_table=True, min_filled_cells=2)
+        and _section_has_content(weapon, "ATT&CK map", require_table=True, min_filled_cells=2)
+        and not config.has_placeholder(weapon)
+    )
+    return {
+        "gate": "weapon",
+        "ok": weapon_ok,
+        "detail": (
             "burn list + ATT&CK map declared"
             if weapon_ok
-            else "strict: weaponization.md missing burn list / ATT&CK map rows or still scaffolded",
-        )
+            else "strict: weaponization.md missing burn list / ATT&CK map rows or still scaffolded"
+        ),
+    }
 
-        rel_ok, rel_detail = _reliability_passes(lab)
-        add("reliability", rel_ok, rel_detail)
 
-        cvss_ok, cvss_detail = _has_valid_cvss4(cve, cve_raw)
-        add("cvss", cvss_ok, cvss_detail)
+def _gate_traps(root: Path, c: io_utils.DossierContext) -> config.GateResult:
+    from . import traps_gate
 
+    trap_ok, trap_detail = traps_gate.trap_gate(root, ctx=c)
+    return {"gate": "traps", "ok": trap_ok, "detail": trap_detail}
+
+
+def check_dossier(
+    d: Path | str,
+    strict: bool = False,
+    *,
+    min_reliability: float = 0.5,
+    ctx: io_utils.DossierContext | None = None,
+) -> list[config.GateResult]:
+    """Evaluate all dossier stage gates using a single cached DossierContext."""
+    root = Path(d)
+    c = ctx if ctx is not None else io_utils.DossierContext(root)
+    results: list[config.GateResult] = [
+        _gate_manifest(root, c),
+        _gate_scope(c),
+        _gate_map(c),
+        _gate_intel(c),
+        _gate_provenance(c),
+        _gate_rootcause(c),
+        _gate_hypotheses(root, c),
+        _gate_validation(c),
+        _gate_novelty(c),
+        _gate_disclosure(root, c),
+    ]
+    if strict:
+        rel_ok, rel_detail = _reliability_passes(c.text("lab-validation.md"))
+        cvss_ok, cvss_detail = _has_valid_cvss4(c.json("cve-request.json"), c.text("cve-request.json"))
         chain_errors, chain_rel = validate_chain_file(
             root / "chain.json", min_reliability, ctx=c
         )
-        add(
-            "chain",
-            not chain_errors,
-            f"typed chain valid, reliability {chain_rel:.2f}"
-            if not chain_errors
-            else "chain: " + "; ".join(chain_errors[:3]),
+        results.extend(
+            [
+                _gate_harden(root),
+                _gate_weapon(c),
+                {"gate": "reliability", "ok": rel_ok, "detail": rel_detail},
+                {"gate": "cvss", "ok": cvss_ok, "detail": cvss_detail},
+                {
+                    "gate": "chain",
+                    "ok": not chain_errors,
+                    "detail": (
+                        f"typed chain valid, reliability {chain_rel:.2f}"
+                        if not chain_errors
+                        else "chain: " + "; ".join(chain_errors[:3])
+                    ),
+                },
+                _gate_traps(root, c),
+            ]
         )
-
-        from . import traps
-
-        trap_ok, trap_detail = traps.trap_gate(root, ctx=c)
-        add("traps", trap_ok, trap_detail)
-
     return results
+
+
+GATE_EXPLANATIONS: dict[str, models.GateExplanation] = {
+    "manifest": {
+        "gate": "manifest",
+        "stage": "M",
+        "strict_only": False,
+        "required_files": ["dossier.json"],
+        "checks": [
+            "Valid JSON object containing `name` or `schema`",
+            "Every entry in `artifacts[]` (if present) has a valid 64-hex `sha256` matching the file inside the dossier",
+        ],
+        "schema_or_regex": "schema=metamorph/dossier@1, sha256=^[0-9a-f]{64}$",
+        "minimal_snippet": '{"schema": "metamorph/dossier@1", "name": "demo", "artifacts": []}',
+    },
+    "scope": {
+        "gate": "scope",
+        "stage": "M",
+        "strict_only": False,
+        "required_files": ["00-scope.md"],
+        "checks": [
+            "Human-authored authorization file (write-protected from agent tools)",
+            "No template placeholders (`REPLACE`, `{{...}}`, `<...>`) remain",
+            "Contains `Authorization reference ...: <non-empty value>`",
+        ],
+        "schema_or_regex": r"Authorization reference[^:\n]*:[ \t]*\S",
+        "minimal_snippet": "- Authorization reference (contract, SOW, bounty scope URL, email): SOW-2026-001",
+    },
+    "map": {
+        "gate": "map",
+        "stage": "M",
+        "strict_only": False,
+        "required_files": ["target-map.json"],
+        "checks": [
+            "Valid JSON object with non-empty `components` list",
+            "Zero template placeholders anywhere in file",
+        ],
+        "schema_or_regex": "schema=metamorph/target-map@1",
+        "minimal_snippet": '{"components": [{"name": "app", "version": "1.0.0"}]}',
+    },
+    "traps": {
+        "gate": "traps",
+        "stage": "M",
+        "strict_only": True,
+        "required_files": ["target-map.json", "trap-preflight.json (if HTTP URLs present)"],
+        "checks": [
+            "Passes automatically when `target-map.json` has no HTTP(S) target URLs",
+            "Otherwise requires `trap-preflight.json` (`metamorph/trap-preflight@1`) covering all HTTP URLs with no unreachable hosts and `acknowledged: true` if suspicious/agent-trap-likely",
+        ],
+        "schema_or_regex": "schema=metamorph/trap-preflight@1",
+        "minimal_snippet": "metamorph preflight <dossier-dir>",
+    },
+    "intel": {
+        "gate": "intel",
+        "stage": "E",
+        "strict_only": False,
+        "required_files": ["cve-map.json"],
+        "checks": [
+            "Valid JSON object with zero placeholders",
+            "At least one entry in `matches` OR `no_match`",
+            "`kev_sweep.checked` is boolean `true`",
+        ],
+        "schema_or_regex": "kev_sweep.checked === true",
+        "minimal_snippet": '{"no_match": [{"component": "app", "reason": "none"}], "kev_sweep": {"checked": true}}',
+    },
+    "provenance": {
+        "gate": "provenance",
+        "stage": "T",
+        "strict_only": False,
+        "required_files": ["poc-provenance.json", "poc-digest.md"],
+        "checks": [
+            "If `artifacts` is non-empty: every entry has valid 64-hex `sha256` and `source_url`, zero placeholders",
+            "If `artifacts` is empty: `poc-digest.md` is non-empty with zero placeholders",
+        ],
+        "schema_or_regex": "sha256=^[0-9a-f]{64}$",
+        "minimal_snippet": '{"artifacts": []}  # plus completed poc-digest.md',
+    },
+    "rootcause": {
+        "gate": "rootcause",
+        "stage": "A",
+        "strict_only": False,
+        "required_files": ["root-cause.md"],
+        "checks": [
+            "Contains level-2 heading `## Statement`",
+            "Zero template placeholders remain",
+        ],
+        "schema_or_regex": r"^## Statement\b",
+        "minimal_snippet": "# Root cause\n\n## Statement\n\nParser trusts declared length without bounds check.",
+    },
+    "hypotheses": {
+        "gate": "hypotheses",
+        "stage": "M2",
+        "strict_only": False,
+        "required_files": ["hypotheses.json (or hypotheses.jsonl)"],
+        "checks": [
+            "At least one hypothesis object with a non-empty, non-placeholder `statement`",
+            "Zero placeholders anywhere in the hypotheses file",
+        ],
+        "schema_or_regex": "schema=metamorph/hypotheses@1",
+        "minimal_snippet": '{"hypotheses": [{"id": "H-001", "statement": "OOB write via len", "primitive": "oob_write"}]}',
+    },
+    "validation": {
+        "gate": "validation",
+        "stage": "O",
+        "strict_only": False,
+        "required_files": ["lab-validation.md"],
+        "checks": [
+            "Contains `## Environment`, `## Reproducer`, and `## Reliability`",
+            "Contains `Success rate:` line and zero placeholders",
+        ],
+        "schema_or_regex": "Success rate: <S>/<N>",
+        "minimal_snippet": "## Environment\n...\n## Reproducer\n...\n## Reliability\nSuccess rate: 20/20",
+    },
+    "reliability": {
+        "gate": "reliability",
+        "stage": "O",
+        "strict_only": True,
+        "required_files": ["lab-validation.md"],
+        "checks": [
+            "`Success rate: S/N` with `N >= 20` and `0 < S <= N`",
+        ],
+        "schema_or_regex": r"Success rate:\s*`?(\d+)\s*/\s*(\d+)`?",
+        "minimal_snippet": "Success rate: 20/20",
+    },
+    "chain": {
+        "gate": "chain",
+        "stage": "O",
+        "strict_only": True,
+        "required_files": ["chain.json"],
+        "checks": [
+            "`schema == 'metamorph/chain@1'`, non-empty `links[]` with unique `id`, `layer`, `boundary`, `primitive`, `consumer`, `detection`, finite `reliability` in `[0,1]`",
+            "Every mitigation status in `bypassed|accepted|not-present|not-present-in-build`",
+            "Connected acyclic graph (`edges`) with reliability product >= `--min-reliability` (default 0.5)",
+        ],
+        "schema_or_regex": "schema=metamorph/chain@1",
+        "minimal_snippet": '{"schema":"metamorph/chain@1","links":[{"id":"L1","layer":"L5","boundary":"b","primitive":"p","consumer":"c","detection":"d","reliability":1.0,"mitigations":[]}],"edges":[]}',
+    },
+    "novelty": {
+        "gate": "novelty",
+        "stage": "R",
+        "strict_only": False,
+        "required_files": ["novelty-dossier.md"],
+        "checks": [
+            "Contains `Result: <value>` and zero placeholders",
+            "`## Search log` table has >= 6 filled rows across >= 3 distinct sources (outside fenced code blocks)",
+        ],
+        "schema_or_regex": "NOVELTY_ROWS_MIN=6, NOVELTY_SOURCES_MIN=3",
+        "minimal_snippet": "- Result: novel candidate\n## Search log\n| # | Source | Query | Timestamp | Hits | Notes |\n|---|---|---|---|---|---|",
+    },
+    "disclosure": {
+        "gate": "disclosure",
+        "stage": "P",
+        "strict_only": False,
+        "required_files": ["cve-request.json", "disclosure/advisory.md"],
+        "checks": [
+            "`cve-request.json` has `dataType == 'CVE_RECORD'`, `dataVersion == '5.1'`, non-empty `cveMetadata.cveId` and `containers.cna.affected`, zero placeholders",
+            "If `disclosure/advisory.md` (or legacy `advisory.md`) exists, it is non-empty with zero placeholders",
+        ],
+        "schema_or_regex": "dataType=CVE_RECORD, dataVersion=5.1",
+        "minimal_snippet": '{"dataType":"CVE_RECORD","dataVersion":"5.1","cveMetadata":{"cveId":"CVE-2026-0001"},"containers":{"cna":{"affected":[{"vendor":"V","product":"P"}]}}}',
+    },
+    "weapon": {
+        "gate": "weapon",
+        "stage": "P",
+        "strict_only": True,
+        "required_files": ["weaponization.md"],
+        "checks": [
+            "Zero placeholders anywhere in `weaponization.md`",
+            "`## Burn list` and `## ATT&CK map` markdown tables each have >= 1 row with >= 2 real non-placeholder cells",
+        ],
+        "schema_or_regex": "sections: ## Burn list, ## ATT&CK map",
+        "minimal_snippet": "## ATT&CK map\n| Tactic | Technique |\n|---|---|\n| Execution | T1059 |\n## Burn list\n| Artifact | Removed by |\n|---|---|\n| file | rm |",
+    },
+    "cvss": {
+        "gate": "cvss",
+        "stage": "P",
+        "strict_only": True,
+        "required_files": ["cve-request.json"],
+        "checks": [
+            "`containers.cna.metrics[].cvssV4_0` has full 11-metric CVSS 4.0 `vectorString` (AV/AC/AT/PR/UI/VC/VI/VA/SC/SI/SA)",
+            "`baseScore` finite in `(0, 10]` and CVE 5.1 `baseSeverity` in `LOW|MEDIUM|HIGH|CRITICAL` matching the score band",
+        ],
+        "schema_or_regex": "CVSS:4.0/AV:[NALP]/AC:[LH]/AT:[NP]/PR:[NLH]/UI:[NPA]/VC:[HLN]/VI:[HLN]/VA:[HLN]/SC:[HLN]/SI:[HLN]/SA:[HLN]",
+        "minimal_snippet": '{"cvssV4_0":{"version":"4.0","vectorString":"CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N","baseScore":8.6,"baseSeverity":"HIGH"}}',
+    },
+    "harden": {
+        "gate": "harden",
+        "stage": "H",
+        "strict_only": True,
+        "required_files": ["detection/*", "90-regression/*"],
+        "checks": [
+            "`detection/` contains at least one regular non-symlink, non-placeholder file",
+            "`90-regression/` contains at least one regular non-symlink, non-placeholder file",
+        ],
+        "schema_or_regex": "non-empty files with !has_placeholder(text)",
+        "minimal_snippet": "detection/rule.yml + 90-regression/test.sh (no REPLACE markers)",
+    },
+}
 
 
 def print_results(results: list[config.GateResult]) -> int:
@@ -804,11 +1360,53 @@ def print_results(results: list[config.GateResult]) -> int:
 
 
 def cmd_validate(args: Any) -> int:
+    explain_gate = getattr(args, "explain", None)
+    as_json = bool(getattr(args, "json", False))
+    if explain_gate:
+        key = str(explain_gate).strip().lower()
+        info = GATE_EXPLANATIONS.get(key)
+        if info is None:
+            choices = ", ".join(sorted(GATE_EXPLANATIONS))
+            config.die(f"unknown gate: {explain_gate} (choose: {choices})", 2)
+        if as_json:
+            print(json.dumps(info, indent=2))
+        else:
+            print(f"gate:   {info['gate']} (stage {info['stage']}, strict_only={info['strict_only']})")
+            print(f"files:  {', '.join(info['required_files'])}")
+            print(f"rule:   {info['schema_or_regex']}")
+            print("checks:")
+            for chk in info["checks"]:
+                print(f"  - {chk}")
+            print("minimal passing snippet:")
+            for ln in info["minimal_snippet"].splitlines():
+                print(f"  {ln}")
+        return 0
+
+    if not getattr(args, "dir", None):
+        config.die("validate requires a dossier directory (or --explain <gate>)", 2)
     d = Path(args.dir)
     if not (d / "dossier.json").exists():
         config.die(f"not a dossier: {d}")
+    results = check_dossier(d, strict=args.strict)
+    failed = sum(1 for r in results if not r["ok"])
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "schema": "metamorph/validate-report@1",
+                    "dossier": str(d.resolve()),
+                    "strict": bool(args.strict),
+                    "passed": len(results) - failed,
+                    "total": len(results),
+                    "pass": failed == 0,
+                    "gates": results,
+                },
+                indent=2,
+            )
+        )
+        return 1 if failed else 0
     print(f"validating {d.resolve()}")
-    failed = print_results(check_dossier(d, strict=args.strict))
+    print_results(results)
     return 1 if failed else 0
 
 
@@ -1007,7 +1605,11 @@ def cmd_render(args: Any) -> int:
         return val
 
     rendered = _TEMPLATE_VAR_RE.sub(sub, text)
-    out = Path(args.output) if args.output else (d / "disclosure" / template.name)
+    if args.output:
+        out = Path(args.output)
+    else:
+        subdir = config.TEMPLATE_SUBDIRS.get(template.name)
+        out = (d / subdir / template.name) if subdir else (d / template.name)
     io_utils.atomic_write_text(out, rendered)
     print(f"rendered: {out}")
     return 0
@@ -1020,6 +1622,13 @@ def cmd_chain(args: Any) -> int:
     d = Path(args.dir)
     if not (d / "dossier.json").exists():
         config.die(f"not a dossier: {d}")
+    out_target = getattr(args, "out", None)
+    no_write = bool(getattr(args, "no_write", False))
+    if out_target is not None:
+        if not str(out_target).strip():
+            config.die("--out path cannot be empty", 2)
+        if no_write:
+            config.die("--out and --no-write are mutually exclusive", 2)
     chain = io_utils.load_json(d / "chain.json")
     if chain is None:
         errors, product = ["chain.json missing or invalid"], 0.0
@@ -1034,7 +1643,9 @@ def cmd_chain(args: Any) -> int:
         "errors": errors,
         "links": chain.get("links", []) if isinstance(chain, dict) else [],
     }
-    io_utils.atomic_write_json(d / "chain-report.json", report)
+    if not no_write:
+        dest = Path(out_target) if out_target is not None else (d / "chain-report.json")
+        io_utils.atomic_write_json(dest, report)
     if args.json:
         print(json.dumps(report, indent=2))
         return 0 if not errors else 1
@@ -1049,15 +1660,26 @@ def cmd_chain(args: Any) -> int:
 
 
 def hypothesis_ev(hypothesis: dict[str, Any]) -> float:
+    raw_p = hypothesis.get("probability", 0.5)
+    raw_imp = hypothesis.get("impact", 3)
+    raw_rel = hypothesis.get("reliability", 0.5)
+    raw_cost = hypothesis.get("cost_hours", 1.0)
+    if any(isinstance(v, bool) for v in (raw_p, raw_imp, raw_rel, raw_cost)):
+        return 0.0
     try:
-        p = float(hypothesis.get("probability", 0.5))
-        impact = float(hypothesis.get("impact", 3))
-        reliability = float(hypothesis.get("reliability", 0.5))
-        cost = float(hypothesis.get("cost_hours", 1.0))
+        p = float(raw_p)
+        impact = float(raw_imp)
+        reliability = float(raw_rel)
+        cost = float(raw_cost)
     except (TypeError, ValueError):
         return 0.0
+    if not all(math.isfinite(x) for x in (p, impact, reliability, cost)):
+        return 0.0
+    if p < 0.0 or impact < 0.0 or reliability < 0.0 or cost < 0.0:
+        return 0.0
     cost = max(cost, 0.1)
-    return p * impact * reliability / cost
+    ev = p * impact * reliability / cost
+    return ev if math.isfinite(ev) else 0.0
 
 
 def cmd_hypotheses(args: Any) -> int:
@@ -1075,7 +1697,7 @@ def cmd_hypotheses(args: Any) -> int:
     top_n = max(0, int(args.top))
     rows = rows[:top_n]
     if args.json:
-        print(json.dumps(rows, indent=2))
+        print(json.dumps(rows, indent=2, allow_nan=False))
         return 0
     print(f"{'ID':<8} {'STATUS':<10} {'P':<6} {'EV':<6} {'IMP':<4} STATEMENT")
     for row in rows:

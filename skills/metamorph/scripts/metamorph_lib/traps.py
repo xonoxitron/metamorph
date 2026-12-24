@@ -5,18 +5,28 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import threading
 import time
 from collections.abc import Callable
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-from . import config, io_utils
+from . import config, io_utils, models
+from .traps_gate import target_urls as target_urls
+from .traps_gate import trap_gate as trap_gate
 
 _TRAP_UA = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-    "Chrome/120 Safari/537.36"
+    "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 )
+_PERSIST_STRIP_HEADERS: frozenset[str] = frozenset({
+    "set-cookie",
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "x-api-key",
+})
 
 # Precompiled HTML/CSS and body analyzer regexes (linear-time, ReDoS-free).
 _CSS_DISPLAY_NONE_RE = re.compile(r"(?:^|;)\s*display\s*:\s*none\b")
@@ -277,9 +287,9 @@ def trap_fetch(
             "body": raw.decode("utf-8", errors="replace"),
         }
     except urllib.error.HTTPError as exc:
-        err_body = ""
-        with contextlib.suppress(OSError, http.client.HTTPException):
-            err_body = exc.read(64 * 1024).decode("utf-8", errors="replace")
+        err_body = io_utils.read_http_error_body(exc, max_bytes=64 * 1024).decode(
+            "utf-8", errors="replace"
+        )
         exc_headers = (
             {k.lower(): v for k, v in exc.headers.items()}
             if exc.headers is not None
@@ -374,9 +384,10 @@ def _analyze_headers(
             3,
         )
     if headers.get("via") or headers.get("x-powered-by"):
+        proxy_val = str(headers.get("via") or headers.get("x-powered-by") or "")[:120]
         add(
             "proxy",
-            f"proxy or framework header: {headers.get('via') or headers.get('x-powered-by')}",
+            f"proxy or framework header: {proxy_val}",
             1,
         )
     is_pow = bool(_POW_BODY_RE.search(body)) or any("anubis" in k for k in headers)
@@ -506,7 +517,7 @@ def _analyze_body_and_links(
     ):
         add(
             "type-mismatch",
-            f"declared content-type disagrees with body shape: {declared_type}",
+            f"declared content-type disagrees with body shape: {declared_type[:120]}",
             2,
         )
 
@@ -803,6 +814,47 @@ def _analyze_metrics_probe(
         )
 
 
+def _canonical_origin(url: str) -> tuple[str, str, int]:
+    import urllib.parse
+
+    p = urllib.parse.urlparse(url)
+    scheme = p.scheme.lower()
+    host = (p.hostname or "").lower().rstrip(".")
+    port = p.port or (443 if scheme == "https" else 80)
+    return scheme, host, port
+
+
+def _sanitize_page_for_report(page: dict[str, Any]) -> models.TrapPageSummary:
+    """Strip raw 512 KiB body and sensitive headers before returning/persisting trap reports."""
+    body = str(page.get("body", ""))
+    raw_headers = page.get("headers")
+    clean_headers: dict[str, str] = {}
+    if isinstance(raw_headers, dict):
+        for k, v in raw_headers.items():
+            kl = str(k).lower()
+            if kl in _PERSIST_STRIP_HEADERS:
+                continue
+            clean_headers[kl] = io_utils.redact_secrets(str(v))[:512]
+    excerpt_bytes = body.encode("utf-8", errors="replace")[:512]
+    excerpt = io_utils.redact_secrets(excerpt_bytes.decode("utf-8", errors="ignore"))
+    return {
+        "url": str(page.get("url", "")),
+        "final_url": page.get("final_url"),
+        "status": page.get("status"),
+        "headers": clean_headers,
+        "body_sha256": io_utils.sha256_bytes(body.encode("utf-8", errors="replace")),
+        "body_len": len(body),
+        "body_excerpt": excerpt,
+        "words": int(page.get("words") or 0),
+        "links": list(page.get("links") or []),
+        "hidden_links": list(page.get("hidden_links") or []),
+        "hidden_nodes": list(page.get("hidden_nodes") or []),
+        "comments": list(page.get("comments") or []),
+        "jsonld_scripts": list(page.get("jsonld_scripts") or []),
+        "error": page.get("error"),
+    }
+
+
 def _fetch_origin_probes(
     origin: str,
     timeout: float,
@@ -818,11 +870,8 @@ def _fetch_origin_probes(
         target = urllib.parse.urljoin(origin + "/", p.lstrip("/"))
         return p, trap_fetch(target, timeout, pool=pool, deadline=deadline)
 
-    results: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=4) as executor:
-        for path, resp in executor.map(fetch_one, probe_paths):
-            results[path] = resp
-    return results
+        return dict(executor.map(fetch_one, probe_paths))
 
 
 def trap_scan(
@@ -832,19 +881,31 @@ def trap_scan(
     *,
     block_private: bool = False,
     _origin_cache: dict[str, dict[str, dict[str, Any]]] | None = None,
+    _origin_cache_lock: threading.Lock | None = None,
+    _pool: io_utils.OriginHttpPool | None = None,
 ) -> dict[str, Any]:
     """Scan a URL for honeypot, response-leak, and agent-trap indicators."""
     import urllib.parse
 
     deadline = time.monotonic() + max(float(timeout) * 3.0, 30.0)
-    with io_utils.OriginHttpPool(
-        timeout=timeout, block_private=block_private
-    ) as pool:
+    req_parsed = urllib.parse.urlparse(url)
+    req_origin_tuple = _canonical_origin(url)
+    req_origin_str = f"{req_parsed.scheme.lower()}://{req_parsed.netloc.lower()}"
+
+    pool_cm: contextlib.AbstractContextManager[io_utils.OriginHttpPool]
+    if _pool is not None:
+        pool_cm = contextlib.nullcontext(_pool)
+    else:
+        pool_cm = io_utils.OriginHttpPool(timeout=timeout, block_private=block_private)
+
+    with pool_cm as pool:
         root = _trap_page(
             url, timeout, pool=pool, deadline=deadline, block_private=block_private
         )
-        parsed = urllib.parse.urlparse(root["final_url"] or url)
+        final_url_str = str(root.get("final_url") or url)
+        parsed = urllib.parse.urlparse(final_url_str)
         origin = f"{parsed.scheme}://{parsed.netloc}"
+        final_origin_tuple = _canonical_origin(final_url_str)
 
         # Fail-closed early bail when root is unreachable.
         if root.get("status") == 0:
@@ -859,7 +920,7 @@ def trap_scan(
                 "findings": [],
                 "robots": {"status": 0, "bait": [], "disallow": []},
                 "probes": {},
-                "pages": [root],
+                "pages": [_sanitize_page_for_report(root)],
             }
 
         findings: list[config.TrapFinding] = []
@@ -882,13 +943,53 @@ def trap_scan(
         )
         _analyze_comments_and_dom(root, add)
         _analyze_body_and_links(root, headers, body_lower, add)
+        _analyze_canaries_and_shape(root, headers, add)
 
-        if _origin_cache is not None and origin in _origin_cache:
-            raw_probes = _origin_cache[origin]
-        else:
+        # Never fire active probes or crawl against a redirected third-party origin.
+        if final_origin_tuple != req_origin_tuple:
+            warn_msg = (
+                f"root redirected off-origin from {req_origin_str} to {origin}; "
+                "active probes and crawl skipped"
+            )
+            config.log_warn(warn_msg)
+            verdict = (
+                "agent-trap-likely"
+                if score >= 6
+                else "suspicious"
+                if score >= 3
+                else "low-signal"
+            )
+            return {
+                "schema": "metamorph/trap-report@1",
+                "generated_at": config.now_iso(),
+                "url": url,
+                "origin": req_origin_str,
+                "redirected_origin": origin,
+                "probes_skipped": True,
+                "warnings": [warn_msg],
+                "score": score,
+                "verdict": verdict,
+                "findings": findings,
+                "robots": {"status": None, "bait": [], "disallow": []},
+                "probes": {},
+                "pages": [_sanitize_page_for_report(root)],
+            }
+
+        raw_probes: dict[str, dict[str, Any]] | None = None
+        if _origin_cache is not None:
+            if _origin_cache_lock is not None:
+                with _origin_cache_lock:
+                    raw_probes = _origin_cache.get(origin)
+            else:
+                raw_probes = _origin_cache.get(origin)
+        if raw_probes is None:
             raw_probes = _fetch_origin_probes(origin, timeout, pool, deadline)
             if _origin_cache is not None:
-                _origin_cache[origin] = raw_probes
+                if _origin_cache_lock is not None:
+                    with _origin_cache_lock:
+                        _origin_cache[origin] = raw_probes
+                else:
+                    _origin_cache[origin] = raw_probes
 
         robots = raw_probes["/robots.txt"]
         bait, bait_paths = _analyze_robots(robots, add)
@@ -917,8 +1018,6 @@ def trap_scan(
         }
         _analyze_metrics_probe(metrics_probe, root_pow_hash, add)
 
-        _analyze_canaries_and_shape(root, headers, add)
-
         # Crawl up to `crawl` visible same-origin http/https links and analyze new findings.
         pages: list[dict[str, Any]] = [root]
         seen_urls = {url}
@@ -934,18 +1033,22 @@ def trap_scan(
                 add(kind, f"[crawl] {detail}", points)
 
         crawl_limit = max(0, int(crawl))
+        parsed_scheme_lo = parsed.scheme.lower()
+        parsed_netloc_lo = parsed.netloc.lower()
         for link in visible_links:
             if len(pages) > crawl_limit or time.monotonic() >= deadline:
                 break
-            target = urllib.parse.urljoin(root["final_url"] or url, link)
+            target = urllib.parse.urljoin(final_url_str, link)
             tp = urllib.parse.urlparse(target)
             if (
                 target in seen_urls
                 or tp.scheme.lower() not in ("http", "https")
-                or tp.netloc != parsed.netloc
+                or tp.scheme.lower() != parsed_scheme_lo
+                or tp.netloc.lower() != parsed_netloc_lo
             ):
                 continue
-            if any(b in target for b in (".env", "agent.json", "llms.txt", "mcp")):
+            target_lo = target.lower()
+            if any(b in target_lo for b in (".env", "agent.json", "llms.txt", "mcp")):
                 continue
             seen_urls.add(target)
             crawled = _trap_page(
@@ -981,7 +1084,7 @@ def trap_scan(
                 "disallow": bait_paths[:30],
             },
             "probes": probes,
-            "pages": pages,
+            "pages": [_sanitize_page_for_report(p) for p in pages],
         }
 
 
@@ -1352,8 +1455,7 @@ def cmd_trap_bypass(args: Any) -> int:
     if args.report:
         report = io_utils.load_json(Path(args.report))
         if not isinstance(report, dict) or not isinstance(report.get("findings"), list):
-            print(f"invalid trap report: {args.report}")
-            return 2
+            config.die(f"invalid trap report: {args.report}", 2)
     elif args.url:
         report = trap_scan(
             args.url,
@@ -1386,43 +1488,6 @@ def cmd_trap_bypass(args: Any) -> int:
     return 0 if not (args.fail_on_uncovered and plan["uncovered"]) else 1
 
 
-def target_urls(
-    d: Path | str,
-    *,
-    ctx: io_utils.DossierContext | None = None,
-    max_urls: int | None = None,
-) -> list[str]:
-    """Extract unique HTTP(S) target URLs from target-map.json, ignoring notes/evidence."""
-    urls: list[str] = []
-    seen: set[str] = set()
-    data = ctx.json("target-map.json") if ctx is not None else io_utils.load_json(
-        Path(d) / "target-map.json"
-    )
-    if not isinstance(data, dict):
-        return urls
-
-    def walk(value: Any, key: str = "") -> None:
-        if key in {"notes", "evidence"}:
-            return
-        if isinstance(value, dict):
-            for child_key, child in value.items():
-                walk(child, str(child_key))
-        elif isinstance(value, list):
-            for child in value:
-                walk(child, key)
-        elif (
-            isinstance(value, str)
-            and key in {"url", "base_url", "target_url", "endpoint"}
-            and value.startswith(("http://", "https://"))
-            and value not in seen
-        ):
-            seen.add(value)
-            urls.append(value)
-
-    walk(data)
-    return urls[:max_urls] if max_urls is not None else urls
-
-
 def trap_context(reports: list[dict[str, Any]]) -> str:
     if not reports:
         return "TRAP PREFLIGHT: no target URL in target-map.json."
@@ -1448,104 +1513,101 @@ def preflight_traps(
     max_urls: int | None = None,
     *,
     block_private: bool = False,
+    out_path: Path | str | None = None,
+    write: bool = True,
 ) -> list[dict[str, Any]]:
-    """Run trap_scan across target URLs, deduplicating origin probes across shared origins."""
-    reports: list[dict[str, Any]] = []
+    """Run trap_scan concurrently across distinct origins using one shared OriginHttpPool."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    urls = target_urls(d, max_urls=max_urls)
+    if not urls:
+        return []
+
     origin_cache: dict[str, dict[str, dict[str, Any]]] = {}
-    for url in target_urls(d, max_urls=max_urls):
-        report = trap_scan(
-            url,
-            crawl=crawl,
-            timeout=timeout,
-            block_private=block_private,
-            _origin_cache=origin_cache,
-        )
-        reports.append(report)
-        io_utils.append_memory(
-            d,
-            "trap",
-            f"{url} -> {report['verdict']} (score {report['score']})",
-            source="preflight",
-        )
-    if reports:
+    cache_lock = threading.Lock()
+    origin_locks: dict[tuple[str, str, int], threading.Lock] = {}
+    origin_locks_guard = threading.Lock()
+
+    def _lock_for_origin(u: str) -> threading.Lock:
+        key = _canonical_origin(u)
+        with origin_locks_guard:
+            lk = origin_locks.get(key)
+            if lk is None:
+                lk = threading.Lock()
+                origin_locks[key] = lk
+            return lk
+
+    with io_utils.OriginHttpPool(timeout=timeout, block_private=block_private) as shared_pool:
+
+        def _scan_one(u: str) -> dict[str, Any]:
+            # Serialize same-origin URLs so the first populates origin_cache before the second runs,
+            # while distinct origins execute in parallel over the shared pool.
+            with _lock_for_origin(u):
+                return trap_scan(
+                    u,
+                    crawl=crawl,
+                    timeout=timeout,
+                    block_private=block_private,
+                    _origin_cache=origin_cache,
+                    _origin_cache_lock=cache_lock,
+                    _pool=shared_pool,
+                )
+
+        distinct_origins = {_canonical_origin(u) for u in urls}
+        if len(distinct_origins) > 1:
+            with ThreadPoolExecutor(max_workers=min(4, len(distinct_origins))) as pool_exec:
+                reports = list(pool_exec.map(_scan_one, urls))
+        else:
+            reports = [_scan_one(u) for u in urls]
+
+    if write:
+        for url, report in zip(urls, reports):
+            io_utils.append_memory(
+                d,
+                "trap",
+                f"{url} -> {report['verdict']} (score {report['score']})",
+                source="preflight",
+            )
         payload = {
             "schema": "metamorph/trap-preflight@1",
             "generated_at": config.now_iso(),
             "acknowledged": False,
             "reports": reports,
         }
-        preflight_path = Path(d) / "trap-preflight.json"
+        preflight_path = Path(out_path) if out_path is not None else (Path(d) / "trap-preflight.json")
         with io_utils.file_lock(preflight_path):
-            io_utils.atomic_write_json(preflight_path, payload)
+            io_utils.atomic_write_json(preflight_path, payload, mode=0o600)
     return reports
-
-
-def trap_gate(
-    d: Path | str, *, ctx: io_utils.DossierContext | None = None
-) -> tuple[bool, str]:
-    """Fail-closed trap preflight gate for Stage M."""
-    tmap_raw = (
-        ctx.text("target-map.json")
-        if ctx is not None
-        else io_utils.read_text(Path(d) / "target-map.json")
-    )
-    tmap = (
-        ctx.json("target-map.json")
-        if ctx is not None
-        else io_utils.load_json(Path(d) / "target-map.json")
-    )
-    if not isinstance(tmap, dict) or config.has_placeholder(tmap_raw):
-        return False, "target-map.json missing, invalid, or still scaffolded"
-
-    urls = target_urls(d, ctx=ctx)
-    if not urls:
-        return True, "no HTTP target surface"
-    data = (
-        ctx.json("trap-preflight.json")
-        if ctx is not None
-        else io_utils.load_json(Path(d) / "trap-preflight.json")
-    )
-    if not isinstance(data, dict) or data.get("schema") != "metamorph/trap-preflight@1":
-        return False, f"missing trap-preflight.json for {len(urls)} target URL(s)"
-    reports = data.get("reports")
-    if not isinstance(reports, list) or not reports:
-        return False, "trap-preflight.json has no reports"
-    covered = {str(r.get("url")) for r in reports if isinstance(r, dict)}
-    missing = [u for u in urls if u not in covered]
-    if missing:
-        return False, "trap preflight missing URL(s): " + ", ".join(missing)
-    unreachable = [
-        r
-        for r in reports
-        if isinstance(r, dict) and r.get("verdict") == "unreachable"
-    ]
-    if unreachable:
-        items = ", ".join(str(r.get("url")) for r in unreachable)
-        return False, f"unreachable target during trap preflight: {items}"
-    blocked = [
-        r
-        for r in reports
-        if isinstance(r, dict)
-        and r.get("verdict") in {"suspicious", "agent-trap-likely"}
-    ]
-    if blocked and not data.get("acknowledged"):
-        kinds = ", ".join(f"{r.get('url')}={r.get('verdict')}" for r in blocked)
-        return False, "unacknowledged trap verdict: " + kinds
-    return True, f"{len(reports)} URL(s), trap verdicts accepted"
 
 
 def cmd_preflight(args: Any) -> int:
     d = Path(args.dir)
     if not (d / "dossier.json").exists():
         config.die(f"not a dossier: {d}")
+    out_target = getattr(args, "out", None)
+    no_write = bool(getattr(args, "no_write", False))
+    if out_target is not None:
+        if not str(out_target).strip():
+            config.die("--out path cannot be empty", 2)
+        if no_write:
+            config.die("--out and --no-write are mutually exclusive", 2)
     reports = preflight_traps(
         d,
         timeout=args.timeout,
         crawl=args.crawl,
         block_private=bool(getattr(args, "block_private", False)),
+        out_path=out_target,
+        write=not no_write,
     )
     if not reports:
-        print("no HTTP target URL in target-map.json")
+        if args.json:
+            print(
+                json.dumps(
+                    {"schema": "metamorph/trap-preflight@1", "reports": []}, indent=2
+                )
+            )
+        else:
+            print("no HTTP target URL in target-map.json")
         return 0
     if args.json:
         print(
@@ -1560,7 +1622,9 @@ def cmd_preflight(args: Any) -> int:
                 print(
                     f"  +{finding['points']} {finding['kind']:<16} {finding['detail']}"
                 )
-        print(f"written: {d / 'trap-preflight.json'}")
+        if not no_write:
+            dest = Path(out_target) if out_target is not None else (d / "trap-preflight.json")
+            print(f"written: {dest}")
     blocked = any(
         report["verdict"] in {"suspicious", "agent-trap-likely", "unreachable"}
         for report in reports

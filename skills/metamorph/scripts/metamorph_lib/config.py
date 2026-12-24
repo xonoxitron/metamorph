@@ -11,21 +11,43 @@ from typing import Any, NoReturn, TypedDict
 
 VERSION = "3.0.0"
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "metamorph.py"
+VERBOSITY: int = 0
 
 
 def _resolve_root() -> Path:
     """Locate the skill root containing assets/templates and references.
 
-    Checks the checkout / bootstrap layout first (`skills/metamorph`), then
-    falls back to installed wheel data under `<prefix>/share/metamorph`.
+    Search order:
+    1. Checkout / bootstrap layout (`SCRIPT_PATH.parent.parent`).
+    2. Bundled wheel package data (`metamorph_lib/_skill_data`).
+    3. Installed wheel `sysconfig.get_path("data") / "share/metamorph"` (and prefix fallbacks).
+    4. User-base install `site.USER_BASE / "share/metamorph"` (and legacy parent fallback).
     """
     checkout_root = SCRIPT_PATH.parent.parent
     if (checkout_root / "assets" / "templates").is_dir():
         return checkout_root
-    candidates: list[Path] = [
-        Path(sys.prefix) / "share" / "metamorph",
-        Path(sys.base_prefix) / "share" / "metamorph",
-    ]
+
+    pkg_dir = Path(__file__).resolve().parent
+    bundled_root = pkg_dir / "_skill_data"
+    if (bundled_root / "assets" / "templates").is_dir():
+        return bundled_root
+
+    import site
+    import sysconfig
+
+    candidates: list[Path] = []
+    data_path = sysconfig.get_path("data")
+    if data_path:
+        candidates.append(Path(data_path) / "share" / "metamorph")
+    candidates.extend(
+        [
+            Path(sys.prefix) / "share" / "metamorph",
+            Path(sys.base_prefix) / "share" / "metamorph",
+        ]
+    )
+    user_base = site.getuserbase()
+    if user_base:
+        candidates.append(Path(user_base) / "share" / "metamorph")
     resolved_file = Path(__file__).resolve()
     if len(resolved_file.parents) > 4:
         candidates.append(resolved_file.parents[4] / "share" / "metamorph")
@@ -33,6 +55,19 @@ def _resolve_root() -> Path:
         if (candidate / "assets" / "templates").is_dir():
             return candidate
     return checkout_root
+
+
+def cli_command(*args: str) -> tuple[list[str], dict[str, str]]:
+    """Return (argv, env) invoking `python -m metamorph_lib` reliably in checkout, wheel, and --target installs."""
+    py_prefix = [sys.executable, "-B"] if sys.dont_write_bytecode else [sys.executable]
+    argv = [*py_prefix, "-m", "metamorph_lib", *args]
+    env = dict(os.environ)
+    pkg_parent = str(Path(__file__).resolve().parent.parent)
+    existing_py_path = env.get("PYTHONPATH", "")
+    parts = [p for p in existing_py_path.split(os.pathsep) if p]
+    if pkg_parent not in parts:
+        env["PYTHONPATH"] = os.pathsep.join([pkg_parent, *parts]) if parts else pkg_parent
+    return argv, env
 
 
 ROOT = _resolve_root()
@@ -212,6 +247,68 @@ SECRET_ENV_SUFFIXES: tuple[str, ...] = (
 )
 
 
+# Strict environment allowlist for sandboxed agent shell execution.
+SAFE_ENV_ALLOWLIST: frozenset[str] = frozenset({
+    "PATH",
+    "HOME",
+    "USER",
+    "LANG",
+    "TERM",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "PYTHONPATH",
+    "VIRTUAL_ENV",
+    "PYTHONDONTWRITEBYTECODE",
+})
+SAFE_ENV_PREFIXES: tuple[str, ...] = ("LC_",)
+
+__all__ = [
+    "CACHE",
+    "CVE_ID_RE",
+    "DEFAULT_ROLES",
+    "GIT_SHA_RE",
+    "GateResult",
+    "KEV_URL",
+    "MIN_REFERENCE_PLAYBOOKS",
+    "NOVELTY_ROWS_MIN",
+    "NOVELTY_SOURCES_MIN",
+    "PLACEHOLDER_RE",
+    "PROTECTED_DOSSIER_FILES",
+    "PROVIDERS",
+    "ProviderConfig",
+    "REPO_ROOT",
+    "ROOT",
+    "SAFE_ENV_ALLOWLIST",
+    "SAFE_ENV_PREFIXES",
+    "SCRIPT_PATH",
+    "SECRET_ENV_NAMES",
+    "SECRET_ENV_PREFIXES",
+    "SECRET_ENV_SUFFIXES",
+    "SHA256_RE",
+    "STAGES",
+    "STAGE_GATES",
+    "STAGE_KEYS",
+    "StageRow",
+    "TEMPLATES",
+    "TEMPLATE_FILES",
+    "TEMPLATE_SUBDIRS",
+    "TrapFinding",
+    "UA",
+    "VERBOSITY",
+    "VERSION",
+    "cli_command",
+    "die",
+    "has_placeholder",
+    "log_verbose",
+    "log_warn",
+    "now_iso",
+]
+
+
 class GateResult(TypedDict):
     gate: str
     ok: bool
@@ -248,6 +345,18 @@ def now_iso() -> str:
 def has_placeholder(text: str | None) -> bool:
     """Return True when text still contains unfilled template placeholders."""
     return bool(PLACEHOLDER_RE.search(text or ""))
+
+
+def log_verbose(msg: str) -> None:
+    """Emit diagnostic details to stderr when --verbose is active."""
+    if VERBOSITY > 0:
+        print(f"[verbose] {msg}", file=sys.stderr)
+
+
+def log_warn(msg: str) -> None:
+    """Emit a warning to stderr unless --quiet is active."""
+    if VERBOSITY >= 0:
+        print(f"warning: {msg}", file=sys.stderr)
 
 
 def die(msg: str, code: int = 1) -> NoReturn:

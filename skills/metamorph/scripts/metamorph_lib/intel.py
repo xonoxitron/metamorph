@@ -8,14 +8,17 @@ import heapq
 import json
 import os
 import re
-import stat
+import threading
 import time
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import config, io_utils
+from . import config, io_utils, models
+
+_GITHUB_BREAKER = io_utils.CircuitBreaker(threshold=5, cooldown_s=30.0)
+_GITHUB_RETRY = models.RetryPolicy(max_retries=3, base_delay_s=0.25, max_delay_s=15.0)
 
 # --------------------------------------------------------------------------- lint
 
@@ -41,7 +44,7 @@ LINT_RULES: list[tuple[str, str, str]] = [
     ("hidden_elf", r"\x7fELF", "medium"),
 ]
 
-_COMPILED_LINT_RULES: list[tuple[str, re.Pattern[str], str, tuple[str, ...]]] | None = None
+_COMPILED_LINT_RULES: list[tuple[str, re.Pattern[str], str, tuple[str, ...], bool]] | None = None
 _LINT_ANCHORS: dict[str, tuple[str, ...]] = {
     "curl_pipe_shell": ("curl",),
     "wget_pipe_shell": ("wget",),
@@ -58,39 +61,60 @@ _LINT_ANCHORS: dict[str, tuple[str, ...]] = {
     "ssh_key_access": (".ssh/id_rsa", ".ssh/authorized_keys", ".aws/credentials", "wallet.dat"),
     "chmod_777": ("chmod",),
     "setuid": ("chmod", "setuid("),
-    "ld_preload": ("LD_PRELOAD",),
+    "ld_preload": ("ld_preload",),
     "long_hex_blob": ("\\x",),
     "hidden_elf": ("\x7fELF",),
 }
+_CASE_SENSITIVE_LINT_RULES: frozenset[str] = frozenset({"hidden_elf"})
 _BASE64_FINDING_CAP = 50
 _LINT_MAX_BYTES = 8 * 1024 * 1024
 _LINT_SKIP_DIRS: frozenset[str] = frozenset({".git", "node_modules", "__pycache__"})
 
 
-def _get_compiled_lint_rules() -> list[tuple[str, re.Pattern[str], str, tuple[str, ...]]]:
+def _get_compiled_lint_rules() -> list[tuple[str, re.Pattern[str], str, tuple[str, ...], bool]]:
     global _COMPILED_LINT_RULES
     if _COMPILED_LINT_RULES is None:
-        _COMPILED_LINT_RULES = [
-            (name, re.compile(pat), sev, _LINT_ANCHORS.get(name, ()))
-            for name, pat, sev in LINT_RULES
-        ]
+        rules: list[tuple[str, re.Pattern[str], str, tuple[str, ...], bool]] = []
+        for name, pat, sev in LINT_RULES:
+            case_sens = name in _CASE_SENSITIVE_LINT_RULES
+            flags = 0 if case_sens else re.IGNORECASE
+            rules.append((name, re.compile(pat, flags), sev, _LINT_ANCHORS.get(name, ()), case_sens))
+        _COMPILED_LINT_RULES = rules
     return _COMPILED_LINT_RULES
 
 
 def lint_text(text: str, name: str = "artifact") -> dict[str, Any]:
-    """Scan text for weaponized PoC patterns in O(N) time with C-level anchor prechecks."""
+    """Scan text for weaponized PoC patterns in O(N) time with case-insensitive anchors."""
     findings: list[dict[str, Any]] = []
     base64_total = 0
-    for rule, rx, severity, anchors in _get_compiled_lint_rules():
-        if anchors and not any(a in text for a in anchors):
+    text_lo = text.lower()
+    for rule, rx, severity, anchors, case_sens in _get_compiled_lint_rules():
+        if anchors:
+            hay = text if case_sens else text_lo
+            if not any(a in hay for a in anchors):
+                continue
+        if rule == "base64_blob":
+            if len(text) < 200:
+                continue
+            for line_no, raw_ln in enumerate(text.splitlines(), 1):
+                if len(raw_ln) < 200:
+                    continue
+                for m in rx.finditer(raw_ln):
+                    base64_total += 1
+                    if base64_total > _BASE64_FINDING_CAP:
+                        continue
+                    findings.append(
+                        {
+                            "rule": rule,
+                            "severity": severity,
+                            "line": line_no,
+                            "sample": m.group(0)[:80],
+                        }
+                    )
             continue
         line = 1
         last_pos = 0
         for m in rx.finditer(text):
-            if rule == "base64_blob":
-                base64_total += 1
-                if base64_total > _BASE64_FINDING_CAP:
-                    continue
             pos = m.start()
             line += text.count("\n", last_pos, pos)
             last_pos = pos
@@ -102,8 +126,7 @@ def lint_text(text: str, name: str = "artifact") -> dict[str, Any]:
                     "sample": m.group(0)[:80].replace("\n", "\\n"),
                 }
             )
-            if rule != "base64_blob":
-                break
+            break
     severe = any(f["severity"] == "high" for f in findings)
     verdict = "malicious" if severe else ("suspicious" if findings else "clean")
     result: dict[str, Any] = {"artifact": name, "verdict": verdict, "findings": findings}
@@ -116,33 +139,51 @@ def cmd_lint(args: Any) -> int:
     path = Path(args.path)
     if not path.exists() and not path.is_symlink():
         config.die(f"no such path: {path}")
-    targets: list[Path]
+    targets: Iterable[Path]
     if path.is_symlink():
         config.die(f"refusing to lint symlink: {path}")
     elif path.is_file():
-        targets = [path]
+        targets = (path,)
     elif path.is_dir():
-        targets = list(io_utils.walk_files(path, skip_dirs=_LINT_SKIP_DIRS))
+        targets = io_utils.walk_files(path, skip_dirs=_LINT_SKIP_DIRS)
     else:
         config.die(f"unsupported path type: {path}")
 
     worst = 0
     rank = {"clean": 0, "suspicious": 1, "malicious": 2}
+    inv_rank = {0: "clean", 1: "suspicious", 2: "malicious"}
+    as_json = bool(getattr(args, "json", False))
+    results_json: list[dict[str, Any]] = []
     for t in targets:
         try:
             data, _ = io_utils.read_bounded_bytes(t, _LINT_MAX_BYTES)
         except OSError as exc:
-            print(f"  skip {t} ({exc})")
+            if not as_json:
+                print(f"  skip {t} ({exc})")
             continue
         result = lint_text(data.decode("latin-1"), str(t))
         worst = max(worst, rank[result["verdict"]])
-        print(f"{t}: {result['verdict']}")
-        for f in result["findings"]:
-            print(f"  L{f['line']:<5d} {f['severity']:<8} {f['rule']}  ({f['sample']})")
-        if "base64_blobs_total" in result:
-            print(
-                f"  ... ({result['base64_blobs_total'] - _BASE64_FINDING_CAP} more base64_blob hits omitted)"
+        if as_json:
+            results_json.append(result)
+        else:
+            print(f"{t}: {result['verdict']}")
+            for f in result["findings"]:
+                print(f"  L{f['line']:<5d} {f['severity']:<8} {f['rule']}  ({f['sample']})")
+            if "base64_blobs_total" in result:
+                print(
+                    f"  ... ({result['base64_blobs_total'] - _BASE64_FINDING_CAP} more base64_blob hits omitted)"
+                )
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "schema": "metamorph/lint-report@1",
+                    "verdict": inv_rank[worst],
+                    "results": results_json,
+                },
+                indent=2,
             )
+        )
     fail_on = getattr(args, "fail_on", "none")
     if fail_on != "none" and worst >= rank[fail_on]:
         return 3
@@ -236,15 +277,15 @@ def cmd_fetch(args: Any) -> int:
         "path": rel_path,
         "sha256": digest,
         "size": len(data),
-        "source_url": args.url,
-        "final_url": final_url,
+        "source_url": io_utils.redact_secrets(str(args.url)),
+        "final_url": io_utils.redact_secrets(str(final_url)),
         "fetched_at": config.now_iso(),
         "content_type": headers_ci.get("content-type", ""),
         "http_status": status,
         "license": "unknown",
         "lint": {"verdict": lint["verdict"], "findings": lint["findings"]},
     }
-    io_utils.atomic_write_json(folder / "provenance.json", provenance)
+    io_utils.atomic_write_json(folder / "provenance.json", provenance, mode=0o600)
     lines = [
         f"{f['severity']}  {f['rule']}  L{f['line']}  {f['sample']}"
         for f in lint["findings"]
@@ -313,7 +354,8 @@ def cached_json(
         allow_redirects=(payload is None),
     )
     data = json.loads(raw.decode("utf-8"))
-    io_utils.atomic_write_json(path, data, compact=True)
+    io_utils.ensure_private_dir(path.parent)
+    io_utils.atomic_write_json(path, data, compact=True, mode=0o600)
     return data
 
 
@@ -589,6 +631,13 @@ def _normalize_extensions(extensions: Iterable[str] | None) -> frozenset[str]:
     return frozenset(normed) if normed else frozenset(CODE_EXTS)
 
 
+def _compile_variant_pattern(pattern: str, *, regex: bool) -> re.Pattern[str]:
+    try:
+        return re.compile(pattern if regex else re.escape(pattern))
+    except re.error as exc:
+        raise ValueError(f"invalid regex {pattern!r}: {exc}") from exc
+
+
 def find_variants(
     root: Path | str,
     patterns: list[str],
@@ -597,28 +646,28 @@ def find_variants(
     max_matches: int = 200,
     regex: bool = False,
 ) -> dict[str, Any]:
-    """Search source files (or a single file) for literal or regex patterns."""
+    """Search source files (or a single file) with os.scandir and whole-file prefiltering."""
     exts = _normalize_extensions(extensions)
-    compiled: list[tuple[str, re.Pattern[str]]] = []
-    for pattern in patterns:
-        try:
-            compiled.append((pattern, re.compile(pattern if regex else re.escape(pattern))))
-        except re.error as exc:
-            raise ValueError(f"invalid regex {pattern!r}: {exc}") from exc
+    compiled: list[tuple[str, re.Pattern[str]]] = [
+        (pattern, _compile_variant_pattern(pattern, regex=regex)) for pattern in patterns
+    ]
 
     prefilter: re.Pattern[str] | None = None
     if len(compiled) > 1:
-        try:
+        with contextlib.suppress(re.error):
             prefilter = re.compile("|".join(f"(?:{rx.pattern})" for _, rx in compiled))
-        except re.error:
-            prefilter = None
+    elif len(compiled) == 1:
+        prefilter = compiled[0][1]
 
+    max_file_bytes = 2 * 1024 * 1024
     root_path = Path(root)
     is_single_file = root_path.is_file() and not root_path.is_symlink()
     if is_single_file:
         candidates: Iterable[Path] = [root_path]
     elif root_path.is_dir():
-        candidates = io_utils.walk_files(root_path, skip_dirs=_VARIANT_SKIP_DIRS)
+        candidates = io_utils.walk_files(
+            root_path, skip_dirs=_VARIANT_SKIP_DIRS, exts=exts, max_size=max_file_bytes
+        )
     else:
         candidates = []
 
@@ -627,39 +676,60 @@ def find_variants(
     for path in candidates:
         if files_scanned >= max_files or len(matches) >= max_matches:
             break
-        if not is_single_file and path.suffix.lower() not in exts:
-            continue
-        try:
-            st = os.lstat(path)
-            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        if is_single_file:
+            try:
+                raw_bytes, _ = io_utils.read_bounded_bytes(path, max_file_bytes)
+            except OSError:
                 continue
-            if st.st_size > 2 * 1024 * 1024:
+            text = raw_bytes.decode("utf-8", errors="replace")
+        else:
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
                 continue
-        except OSError:
-            continue
         files_scanned += 1
-        rel_label = path.name if is_single_file else str(path.relative_to(root_path))
-        try:
-            with path.open("r", encoding="utf-8", errors="replace") as fh:
-                for line_no, raw_line in enumerate(fh, 1):
-                    if prefilter is not None and not prefilter.search(raw_line):
-                        continue
-                    for pattern, rx in compiled:
-                        if rx.search(raw_line):
-                            matches.append(
-                                {
-                                    "pattern": pattern,
-                                    "file": rel_label,
-                                    "line": line_no,
-                                    "snippet": raw_line.strip()[:240],
-                                }
-                            )
-                            if len(matches) >= max_matches:
-                                break
-                    if len(matches) >= max_matches:
-                        break
-        except OSError:
+
+        # Whole-file C-level prefilter avoids splitting lines on non-matching files.
+        if not regex:
+            if not any(p in text for p in patterns):
+                continue
+        elif prefilter is not None and not prefilter.search(text):
             continue
+
+        rel_label = path.name if is_single_file else str(path.relative_to(root_path))
+        for line_no, raw_line in enumerate(text.splitlines(), 1):
+            if not regex:
+                if not any(p in raw_line for p in patterns):
+                    continue
+                for pattern in patterns:
+                    if pattern in raw_line:
+                        matches.append(
+                            {
+                                "pattern": pattern,
+                                "file": rel_label,
+                                "line": line_no,
+                                "snippet": raw_line.strip()[:240],
+                            }
+                        )
+                        if len(matches) >= max_matches:
+                            break
+            else:
+                if prefilter is not None and not prefilter.search(raw_line):
+                    continue
+                for pattern, rx in compiled:
+                    if rx.search(raw_line):
+                        matches.append(
+                            {
+                                "pattern": pattern,
+                                "file": rel_label,
+                                "line": line_no,
+                                "snippet": raw_line.strip()[:240],
+                            }
+                        )
+                        if len(matches) >= max_matches:
+                            break
+            if len(matches) >= max_matches:
+                break
 
     by_pattern: dict[str, int] = {}
     for m in matches:
@@ -678,6 +748,13 @@ def cmd_variant(args: Any) -> int:
     d = Path(args.dir)
     if not (d / "dossier.json").exists():
         config.die(f"not a dossier: {d}")
+    out_target = getattr(args, "out", None)
+    no_write = bool(getattr(args, "no_write", False))
+    if out_target is not None:
+        if not str(out_target).strip():
+            config.die("--out path cannot be empty", 2)
+        if no_write:
+            config.die("--out and --no-write are mutually exclusive", 2)
     src = Path(args.path)
     if not src.exists():
         config.die(f"source path not found: {src}", 2)
@@ -704,14 +781,16 @@ def cmd_variant(args: Any) -> int:
         config.die(str(exc), 2)
     result["schema"] = "metamorph/variant-candidates@1"
     result["generated_at"] = config.now_iso()
-    out = d / "variant-candidates.json"
-    io_utils.atomic_write_json(out, result)
-    io_utils.append_memory(
-        d,
-        "variant",
-        f"query {', '.join(patterns)} -> {len(result['matches'])} matches across {result['files_scanned']} files",
-        source="variant",
-    )
+    out: Path | None = None
+    if not no_write:
+        out = Path(out_target) if out_target is not None else (d / "variant-candidates.json")
+        io_utils.atomic_write_json(out, result)
+        io_utils.append_memory(
+            d,
+            "variant",
+            f"query {', '.join(patterns)} -> {len(result['matches'])} matches across {result['files_scanned']} files",
+            source="variant",
+        )
     if args.json:
         print(json.dumps(result, indent=2))
         return 0
@@ -720,7 +799,8 @@ def cmd_variant(args: Any) -> int:
     )
     for pattern, count in sorted(result["counts"].items(), key=lambda kv: -kv[1]):
         print(f"  {pattern:<24} {count}")
-    print(f"written: {out}")
+    if out is not None:
+        print(f"written: {out}")
     return 0
 
 
@@ -798,14 +878,17 @@ def _github_request(
     path: str,
     *,
     api_url: str = "https://api.github.com",
-    token_env: str = "GITHUB_TOKEN",
+    token_env: str = "GITHUB_TOKEN",  # noqa: S107
     etag: str | None = None,
     pool: io_utils.OriginHttpPool | None = None,
+    retry_policy: models.RetryPolicy | None = None,
+    sem: threading.Semaphore | None = None,
 ) -> tuple[int, Any, str | None]:
     import http.client
     import urllib.error
 
     token = os.environ.get(token_env)
+    extra_secrets = (token,) if token else ()
     headers: dict[str, str] = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "metamorph-sentinel-watch",
@@ -814,36 +897,90 @@ def _github_request(
         headers["Authorization"] = "Bearer " + token
     if etag:
         headers["If-None-Match"] = etag
-    url = api_url.rstrip("/") + path
+    origin = api_url.rstrip("/")
+    url = origin + path
+    pol = retry_policy if retry_policy is not None else _GITHUB_RETRY
+
     try:
         if pool is not None:
-            status, _, resp_headers, raw = pool.request(
+            active_pool = pool
+
+            def _do_pool() -> tuple[int, str, dict[str, str], bytes]:
+                if sem is not None:
+                    with sem:
+                        return active_pool.request(
+                            url,
+                            method="GET",
+                            headers=headers,
+                            timeout=30.0,
+                            max_bytes=16 * 1024 * 1024,
+                        )
+                return active_pool.request(
+                    url,
+                    method="GET",
+                    headers=headers,
+                    timeout=30.0,
+                    max_bytes=16 * 1024 * 1024,
+                )
+
+            status, _, resp_headers, raw = io_utils.retry_http_call(
+                _do_pool,
+                policy=pol,
+                origin=origin,
+                breaker=_GITHUB_BREAKER,
+                status_extractor=lambda res: (res[0], res[2]),
+            )
+            if status == 304:
+                return 304, None, resp_headers.get("etag") or etag
+            if status >= 400:
+                detail = io_utils.redact_secrets(
+                    raw.decode("utf-8", errors="replace")[:300], extra_secrets
+                )
+                raise RuntimeError(f"GitHub HTTP {status}: {detail}")
+            return (
+                status,
+                json.loads(raw.decode("utf-8", errors="replace")),
+                resp_headers.get("etag"),
+            )
+
+        def _do_oneshot() -> tuple[int, str, dict[str, str], bytes]:
+            if sem is not None:
+                with sem:
+                    return io_utils.http_request(
+                        url,
+                        method="GET",
+                        headers=headers,
+                        timeout=30.0,
+                        max_bytes=16 * 1024 * 1024,
+                    )
+            return io_utils.http_request(
                 url,
                 method="GET",
                 headers=headers,
                 timeout=30.0,
                 max_bytes=16 * 1024 * 1024,
             )
-            if status == 304:
-                return 304, None, resp_headers.get("etag") or etag
-            if status >= 400:
-                detail = raw.decode("utf-8", errors="replace")[:300]
-                raise RuntimeError(f"GitHub HTTP {status}: {detail}")
-            return status, json.loads(raw.decode("utf-8", errors="replace")), resp_headers.get("etag")
-        status, _, resp_headers, raw = io_utils.http_request(
-            url,
-            method="GET",
-            headers=headers,
-            timeout=30.0,
-            max_bytes=16 * 1024 * 1024,
+
+        status, _, resp_headers, raw = io_utils.retry_http_call(
+            _do_oneshot,
+            policy=pol,
+            origin=origin,
+            breaker=_GITHUB_BREAKER,
         )
-        return status, json.loads(raw.decode("utf-8", errors="replace")), resp_headers.get("etag")
+        return (
+            status,
+            json.loads(raw.decode("utf-8", errors="replace")),
+            resp_headers.get("etag"),
+        )
     except urllib.error.HTTPError as exc:
         if exc.code == 304:
             return 304, None, etag
-        detail = ""
-        with contextlib.suppress(OSError, http.client.HTTPException):
-            detail = exc.read(4096).decode("utf-8", errors="replace")[:300]
+        detail = io_utils.redact_secrets(
+            io_utils.read_http_error_body(exc, max_bytes=4096).decode(
+                "utf-8", errors="replace"
+            )[:300],
+            extra_secrets,
+        )
         raise RuntimeError(f"GitHub HTTP {exc.code}: {detail}") from exc
     except (
         urllib.error.URLError,
@@ -852,14 +989,14 @@ def _github_request(
         OSError,
         ValueError,
     ) as exc:
-        reason = getattr(exc, "reason", exc)
+        reason = io_utils.redact_secrets(str(getattr(exc, "reason", exc)), extra_secrets)
         raise RuntimeError(f"cannot reach GitHub: {reason}") from exc
 
 
 def github_json(
     path: str,
     api_url: str = "https://api.github.com",
-    token_env: str = "GITHUB_TOKEN",
+    token_env: str = "GITHUB_TOKEN",  # noqa: S107
 ) -> Any:
     _, payload, _ = _github_request(path, api_url=api_url, token_env=token_env)
     return payload
@@ -926,19 +1063,225 @@ def _analyze_commit_files(
     }
 
 
+def _fetch_commit_hits(
+    repo: str,
+    commits: list[dict[str, Any]],
+    kw_re: re.Pattern[str],
+    *,
+    api_url: str,
+    token_env: str,
+    pool: io_utils.OriginHttpPool,
+    sem: threading.Semaphore | None = None,
+) -> list[dict[str, Any]]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    for c_obj in commits:
+        s = c_obj.get("sha")
+        if not _sha_ok(s):
+            raise RuntimeError(f"invalid commit sha from API: {s}")
+
+    def fetch_one(c_obj: dict[str, Any]) -> dict[str, Any] | None:
+        sha = str(c_obj.get("sha", ""))
+        _, det, _ = _github_request(
+            f"/repos/{repo}/commits/{sha}",
+            api_url=api_url,
+            token_env=token_env,
+            pool=pool,
+            sem=sem,
+        )
+        raw_files = det.get("files") if isinstance(det, dict) else None
+        files: list[Any] = raw_files if isinstance(raw_files, list) else []
+        return _analyze_commit_files(c_obj, files, kw_re)
+
+    if not commits:
+        return []
+    if len(commits) == 1:
+        single = fetch_one(commits[0])
+        return [single] if single else []
+    with ThreadPoolExecutor(max_workers=min(4, len(commits))) as ex:
+        return [hit for hit in ex.map(fetch_one, commits) if hit]
+
+
+def _sentinel_scan_compare(
+    repo: str,
+    baseline: str,
+    kw_re: re.Pattern[str],
+    limit: int,
+    api_url: str,
+    token_env: str,
+    etag: str | None,
+    pool: io_utils.OriginHttpPool,
+    sem: threading.Semaphore | None,
+) -> dict[str, Any] | None:
+    status, cmp_data, new_etag = _github_request(
+        f"/repos/{repo}/compare/{baseline}...HEAD",
+        api_url=api_url,
+        token_env=token_env,
+        etag=etag,
+        pool=pool,
+        sem=sem,
+    )
+    if status == 304:
+        return {
+            "repo": repo,
+            "baseline": baseline,
+            "newest": baseline,
+            "initialized": False,
+            "baseline_missing": False,
+            "truncated": False,
+            "baseline_gap": False,
+            "not_modified": True,
+            "etag": new_etag,
+            "checked": 0,
+            "hits": [],
+        }
+    if not isinstance(cmp_data, dict) or not isinstance(cmp_data.get("commits"), list):
+        return None
+
+    all_cmp = [c for c in cmp_data["commits"] if isinstance(c, dict)]
+    ahead_by = cmp_data.get("ahead_by")
+    compare_capped = isinstance(ahead_by, int) and ahead_by > len(all_cmp)
+    limit_capped = len(all_cmp) > limit
+    truncated = compare_capped or limit_capped
+
+    # Step forward chronologically from baseline (`[:limit]`) so `--apply` NEVER skips unexamined commits.
+    scanned = all_cmp[:limit]
+    raw_cmp_files = cmp_data.get("files")
+    cmp_files: list[Any] = raw_cmp_files if isinstance(raw_cmp_files, list) else []
+
+    if compare_capped:
+        # GitHub /compare caps at 250 newest commits; hold baseline_gap=True so --apply never jumps past unexamined commits.
+        newest_sha: str | None = baseline
+    elif scanned and _sha_ok(scanned[-1].get("sha")):
+        newest_sha = str(scanned[-1]["sha"])
+    else:
+        newest_sha = baseline
+
+    hits: list[dict[str, Any]] = []
+    if len(scanned) == 1 and not truncated:
+        hit = _analyze_commit_files(scanned[0], cmp_files, kw_re)
+        if hit:
+            hits.append(hit)
+    elif scanned:
+        hits = _fetch_commit_hits(
+            repo,
+            list(reversed(scanned)),
+            kw_re,
+            api_url=api_url,
+            token_env=token_env,
+            pool=pool,
+            sem=sem,
+        )
+    return {
+        "repo": repo,
+        "baseline": baseline,
+        "newest": newest_sha,
+        "initialized": False,
+        "baseline_missing": False,
+        "truncated": truncated,
+        "baseline_gap": compare_capped,
+        "total_commits": ahead_by if isinstance(ahead_by, int) else len(all_cmp),
+        "etag": new_etag,
+        "checked": len(scanned),
+        "hits": hits,
+    }
+
+
+def _sentinel_scan_commits(
+    repo: str,
+    baseline: str | None,
+    kw_re: re.Pattern[str],
+    limit: int,
+    api_url: str,
+    token_env: str,
+    etag: str | None,
+    pool: io_utils.OriginHttpPool,
+    sem: threading.Semaphore | None,
+) -> dict[str, Any]:
+    status, commits, new_etag = _github_request(
+        f"/repos/{repo}/commits?per_page={limit}",
+        api_url=api_url,
+        token_env=token_env,
+        etag=etag,
+        pool=pool,
+        sem=sem,
+    )
+    if status == 304:
+        return {
+            "repo": repo,
+            "baseline": baseline,
+            "newest": baseline,
+            "initialized": False,
+            "baseline_missing": False,
+            "truncated": False,
+            "baseline_gap": False,
+            "not_modified": True,
+            "etag": new_etag,
+            "checked": 0,
+            "hits": [],
+        }
+    if type(commits) is not list:
+        raise RuntimeError("unexpected commits payload")
+
+    valid_commits = [c for c in commits if isinstance(c, dict)]
+    initialized = False
+    baseline_missing = False
+    pending: list[dict[str, Any]] = []
+    if not baseline:
+        first_sha = valid_commits[0].get("sha") if valid_commits else None
+        if first_sha is not None and not _sha_ok(first_sha):
+            raise RuntimeError(f"invalid commit sha from API: {first_sha}")
+        baseline = str(first_sha) if first_sha else None
+        initialized = True
+    else:
+        for commit in valid_commits:
+            if commit.get("sha") == baseline:
+                break
+            pending.append(commit)
+        else:
+            baseline_missing = True
+
+    hits = _fetch_commit_hits(
+        repo,
+        pending,
+        kw_re,
+        api_url=api_url,
+        token_env=token_env,
+        pool=pool,
+        sem=sem,
+    )
+    newest_sha: str | None = (
+        str(valid_commits[0]["sha"])
+        if valid_commits and _sha_ok(valid_commits[0].get("sha"))
+        else baseline
+    )
+    return {
+        "repo": repo,
+        "baseline": baseline,
+        "newest": newest_sha,
+        "initialized": initialized,
+        "baseline_missing": baseline_missing,
+        "truncated": baseline_missing,
+        "baseline_gap": baseline_missing,
+        "etag": new_etag,
+        "checked": len(pending),
+        "hits": hits,
+    }
+
+
 def sentinel_scan(
     repo: str,
     baseline: str | None = None,
     keywords: list[str] | None = None,
     limit: int = 20,
     api_url: str = "https://api.github.com",
-    token_env: str = "GITHUB_TOKEN",
+    token_env: str = "GITHUB_TOKEN",  # noqa: S107
     *,
     etag: str | None = None,
+    pool: io_utils.OriginHttpPool | None = None,
+    sem: threading.Semaphore | None = None,
 ) -> dict[str, Any]:
-    """Scan a repository for security-relevant commits using compare/ETag/keep-alive/concurrency."""
-    from concurrent.futures import ThreadPoolExecutor
-
+    """Scan a repository for security-relevant commits with compare/ETag/truncation safety."""
     if not _repo_ok(repo):
         raise RuntimeError(f"repo must be owner/name: {repo}")
     if baseline is not None and baseline != "" and not _sha_ok(baseline):
@@ -946,177 +1289,161 @@ def sentinel_scan(
     words = [str(w).lower() for w in (keywords or SENTINEL_KEYWORDS) if str(w).strip()]
     kw_re = _compile_keyword_regex(words or SENTINEL_KEYWORDS)
 
-    with io_utils.OriginHttpPool(timeout=30.0) as pool:
-        # Fast-path: single GitHub compare request when baseline is known.
+    pool_cm: contextlib.AbstractContextManager[io_utils.OriginHttpPool] = (
+        contextlib.nullcontext(pool) if pool is not None else io_utils.OriginHttpPool(timeout=30.0)
+    )
+    with pool_cm as active_pool:
         if baseline:
             try:
-                status, cmp_data, new_etag = _github_request(
-                    f"/repos/{repo}/compare/{baseline}...HEAD",
-                    api_url=api_url,
-                    token_env=token_env,
-                    etag=etag,
-                    pool=pool,
+                cmp_result = _sentinel_scan_compare(
+                    repo,
+                    baseline,
+                    kw_re,
+                    limit,
+                    api_url,
+                    token_env,
+                    etag,
+                    active_pool,
+                    sem,
                 )
-                if status == 304:
-                    return {
-                        "repo": repo,
-                        "baseline": baseline,
-                        "newest": baseline,
-                        "initialized": False,
-                        "baseline_missing": False,
-                        "not_modified": True,
-                        "etag": new_etag,
-                        "checked": 0,
-                        "hits": [],
-                    }
-                if isinstance(cmp_data, dict) and isinstance(cmp_data.get("commits"), list):
-                    cmp_commits = [
-                        c for c in cmp_data["commits"] if isinstance(c, dict)
-                    ][-limit:]
-                    raw_cmp_files = cmp_data.get("files")
-                    cmp_files: list[Any] = (
-                        raw_cmp_files if isinstance(raw_cmp_files, list) else []
-                    )
-                    newest: str | None = (
-                        str(cmp_commits[-1].get("sha"))
-                        if cmp_commits and _sha_ok(cmp_commits[-1].get("sha"))
-                        else baseline
-                    )
-                    hits: list[dict[str, Any]] = []
-                    if len(cmp_commits) == 1:
-                        hit = _analyze_commit_files(cmp_commits[0], cmp_files, kw_re)
-                        if hit:
-                            hits.append(hit)
-                    elif cmp_commits:
-                        # Fetch per-commit files concurrently when multiple commits exist.
-                        shas = [str(c.get("sha", "")) for c in reversed(cmp_commits)]
-                        for s in shas:
-                            if not _sha_ok(s):
-                                raise RuntimeError(f"invalid commit sha from API: {s}")
-
-                        def fetch_cmp_detail(c_obj: dict[str, Any]) -> dict[str, Any] | None:
-                            s = str(c_obj.get("sha", ""))
-                            _, det, _ = _github_request(
-                                f"/repos/{repo}/commits/{s}",
-                                api_url=api_url,
-                                token_env=token_env,
-                                pool=pool,
-                            )
-                            raw_det_files = det.get("files") if isinstance(det, dict) else None
-                            det_files: list[Any] = (
-                                raw_det_files if isinstance(raw_det_files, list) else []
-                            )
-                            return _analyze_commit_files(c_obj, det_files, kw_re)
-
-                        with ThreadPoolExecutor(max_workers=4) as ex:
-                            for maybe_hit in ex.map(fetch_cmp_detail, list(reversed(cmp_commits))):
-                                if maybe_hit:
-                                    hits.append(maybe_hit)
-                    return {
-                        "repo": repo,
-                        "baseline": baseline,
-                        "newest": newest,
-                        "initialized": False,
-                        "baseline_missing": False,
-                        "etag": new_etag,
-                        "checked": len(cmp_commits),
-                        "hits": hits,
-                    }
+                if cmp_result is not None:
+                    return cmp_result
             except RuntimeError as exc:
-                # Fall back to /commits when compare endpoint is absent or baseline not on default branch.
                 if "HTTP 404" not in str(exc) and "HTTP 422" not in str(exc):
                     raise
 
-        status, commits, new_etag = _github_request(
-            f"/repos/{repo}/commits?per_page={limit}",
-            api_url=api_url,
-            token_env=token_env,
-            etag=etag,
-            pool=pool,
+        return _sentinel_scan_commits(
+            repo,
+            baseline,
+            kw_re,
+            limit,
+            api_url,
+            token_env,
+            etag,
+            active_pool,
+            sem,
         )
-        if status == 304:
-            return {
-                "repo": repo,
-                "baseline": baseline,
-                "newest": baseline,
-                "initialized": False,
-                "baseline_missing": False,
-                "not_modified": True,
-                "etag": new_etag,
-                "checked": 0,
-                "hits": [],
-            }
-        if type(commits) is not list:
-            raise RuntimeError("unexpected commits payload")
 
-        valid_commits = [c for c in commits if isinstance(c, dict)]
-        initialized = False
-        baseline_missing = False
-        pending: list[dict[str, Any]] = []
-        if not baseline:
-            first_sha = valid_commits[0].get("sha") if valid_commits else None
-            if first_sha is not None and not _sha_ok(first_sha):
-                raise RuntimeError(f"invalid commit sha from API: {first_sha}")
-            baseline = str(first_sha) if first_sha else None
-            initialized = True
+
+def _sentinel_init_baselines(
+    data: dict[str, Any],
+    path: Path,
+    *,
+    api_url: str,
+    token_env: str,
+    force_init: bool,
+) -> int:
+    for idx, entry in enumerate(list(data["repos"])):
+        if isinstance(entry, str):
+            entry_dict: dict[str, Any] = {"repo": entry, "baseline": None}
+            data["repos"][idx] = entry_dict
+        elif isinstance(entry, dict):
+            entry_dict = entry
+            if entry_dict.get("enabled") is False:
+                continue
         else:
-            for commit in valid_commits:
-                if commit.get("sha") == baseline:
-                    break
-                pending.append(commit)
-            else:
-                baseline_missing = True
-
-        for commit in pending:
-            sha = commit.get("sha")
-            if not _sha_ok(sha):
-                raise RuntimeError(f"invalid commit sha from API: {sha}")
-
-        def fetch_detail(commit: dict[str, Any]) -> dict[str, Any] | None:
-            sha = str(commit.get("sha", ""))
-            _, detail, _ = _github_request(
-                f"/repos/{repo}/commits/{sha}",
+            continue
+        repo = entry_dict.get("repo")
+        if not _repo_ok(repo):
+            config.die(f"{repo}: repo must be owner/name", 2)
+        if entry_dict.get("baseline") and not force_init:
+            continue
+        try:
+            commits = github_json(
+                f"/repos/{repo}/commits?per_page=1",
                 api_url=api_url,
                 token_env=token_env,
-                pool=pool,
             )
-            raw_files = detail.get("files") if isinstance(detail, dict) else None
-            files: list[Any] = raw_files if isinstance(raw_files, list) else []
-            return _analyze_commit_files(commit, files, kw_re)
+            if isinstance(commits, list) and commits and isinstance(commits[0], dict):
+                sha = commits[0].get("sha")
+                if not _sha_ok(sha):
+                    raise RuntimeError(f"invalid commit sha from API: {sha}")
+                entry_dict["baseline"] = sha
+                entry_dict.pop("etag", None)
+        except RuntimeError as exc:
+            config.die(f"{repo}: {exc}", 2)
+    sentinel_config_save(path, data)
+    print(f"baselines initialized in {path}")
+    return 0
 
-        hits = []
-        if pending:
-            with ThreadPoolExecutor(max_workers=4) as executor:
-                for maybe_hit in executor.map(fetch_detail, pending):
-                    if maybe_hit:
-                        hits.append(maybe_hit)
 
-        newest_sha: str | None = (
-            str(valid_commits[0]["sha"])
-            if valid_commits and _sha_ok(valid_commits[0].get("sha"))
-            else baseline
+def _sentinel_collect_targets(
+    data: dict[str, Any],
+) -> list[tuple[int, str, str | None, list[str] | None, str | None]]:
+    active: list[tuple[int, str, str | None, list[str] | None, str | None]] = []
+    for idx, entry in enumerate(list(data["repos"])):
+        if isinstance(entry, dict) and entry.get("enabled") is False:
+            continue
+        if isinstance(entry, str):
+            active.append((idx, entry, None, None, None))
+        elif isinstance(entry, dict):
+            active.append(
+                (
+                    idx,
+                    str(entry.get("repo", "")),
+                    entry.get("baseline"),
+                    entry.get("keywords"),
+                    entry.get("etag"),
+                )
+            )
+    return active
+
+
+def _sentinel_print_results(results: list[dict[str, Any]]) -> None:
+    for result in results:
+        if result.get("error"):
+            print(f"{result['repo']}: ERROR {result['error']}")
+            continue
+        if result.get("not_modified"):
+            print(f"{result['repo']}: not modified (304)")
+            continue
+        state = "new" if result["initialized"] else f"{result['checked']} checked"
+        code_hits = sum(1 for h in result["hits"] if h.get("scope") == "code")
+        missing_note = " (baseline missing)" if result.get("baseline_missing") else ""
+        trunc_note = " (truncated)" if result.get("truncated") else ""
+        print(
+            f"{result['repo']}: {state}, {len(result['hits'])} security hit(s), "
+            f"{code_hits} code hit(s){missing_note}{trunc_note}"
         )
-        return {
-            "repo": repo,
-            "baseline": baseline,
-            "newest": newest_sha,
-            "initialized": initialized,
-            "baseline_missing": baseline_missing,
-            "etag": new_etag,
-            "checked": len(pending),
-            "hits": hits,
-        }
+        for hit in result["hits"]:
+            print(
+                f"  {hit['sha'][:8]} {hit['subject']} "
+                f"[{', '.join(hit['keywords'])}] ({hit['scope']})"
+            )
+            for line in hit["diff_excerpt"][:5]:
+                print(f"    {line}")
 
 
-def cmd_sentinel_watch(args: Any) -> int:
-    if args.limit < 1:
-        config.die("--limit must be >= 1", 2)
-    if args.interval < 0:
-        config.die("--interval must be >= 0", 2)
-    if args.loop < 0:
-        config.die("--loop must be >= 0", 2)
+def _sentinel_apply_results(
+    data: dict[str, Any], scanned: list[tuple[int, dict[str, Any]]], *, apply_flag: bool
+) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for idx, result in scanned:
+        results.append(result)
+        if not apply_flag or result.get("error"):
+            continue
+        raw_entry = data["repos"][idx]
+        if isinstance(raw_entry, str):
+            raw_entry = {"repo": raw_entry, "baseline": None}
+            data["repos"][idx] = raw_entry
+        if not isinstance(raw_entry, dict):
+            continue
+        if result.get("baseline_gap"):
+            config.log_warn(
+                f"{result['repo']}: truncated history gap; baseline not advanced past unexamined commits"
+            )
+            continue
+        old_baseline = raw_entry.get("baseline")
+        new_baseline = result.get("newest")
+        raw_entry["baseline"] = new_baseline
+        if new_baseline != old_baseline:
+            raw_entry.pop("etag", None)
+        elif result.get("etag"):
+            raw_entry["etag"] = result["etag"]
+    return results
 
-    path = Path(args.config)
+
+def _sentinel_load_or_init_config(args: Any, path: Path) -> dict[str, Any]:
     data = sentinel_config_load(path) if path.exists() else None
     if data is None:
         if not args.repo:
@@ -1128,159 +1455,90 @@ def cmd_sentinel_watch(args: Any) -> int:
         data["repos"].append({"repo": args.repo, "baseline": None})
     if not data["repos"]:
         config.die("no repos configured", 2)
+    return data
 
+
+def cmd_sentinel_watch(args: Any) -> int:
+    from concurrent.futures import ThreadPoolExecutor
+
+    if args.limit < 1:
+        config.die("--limit must be >= 1", 2)
+    if args.interval < 0:
+        config.die("--interval must be >= 0", 2)
+    if args.loop < 0:
+        config.die("--loop must be >= 0", 2)
+
+    path = Path(args.config)
     token_env = args.token_env
     api_url = args.api_url
     force_init = bool(getattr(args, "force", False))
-
-    if args.init:
-        for idx, entry in enumerate(list(data["repos"])):
-            if isinstance(entry, str):
-                entry_dict: dict[str, Any] = {"repo": entry, "baseline": None}
-                data["repos"][idx] = entry_dict
-            elif isinstance(entry, dict):
-                entry_dict = entry
-                if entry_dict.get("enabled") is False:
-                    continue
-            else:
-                continue
-            repo = entry_dict.get("repo")
-            if not _repo_ok(repo):
-                print(f"{repo}: ERROR repo must be owner/name")
-                return 2
-            if entry_dict.get("baseline") and not force_init:
-                continue
-            try:
-                commits = github_json(
-                    f"/repos/{repo}/commits?per_page=1",
-                    api_url=api_url,
-                    token_env=token_env,
-                )
-                if isinstance(commits, list) and commits and isinstance(commits[0], dict):
-                    sha = commits[0].get("sha")
-                    if not _sha_ok(sha):
-                        raise RuntimeError(f"invalid commit sha from API: {sha}")
-                    entry_dict["baseline"] = sha
-                    entry_dict.pop("etag", None)
-            except RuntimeError as exc:
-                print(f"{repo}: ERROR {exc}")
-                return 2
-        sentinel_config_save(path, data)
-        print(f"baselines initialized in {path}")
-        return 0
+    with io_utils.file_lock(path):
+        data = _sentinel_load_or_init_config(args, path)
+        if args.init:
+            return _sentinel_init_baselines(
+                data, path, api_url=api_url, token_env=token_env, force_init=force_init
+            )
 
     if args.loop == 0:
         return 0
 
     rounds = int(args.loop)
-    while rounds > 0:
-        rounds -= 1
-        active_indices: list[tuple[int, str, str | None, list[str] | None, str | None]] = []
-        for idx, entry in enumerate(list(data["repos"])):
-            if isinstance(entry, dict) and entry.get("enabled") is False:
-                continue
-            if isinstance(entry, str):
-                repo = entry
-                baseline = None
-                keywords = None
-                etag = None
-            elif isinstance(entry, dict):
-                repo = str(entry.get("repo", ""))
-                baseline = entry.get("baseline")
-                keywords = entry.get("keywords")
-                etag = entry.get("etag")
-            else:
-                continue
-            active_indices.append((idx, repo, baseline, keywords, etag))
+    gh_sem = threading.Semaphore(4)
+    with io_utils.OriginHttpPool(timeout=30.0) as shared_pool:
+        while rounds > 0:
+            rounds -= 1
+            active_indices = _sentinel_collect_targets(data)
 
-        def scan_one(
-            item: tuple[int, str, str | None, list[str] | None, str | None],
-        ) -> tuple[int, dict[str, Any]]:
-            idx, repo, baseline, keywords, etag = item
-            try:
-                res = sentinel_scan(
-                    repo,
-                    baseline,
-                    keywords,
-                    args.limit,
-                    api_url,
-                    token_env,
-                    etag=etag,
-                )
-                return idx, res
-            except RuntimeError as exc:
-                return idx, {"repo": repo, "error": str(exc), "hits": []}
-
-        results: list[dict[str, Any]] = []
-        if len(active_indices) > 1:
-            from concurrent.futures import ThreadPoolExecutor
-
-            with ThreadPoolExecutor(max_workers=min(4, len(active_indices))) as pool:
-                scanned = list(pool.map(scan_one, active_indices))
-        else:
-            scanned = [scan_one(item) for item in active_indices]
-
-        for idx, result in scanned:
-            results.append(result)
-            if args.apply and not result.get("error"):
-                raw_entry = data["repos"][idx]
-                if isinstance(raw_entry, str):
-                    raw_entry = {"repo": raw_entry, "baseline": None}
-                    data["repos"][idx] = raw_entry
-                if isinstance(raw_entry, dict):
-                    old_baseline = raw_entry.get("baseline")
-                    new_baseline = result.get("newest")
-                    raw_entry["baseline"] = new_baseline
-                    if new_baseline != old_baseline:
-                        raw_entry.pop("etag", None)
-                    elif result.get("etag"):
-                        raw_entry["etag"] = result["etag"]
-
-        report = {
-            "schema": "metamorph/sentinel-watch-report@1",
-            "generated_at": config.now_iso(),
-            "api_url": api_url,
-            "results": results,
-        }
-        if args.out:
-            io_utils.atomic_write_json(args.out, report)
-        if args.json:
-            print(json.dumps(report, indent=2))
-        else:
-            for result in results:
-                if result.get("error"):
-                    print(f"{result['repo']}: ERROR {result['error']}")
-                    continue
-                if result.get("not_modified"):
-                    print(f"{result['repo']}: not modified (304)")
-                    continue
-                state = "new" if result["initialized"] else f"{result['checked']} checked"
-                code_hits = sum(1 for h in result["hits"] if h.get("scope") == "code")
-                missing_note = " (baseline missing)" if result["baseline_missing"] else ""
-                print(
-                    f"{result['repo']}: {state}, {len(result['hits'])} security hit(s), "
-                    f"{code_hits} code hit(s){missing_note}"
-                )
-                for hit in result["hits"]:
-                    print(
-                        f"  {hit['sha'][:8]} {hit['subject']} "
-                        f"[{', '.join(hit['keywords'])}] ({hit['scope']})"
+            def scan_one(
+                item: tuple[int, str, str | None, list[str] | None, str | None],
+            ) -> tuple[int, dict[str, Any]]:
+                idx, repo, baseline, keywords, etag = item
+                try:
+                    res = sentinel_scan(
+                        repo,
+                        baseline,
+                        keywords,
+                        args.limit,
+                        api_url,
+                        token_env,
+                        etag=etag,
+                        pool=shared_pool,
+                        sem=gh_sem,
                     )
-                    for line in hit["diff_excerpt"][:5]:
-                        print(f"    {line}")
-        if args.apply:
-            sentinel_config_save(path, data)
-        hits_total = sum(len(r.get("hits", [])) for r in results)
-        code_hits_total = sum(
-            1
-            for r in results
-            for h in r.get("hits", [])
-            if h.get("scope") == "code"
-        )
-        if any(r.get("error") for r in results):
-            return 2
-        if args.check and (code_hits_total or (args.include_docs and hits_total)):
-            return 1
-        if rounds > 0 and args.interval > 0:
-            time.sleep(args.interval)
+                    return idx, res
+                except RuntimeError as exc:
+                    return idx, {"repo": repo, "error": str(exc), "hits": []}
+
+            if len(active_indices) > 1:
+                with ThreadPoolExecutor(max_workers=min(4, len(active_indices))) as pool_exec:
+                    scanned = list(pool_exec.map(scan_one, active_indices))
+            else:
+                scanned = [scan_one(item) for item in active_indices]
+
+            results = _sentinel_apply_results(data, scanned, apply_flag=bool(args.apply))
+            report = {
+                "schema": "metamorph/sentinel-watch-report@1",
+                "generated_at": config.now_iso(),
+                "api_url": api_url,
+                "results": results,
+            }
+            if args.out:
+                io_utils.atomic_write_json(args.out, report)
+            if args.json:
+                print(json.dumps(report, indent=2))
+            else:
+                _sentinel_print_results(results)
+            if args.apply:
+                with io_utils.file_lock(path):
+                    sentinel_config_save(path, data)
+            hits_total = sum(len(r.get("hits", [])) for r in results)
+            code_hits_total = sum(
+                1 for r in results for h in r.get("hits", []) if h.get("scope") == "code"
+            )
+            if any(r.get("error") for r in results):
+                return 2
+            if args.check and (code_hits_total or (args.include_docs and hits_total)):
+                return 1
+            if rounds > 0 and args.interval > 0:
+                time.sleep(args.interval)
     return 0
