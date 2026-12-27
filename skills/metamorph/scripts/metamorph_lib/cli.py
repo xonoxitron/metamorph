@@ -10,12 +10,13 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import argparse
 
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 
 RegisterFn = Callable[["argparse.ArgumentParser"], None]
 
 _PROVIDER_CHOICES: tuple[str, ...] = (
     "anthropic",
+    "asmie",
     "lmstudio",
     "ollama",
     "openai",
@@ -353,6 +354,29 @@ def _reg_kev(p: argparse.ArgumentParser) -> None:
     p.add_argument("--refresh", action="store_true", help="bypass local KEV cache")
 
 
+def _reg_import_intel(p: argparse.ArgumentParser) -> None:
+    p.add_argument("dir", help="dossier directory")
+    p.add_argument(
+        "--from-boresight",
+        required=True,
+        metavar="FILE",
+        help="path to xonoxitron.metamorph.prior-art.v1 JSON exported by BORESIGHT",
+    )
+    p.add_argument("--json", action="store_true", help="emit JSON import report")
+
+
+def _reg_export(p: argparse.ArgumentParser) -> None:
+    p.add_argument("dir", help="dossier directory")
+    p.add_argument(
+        "--target",
+        required=True,
+        choices=["boresight", "caisson-pov", "ironforge-sarif"],
+        help="downstream suite format: boresight, caisson-pov, or ironforge-sarif",
+    )
+    p.add_argument("--out", help="write exported JSON to file path")
+    p.add_argument("--json", action="store_true", help="print exported JSON to stdout")
+
+
 def _reg_guide(p: argparse.ArgumentParser) -> None:
     p.add_argument("--stage", help="filter playbooks by METAMORPH stage (M, E, T, A, M2, O, R, P, H)")
     p.add_argument("--domain", help="filter playbooks by domain (web, binary, kernel, cloud, api, ...)")
@@ -563,6 +587,18 @@ _COMMAND_SPECS: dict[str, tuple[str, str, str, RegisterFn]] = {
     "doctor": ("verify the skill install and runtime", "maintenance", "cmd_doctor", _reg_doctor),
     "audit": ("strict offensive-quality audit of a dossier", "dossier", "cmd_audit", _reg_audit),
     "kev": ("query and expand the CISA KEV catalog", "intel", "cmd_kev", _reg_kev),
+    "import-intel": (
+        "ingest offline prior-art and KEV intelligence (e.g. from BORESIGHT) into Stage E/R",
+        "intel",
+        "cmd_import_intel",
+        _reg_import_intel,
+    ),
+    "export": (
+        "export dossier findings for BORESIGHT, CAISSON PoV seeds, or IRONFORGE SARIF 2.1.0",
+        "dossier",
+        "cmd_export",
+        _reg_export,
+    ),
     "guide": ("find targeted reference playbooks by stage, domain, or query", "maintenance", "cmd_guide", _reg_guide),
     "completion": ("generate bash, zsh, or fish shell completions", "cli", "cmd_completion", _reg_completion),
 }

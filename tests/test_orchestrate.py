@@ -340,9 +340,18 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         anth_keyed["api_key"] = "anth-secret-test-key"
         with io_utils.OriginHttpPool(timeout=5.0, allow_redirects=False) as pool:
             an_res = mm.call_provider(anth_keyed, "sys", "prompt", pool=pool)
+            self.assertEqual(self.last_headers[-1].get("user-agent"), mm.UA)
+            # Caller-supplied User-Agent is preserved on pooled requests.
+            pool.request(
+                self.base + "/v1/chat/completions",
+                method="POST",
+                headers={"Content-Type": "application/json", "User-Agent": "custom-agent/1.0"},
+                data=json.dumps({"model": "mock-model", "messages": []}).encode("utf-8"),
+            )
+            self.assertEqual(self.last_headers[-1].get("user-agent"), "custom-agent/1.0")
         self.assertEqual(an_res["text"], "MOCK-OK")
-        self.assertEqual(self.last_headers[-1].get("x-api-key"), "anth-secret-test-key")
-        self.assertEqual(self.last_headers[-1].get("anthropic-version"), "2023-06-01")
+        self.assertEqual(self.last_headers[-2].get("x-api-key"), "anth-secret-test-key")
+        self.assertEqual(self.last_headers[-2].get("anthropic-version"), "2023-06-01")
 
         # Non-JSON and non-object JSON rejected.
         bad_json = mm.resolve_provider("openai", self.base + "/v1", "bad-json-model")
@@ -395,14 +404,50 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         self.assertEqual(len(msgs[1]["content"]), 2)
         self.assertEqual([b["tool_use_id"] for b in msgs[1]["content"]], ["t1", "t2"])
 
-        # normalize_usage + env override + NormalizedUsage.add.
+        # normalize_usage + local free providers (ollama, lmstudio, asmie) + env override + NormalizedUsage.add.
+        for free_prov in ("ollama", "lmstudio", "asmie"):
+            u_free = mm.normalize_usage(
+                {"prompt_tokens": 500_000, "completion_tokens": 500_000},
+                model="dolphin3:8b",
+                provider=free_prov,
+            )
+            self.assertEqual(u_free.estimated_cost_usd, 0.0, f"expected $0.0 for {free_prov}")
+        u_hosted = mm.normalize_usage(
+            {"prompt_tokens": 500_000, "completion_tokens": 500_000},
+            model="custom-hosted-model",
+            provider="openai",
+        )
+        self.assertAlmostEqual(u_hosted.estimated_cost_usd, 2.0)
         with mock.patch.dict(
             os.environ, {"METAMORPH_INPUT_COST_PER_M": "2.0", "METAMORPH_OUTPUT_COST_PER_M": "8.0"}
         ):
-            u1 = mm.normalize_usage({"prompt_tokens": 500_000, "completion_tokens": 250_000}, model="custom")
+            u1 = mm.normalize_usage(
+                {"prompt_tokens": 500_000, "completion_tokens": 250_000},
+                model="custom",
+                provider="ollama",
+            )
         self.assertAlmostEqual(u1.estimated_cost_usd, 3.0)
         u2 = models.NormalizedUsage(input_tokens=10, output_tokens=5, total_tokens=15, estimated_cost_usd=0.01)
         self.assertEqual(u1.add(u2).total_tokens, 750_015)
+
+        # --provider asmie resolution, default base URL, env overrides, and $0.0 call cost.
+        asmie_cfg = mm.resolve_provider("asmie", model="qwen2.5-abliterate:32b")
+        self.assertEqual(asmie_cfg["provider"], "asmie")
+        self.assertEqual(asmie_cfg["api"], "openai")
+        self.assertEqual(asmie_cfg["base_url"], "http://localhost:11434/v1")
+        with mock.patch.dict(
+            os.environ,
+            {"ASMIE_BASE_URL": self.base + "/v1", "ASMIE_MODEL": "local-asmie"},
+        ):
+            asmie_env = mm.resolve_provider("asmie")
+            self.assertEqual(asmie_env["base_url"], self.base + "/v1")
+            self.assertEqual(asmie_env["model"], "local-asmie")
+            asmie_res = mm.call_provider(asmie_env, "sys", "prompt")
+            self.assertEqual(asmie_res["normalized_usage"]["estimated_cost_usd"], 0.0)
+            asmie_tools = mm.call_provider_tools(
+                asmie_env, "sys", [{"type": "user", "content": "hi"}], mm.tool_schemas()
+            )
+            self.assertEqual(asmie_tools["normalized_usage"]["estimated_cost_usd"], 0.0)
 
         # --api-key-file security checks: missing, empty, oversized (>4KiB), symlink, permissive mode warning.
         tmp = self.make_tmp_dir()
@@ -573,10 +618,31 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         self.assertEqual(
             self.run_cli_exit(["orchestrate", "prompt", str(d), "--role", "ghost", "--stage", "M"])[0], 2
         )
+        # Veto role (`verifier`) supports `--stage verify` on claim, prompt, and handoff; non-veto roles reject it.
+        self.assertEqual(
+            self.run_cli(["orchestrate", "claim", str(d), "--role", "verifier", "--stage", "verify"])[0],
+            0,
+        )
+        rc_vp, out_vp, _ = self.run_cli(
+            ["orchestrate", "prompt", str(d), "--role", "verifier", "--stage", "verify"]
+        )
+        self.assertEqual(rc_vp, 0)
+        self.assertIn("ROLE: verifier", out_vp)
+        self.assertIn("STAGE: verify (verify)", out_vp)
+        self.assertEqual(
+            self.run_cli_exit(["orchestrate", "prompt", str(d), "--role", "planner", "--stage", "verify"])[0],
+            2,
+        )
+        self.assertEqual(
+            self.run_cli(["orchestrate", "release", str(d), "--role", "verifier", "--status", "idle"])[0],
+            0,
+        )
 
         rc_pv, out_pv, _ = self.run_cli(["orchestrate", "providers", "--json"])
         self.assertEqual(rc_pv, 0)
-        self.assertTrue(any(r["provider"] == "openai" for r in json.loads(out_pv)))
+        prov_names = {r["provider"] for r in json.loads(out_pv)}
+        self.assertIn("openai", prov_names)
+        self.assertIn("asmie", prov_names)
         self.assertEqual(self.run_cli(["orchestrate", "providers"])[0], 0)
 
         rc_pg, out_pg, _ = self.run_cli(
@@ -625,6 +691,61 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         self.assertEqual(
             self.run_cli_exit(
                 ["orchestrate", "handoff", str(d), "--from", "planner", "--to", "intel", "--stage", "BAD", "--summary", "x"]
+            )[0],
+            2,
+        )
+        # Handoffs involving veto role (`verifier`) accept `--stage verify`; non-veto handoffs reject it.
+        self.assertEqual(
+            self.run_cli(
+                [
+                    "orchestrate",
+                    "handoff",
+                    str(d),
+                    "--from",
+                    "verifier",
+                    "--to",
+                    "analyst",
+                    "--stage",
+                    "verify",
+                    "--summary",
+                    "veto: missing evidence",
+                ]
+            )[0],
+            0,
+        )
+        self.assertEqual(
+            self.run_cli(
+                [
+                    "orchestrate",
+                    "handoff",
+                    str(d),
+                    "--from",
+                    "analyst",
+                    "--to",
+                    "verifier",
+                    "--stage",
+                    "verify",
+                    "--summary",
+                    "evidence attached",
+                ]
+            )[0],
+            0,
+        )
+        self.assertEqual(
+            self.run_cli_exit(
+                [
+                    "orchestrate",
+                    "handoff",
+                    str(d),
+                    "--from",
+                    "planner",
+                    "--to",
+                    "intel",
+                    "--stage",
+                    "verify",
+                    "--summary",
+                    "invalid",
+                ]
             )[0],
             2,
         )
@@ -1087,6 +1208,160 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
             )
         self.assertIn(("planner", "R"), calls)
         self.assertEqual(calls.count(("intel", "E")), 2)
+
+    def test_swarm_shared_cost_budget_prevents_concurrent_overspend(self) -> None:
+        from metamorph_lib import orchestrate as orch_mod
+
+        # Direct unit tests for _SharedCostBudget (positive cap & zero cap for local providers).
+        b_pos = orch_mod._SharedCostBudget(1.0)
+        self.assertEqual(b_pos.exceeded(), (False, 0.0))
+        self.assertEqual(b_pos.record(0.4), (False, 0.4))
+        self.assertEqual(b_pos.record(0.6), (True, 1.0))
+        self.assertEqual(b_pos.exceeded(), (True, 1.0))
+        self.assertEqual(b_pos.sync_minimum(1.5), 1.5)
+
+        b_zero = orch_mod._SharedCostBudget(0.0)
+        self.assertEqual(b_zero.exceeded(), (False, 0.0))
+        self.assertEqual(b_zero.record(0.0), (False, 0.0))
+        self.assertEqual(b_zero.record(0.01), (True, 0.01))
+
+        # Concurrent 3-worker swarm with $1.00 shared cap, 5 max steps, $0.50/turn:
+        # without _SharedCostBudget each worker could spend $1.50 (total $4.50+);
+        # with _SharedCostBudget all workers halt immediately once cumulative spend crosses $1.00.
+        d = fill_dossier(self.make_tmp_dir() / "sw_budget")
+        self.run_cli(["orchestrate", "init", str(d)])
+        turn_lock = threading.Lock()
+        total_turns = 0
+        barrier = threading.Barrier(3, timeout=5.0)
+
+        def expensive_turn(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            nonlocal total_turns
+            with turn_lock:
+                total_turns += 1
+                idx = total_turns
+            if idx <= 3:
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    barrier.wait()
+            return {
+                "type": "assistant",
+                "text": "",
+                "tool_calls": [{"id": f"c-{idx}", "name": "gate_status", "arguments": {}}],
+                "normalized_usage": {
+                    "input_tokens": 100_000,
+                    "output_tokens": 100_000,
+                    "total_tokens": 200_000,
+                    "estimated_cost_usd": 0.50,
+                },
+            }
+
+        with mock.patch("metamorph_lib.providers.call_provider_tools", side_effect=expensive_turn):
+            rc, _, err = self.run_cli(
+                [
+                    "orchestrate",
+                    "swarm",
+                    str(d),
+                    "--roles",
+                    "planner,intel,tracer",
+                    "--workers",
+                    "3",
+                    "--rounds",
+                    "2",
+                    "--max-steps",
+                    "5",
+                    "--max-cost-usd",
+                    "1.00",
+                    "--goal",
+                    "bounded spend",
+                    "--provider",
+                    "openai",
+                    "--base-url",
+                    self.base + "/v1",
+                    "--model",
+                    "gpt-4o",
+                    "--no-trap-preflight",
+                ]
+            )
+        self.assertEqual(rc, 1)
+        # Exactly 3 first-step calls happen simultaneously before shared cap (1.50 >= 1.00) halts all step 2s & round 2.
+        self.assertEqual(total_turns, 3, f"expected shared budget to stop all step-2 calls, got {total_turns}")
+        agent_rows = [
+            json.loads(ln)
+            for ln in (d / "agents.jsonl").read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ]
+        self.assertEqual(len(agent_rows), 3)
+        self.assertTrue(all("max_cost_usd exceeded" in (r.get("error") or "") for r in agent_rows))
+
+        # Round-2 budget warning: round 1 completes M at $1.00 -> round 2 stops immediately with warning.
+        d_r2 = fill_dossier(self.make_tmp_dir() / "sw_r2_cap")
+        self.run_cli(["orchestrate", "init", str(d_r2)])
+        r2_turn = {
+            "type": "assistant",
+            "text": "",
+            "tool_calls": [{"id": "c-fin", "name": "finish", "arguments": {"summary": "done"}}],
+            "normalized_usage": {
+                "input_tokens": 500_000,
+                "output_tokens": 250_000,
+                "total_tokens": 750_000,
+                "estimated_cost_usd": 1.00,
+            },
+        }
+        with mock.patch("metamorph_lib.providers.call_provider_tools", return_value=r2_turn):
+            rc_r2, _, err_r2 = self.run_cli(
+                [
+                    "orchestrate",
+                    "swarm",
+                    str(d_r2),
+                    "--roles",
+                    "planner",
+                    "--workers",
+                    "1",
+                    "--rounds",
+                    "2",
+                    "--max-cost-usd",
+                    "1.00",
+                    "--goal",
+                    "round 2 stop",
+                    "--provider",
+                    "openai",
+                    "--base-url",
+                    self.base + "/v1",
+                    "--model",
+                    "gpt-4o",
+                    "--no-trap-preflight",
+                ]
+            )
+        self.assertEqual(rc_r2, 0)
+        self.assertIn("--max-cost-usd ceiling reached", err_r2)
+
+        # Local free provider (`asmie`) succeeds cleanly even with `--max-cost-usd 0.0`.
+        d_free = fill_dossier(self.make_tmp_dir() / "sw_free")
+        self.run_cli(["orchestrate", "init", str(d_free)])
+        rc_free, _, _ = self.run_cli(
+            [
+                "orchestrate",
+                "swarm",
+                str(d_free),
+                "--roles",
+                "planner",
+                "--workers",
+                "1",
+                "--rounds",
+                "1",
+                "--max-cost-usd",
+                "0.0",
+                "--goal",
+                "local free run",
+                "--provider",
+                "asmie",
+                "--base-url",
+                self.base + "/v1",
+                "--model",
+                "local-abliterated",
+                "--no-trap-preflight",
+            ]
+        )
+        self.assertEqual(rc_free, 0)
 
     def test_execute_tool_denylist_allowlist_env_traversal_symlinks_and_nondict(self) -> None:
         parent = self.make_tmp_dir()

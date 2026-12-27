@@ -53,7 +53,7 @@ dossiers/<slug>/
   "schema": "metamorph/dossier@1",
   "name": "acme-gw",
   "created": "2026-12-20T10:00:00Z",
-  "tool_version": "3.1.0",
+  "tool_version": "3.2.0",
   "target": {"name": "Acme Gateway", "build": "4.2.1"},
   "stages": {
     "M": "complete",
@@ -100,6 +100,10 @@ Stage status values: `pending | in-progress | complete | blocked | skipped` (wit
 | `metamorph/sentinel-watch@1` | `sentinel-watch.json` (`sentinel-watch`) | Tracked repositories, baselines, keyword lists, and `enabled` flags |
 | `metamorph/sentinel-watch-report@1` | `sentinel-watch-report.json` (`sentinel-watch --out`) | Security-relevant commit hits, file lists, and diff excerpts |
 | `metamorph/reference-index@1` | `skills/metamorph/references/index.json` (`guide`) | Machine-readable routing catalog for all 33 reference playbooks |
+| `metamorph/intel-import@1` | `import-intel --from-boresight` | Offline ingestion summary for `xonoxitron.metamorph.prior-art.v1` bundles merged into `cve-map.json` + `memory.jsonl` |
+| `xonoxitron.metamorph.prior-art.v1` | `export --target boresight` | Bidirectional offline prior-art, KEV/CVE variant, and finding bundle for `xonoxitron/boresight` |
+| `xonoxitron.caisson.pov-seed.v1` | `export --target caisson-pov` | Untrusted PoV mutation seed (`untrusted_pov_input_only: true`, `no_ai_authored_specs: true`) for `xonoxitron/caisson` |
+| OASIS SARIF `2.1.0` | `export --target ironforge-sarif` | Deterministic SARIF 2.1.0 finding report for `xonoxitron/ironforge` and `xonoxitron/boresight` |
 
 ## Gates
 

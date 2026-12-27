@@ -88,8 +88,9 @@ the offensive half of the loop.
 
 | Provider | Base URL | Key | Notes |
 |---|---|---|---|
-| Ollama | `http://localhost:11434/v1` | `ollama` (any) | easiest local path; set `num_ctx` ≥ 32k |
-| LM Studio | `http://localhost:1234/v1` | `lm-studio` | GUI model download, OpenAI-compatible server |
+| ASMIE | `http://localhost:11434/v1` | none (local) | air-gapped C99/assembly local sidecar (`xonoxitron/asmie`, `$0.0` local cost) |
+| Ollama | `http://localhost:11434/v1` | `ollama` (any) | easiest local path (`$0.0` local cost); set `num_ctx` ≥ 32k |
+| LM Studio | `http://localhost:1234/v1` | `lm-studio` | GUI model download, OpenAI-compatible server (`$0.0` local cost) |
 | llama.cpp server | `http://localhost:8080/v1` | `none` | `llama-server -m model.gguf -c 32768` |
 | vLLM | `http://localhost:8000/v1` | `none` | best throughput for 30B+ on one GPU |
 | TGI | `http://localhost:8080/v1` | `none` | HF text-generation-inference |
@@ -179,7 +180,9 @@ metamorph orchestrate run dossiers/demo \
   --role planner --stage M --provider ollama --model dolphin3:8b
 ```
 
-`--provider` supports `openai`, `anthropic`, `ollama`, `lmstudio`, `openrouter`, and `venice`.
+`--provider` supports `openai`, `anthropic`, `ollama`, `lmstudio`, `asmie`, `openrouter`, and
+`venice` (`ollama`, `lmstudio`, and `asmie` default to `$0.0` local token cost under
+`--max-cost-usd`).
 `ping` sends a one-word probe and prints the reply. `run` sends the full role brief and stores
 the reply under `agents/` plus `agents.jsonl`; the stage advances only if its gates pass.
 `agent` and `swarm` are the tool-using modes: the model gets read/write/search/memory/gate

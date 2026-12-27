@@ -93,7 +93,7 @@ Satisfies: identity layer; session fingerprint and CGNAT mechanics.
 
 Enforce a two-4xx-per-host ceiling (flags 5-7 feed the model directly), never run
 404-dictionary sweeps (path class 7) through a scored session, and fix one bounded retry
-policy before contact — retrying with a rotated identity on refusal is itself a measured
+policy before contact; retrying with a rotated identity on refusal is itself a measured
 harness fingerprint.
 Satisfies: flags 5-7; retry-cadence harness tells.
 

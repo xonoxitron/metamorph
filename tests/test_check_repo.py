@@ -349,7 +349,7 @@ class CheckRepoTests(unittest.TestCase):
             '  version: "1.2.2"\n', encoding="utf-8"
         )
         (root / "CHANGELOG.md").write_text("## [1.2.3]\n", encoding="utf-8")
-        (root / "README.md").write_text("version-1.2.3-black.svg\n", encoding="utf-8")
+        (root / "README.md").write_text("version-v1.2.3-black.svg\n", encoding="utf-8")
         errs = cr.check_versions(root)
         self.assertTrue(any("version mismatch" in e for e in errs))
 
@@ -365,7 +365,7 @@ class CheckRepoTests(unittest.TestCase):
         errs_pyp = cr.check_versions(root)
         self.assertTrue(any("version mismatch" in e and "pyproject" in e for e in errs_pyp))
 
-        # Also catches metamorph_lib/cli.py version drift when present.
+        # Also catches metamorph_lib/cli.py, llms.txt, toy-lab, and dossier-format.md drift.
         (root / "pyproject.toml").write_text('version = "1.2.3"\n', encoding="utf-8")
         lib_cli = root / "skills" / "metamorph" / "scripts" / "metamorph_lib" / "cli.py"
         lib_cli.write_text('VERSION = "1.2.0"\n', encoding="utf-8")
@@ -373,7 +373,45 @@ class CheckRepoTests(unittest.TestCase):
         self.assertTrue(any("version mismatch" in e and "lib_cli" in e for e in errs_cli))
 
         lib_cli.write_text('VERSION = "1.2.3"\n', encoding="utf-8")
+        (root / "llms.txt").write_text("# METAMORPH\nVersion: 1.2.0\n", encoding="utf-8")
+        self.assertTrue(any("llms" in e for e in cr.check_versions(root)))
+        (root / "llms.txt").write_text("# METAMORPH\nVersion: 1.2.3\n", encoding="utf-8")
+
+        toy = root / "examples" / "toy-lab" / "dossier"
+        (toy / "disclosure").mkdir(parents=True)
+        (toy / "dossier.json").write_text('{"tool_version": "1.2.3"}\n', encoding="utf-8")
+        (toy / "disclosure" / "advisory.md").write_text("metamorph `1.2.3`\n", encoding="utf-8")
+        (root / "docs").mkdir()
+        (root / "docs" / "dossier-format.md").write_text('  "tool_version": "1.2.3"\n', encoding="utf-8")
         self.assertEqual(cr.check_versions(root), [])
+
+    def test_check_no_dashes_and_workflow_sha_pins(self) -> None:
+        root = self._tmp()
+        (root / "clean.md").write_text("ASCII - hyphen only\n", encoding="utf-8")
+        (root / "bin.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00" + "\u2014".encode("utf-8"))
+        self.assertEqual(cr.check_no_dashes(root), [])
+
+        (root / "bad.md").write_text("em " + "\u2014" + " and en " + "\u2013" + "\n", encoding="utf-8")
+        dash_errs = cr.check_no_dashes(root)
+        self.assertTrue(any("bad.md" in e and "em=1" in e and "en=1" in e for e in dash_errs))
+
+        wf = root / ".github" / "workflows"
+        wf.mkdir(parents=True)
+        (wf / "ci.yml").write_text(
+            "jobs:\n  t:\n    steps:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
+            "      - uses: ./local-action\n"
+            "      - uses: docker://alpine:3.20\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(cr.check_workflow_sha_pins(root), [])
+
+        (wf / "bad.yml").write_text(
+            "jobs:\n  t:\n    steps:\n      - uses: actions/checkout@v4\n",
+            encoding="utf-8",
+        )
+        pin_errs = cr.check_workflow_sha_pins(root)
+        self.assertTrue(any("bad.yml" in e and "actions/checkout@v4" in e for e in pin_errs))
 
 
 if __name__ == "__main__":

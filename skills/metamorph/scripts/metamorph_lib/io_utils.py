@@ -1806,6 +1806,8 @@ class OriginHttpPool:
     ) -> tuple[int, str, dict[str, str], bytes]:
         """Send an HTTP(S) request reusing DNS-pinned pooled connections per origin."""
         req_headers = dict(headers or {})
+        if not any(k.lower() == "user-agent" for k in req_headers):
+            req_headers["User-Agent"] = config.UA
         if not any(k.lower() == "accept-encoding" for k in req_headers):
             req_headers["Accept-Encoding"] = "gzip"
         if not any(k.lower() == "connection" for k in req_headers):

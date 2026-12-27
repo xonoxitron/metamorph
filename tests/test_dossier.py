@@ -11,7 +11,7 @@ import unittest
 from typing import Any
 from unittest import mock
 
-from _helpers import _HermeticTestCase, fill_dossier, mm
+from _helpers import REPO, _HermeticTestCase, fill_dossier, mm
 
 
 class InitValidateTests(_HermeticTestCase):
@@ -1057,6 +1057,131 @@ class NoveltyParseTests(_HermeticTestCase):
         rows, sources = mm.parse_novelty_log(text)
         self.assertEqual(rows, 2)
         self.assertEqual(sources, {"nvd", "osv", "ghsa"})
+
+
+class ExportTests(_HermeticTestCase):
+    def test_export_all_three_targets_on_toylab_and_filled_dossier_roundtrip(self) -> None:
+        tmp = self.make_tmp_dir()
+        toy_dossier = REPO / "examples" / "toy-lab" / "dossier"
+
+        # 1. ironforge-sarif on worked toy-lab dossier (checks sink file:line morphd.c:40 and CVSS 4.0)
+        sarif_out = tmp / "toy.sarif"
+        rc_s, out_s, _ = self.run_cli(
+            ["export", str(toy_dossier), "--target", "ironforge-sarif", "--out", str(sarif_out)]
+        )
+        self.assertEqual(rc_s, 0)
+        self.assertIn("exported ironforge-sarif", out_s)
+        sarif = json.loads(sarif_out.read_text(encoding="utf-8"))
+        self.assertEqual(sarif["version"], "2.1.0")
+        run0 = sarif["runs"][0]
+        self.assertEqual(run0["tool"]["driver"]["name"], "METAMORPH")
+        self.assertEqual(run0["tool"]["driver"]["version"], mm.VERSION)
+        res0 = run0["results"][0]
+        self.assertEqual(res0["ruleId"], "CVE-2026-0001")
+        self.assertEqual(res0["level"], "error")
+        loc0 = res0["locations"][0]["physicalLocation"]
+        self.assertEqual(loc0["artifactLocation"]["uri"], "morphd.c")
+        self.assertEqual(loc0["region"]["startLine"], 40)
+        self.assertIn("CWE-121", res0["properties"]["cweIds"])
+
+        # 2. caisson-pov on worked toy-lab dossier (untrusted PoV seed respecting NO_AI_AUTHORED_SPECS)
+        rc_c, out_c, _ = self.run_cli(
+            ["export", str(toy_dossier), "--target", "caisson-pov", "--json"]
+        )
+        self.assertEqual(rc_c, 0)
+        pov = json.loads(out_c)
+        self.assertEqual(pov["schema"], "xonoxitron.caisson.pov-seed.v1")
+        self.assertTrue(pov["untrusted_pov_input_only"])
+        self.assertTrue(pov["no_ai_authored_specs"])
+        self.assertEqual(pov["cve_id"], "CVE-2026-0001")
+        self.assertEqual(pov["disclosure_date"], "2026-12-20")
+        self.assertTrue(pov["target_purl"].startswith("pkg:"))
+        self.assertIn("CWE-121", pov["cwe_ids"])
+        self.assertIn("90-regression/run.sh", pov["regression_driver"])
+        self.assertIn("mitigation-bypass:NX", pov["h1_bypass_mutations"])
+        self.assertEqual(pov["suggested_max_input_bytes"], 65536)
+
+        # 3. boresight export + round-trip back into another dossier via import-intel!
+        d = fill_dossier(tmp / "src_dos")
+        mm.append_memory(d, "prior-art", "H1#777 similar boundary overflow", source="test")
+        mm.append_memory(d, "bypass", "bypassed header check", source="test")
+        mm.append_memory(d, "note", "", source="test")
+        bs_out = tmp / "mm-export.json"
+        rc_b, out_b, _ = self.run_cli(
+            ["export", str(d), "--target", "boresight", "--out", str(bs_out), "--json"]
+        )
+        self.assertEqual(rc_b, 0)
+        bs_payload = json.loads(out_b)
+        self.assertEqual(bs_payload["schema"], "xonoxitron.metamorph.prior-art.v1")
+        self.assertEqual(bs_payload["source_engine"], f"metamorph/{mm.VERSION}")
+        self.assertTrue(bs_payload["offline"])
+        self.assertEqual(len(bs_payload["kev_and_cve_variants"]), 2)
+        self.assertEqual(len(bs_payload["prior_art_reports"]), 1)
+        self.assertEqual(len(bs_payload["defense_bypass_precedents"]), 1)
+        self.assertEqual(len(bs_payload["findings"]), 1)
+        self.assertEqual(len(bs_payload["often_chained_with"]), 2)
+
+        # Round-trip import into a freshly initialized dossier passes Stage E intel gate!
+        d_dst = tmp / "dst_dos"
+        self.assertEqual(self.run_cli(["init", str(d_dst), "--name", "roundtrip"])[0], 0)
+        rc_rt, out_rt, _ = self.run_cli(
+            ["import-intel", str(d_dst), "--from-boresight", str(bs_out), "--json"]
+        )
+        self.assertEqual(rc_rt, 0)
+        self.assertEqual(json.loads(out_rt)["cve_matches_added"], 2)
+        self.assertTrue({r["gate"]: r["ok"] for r in mm.check_dossier(d_dst, strict=False)}["intel"])
+
+        # Also verify caisson-pov picks up bypass entries from memory.jsonl.
+        pov_d = mm.export_dossier(d, "caisson-pov")
+        self.assertIn("bypassed header check", pov_d["h1_bypass_mutations"])
+
+    def test_export_fallbacks_severity_bands_and_errors(self) -> None:
+        tmp = self.make_tmp_dir()
+        d = tmp / "minimal"
+        self.run_cli(["init", str(d), "--name", "min-case"])
+
+        # Scaffolded dossier (no real CVE, no purl, no root-cause sink) falls back gracefully.
+        pov_min = mm.export_dossier(d, "caisson-pov")
+        self.assertTrue(pov_min["cve_id"].startswith("UNASSIGNED-"))
+        self.assertTrue(pov_min["target_purl"].startswith("pkg:generic/"))
+        self.assertEqual(pov_min["root_cause"], "min-case (min-case)")
+
+        # MEDIUM and LOW SARIF levels map to warning and note.
+        for sev, score, expected_level in (("MEDIUM", 5.5, "warning"), ("LOW", 2.1, "note")):
+            cve_obj = {
+                "dataType": "CVE_RECORD",
+                "dataVersion": "5.1",
+                "cveMetadata": {"cveId": "CVE-2026-12345"},
+                "containers": {
+                    "cna": {
+                        "title": "Sample bug",
+                        "descriptions": [{"lang": "en", "value": "Detailed description"}],
+                        "affected": [{"vendor": "V", "product": "P"}],
+                        "metrics": [
+                            {
+                                "cvssV4_0": {
+                                    "baseScore": score,
+                                    "baseSeverity": sev,
+                                    "vectorString": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N",
+                                }
+                            }
+                        ],
+                    }
+                },
+            }
+            (d / "cve-request.json").write_text(json.dumps(cve_obj), encoding="utf-8")
+            sarif = mm.export_dossier(d, "ironforge-sarif")
+            self.assertEqual(sarif["runs"][0]["results"][0]["level"], expected_level)
+
+        # Error handling: non-dossier, invalid target, empty --out.
+        self.assertEqual(
+            self.run_cli_exit(["export", str(tmp / "no-dossier"), "--target", "boresight"])[0], 2
+        )
+        self.assertEqual(
+            self.run_cli_exit(["export", str(d), "--target", "boresight", "--out", "   "])[0], 2
+        )
+        with self.assertRaises(ValueError):
+            mm.export_dossier(d, "invalid-target")
 
 
 if __name__ == "__main__":

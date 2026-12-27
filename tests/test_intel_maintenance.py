@@ -250,6 +250,179 @@ class QueryAndKevTests(_HermeticTestCase):
             self.assertEqual(self.run_cli(["kev", "--vendor", "ivanti"])[0], 0)
 
 
+class ImportIntelTests(_HermeticTestCase):
+    @staticmethod
+    def _sample_boresight_bundle(with_variants: bool = True) -> dict[str, Any]:
+        return {
+            "schema": "xonoxitron.metamorph.prior-art.v1",
+            "source_engine": "boresight/0.6.0",
+            "offline": True,
+            "generated_at": "2026-12-27T12:00:00Z",
+            "target": "Acme Gateway",
+            "scenario": "SSRF in webhook renderer reaching IMDSv1",
+            "vuln_class": "SSRF",
+            "prior_art_reports": [
+                {
+                    "report_id": 1001,
+                    "program": "acme",
+                    "severity": "high",
+                    "bounty_usd": 5000,
+                    "rrf_score": 0.031,
+                    "title": "Webhook preview SSRF to cloud metadata",
+                },
+                "ignored-non-dict",
+                {"report_id": 1002, "title": ""},
+            ],
+            "kev_and_cve_variants": (
+                [
+                    {
+                        "technology": "acme-gw",
+                        "cve_id": "CVE-2025-41001",
+                        "name": "Acme Gateway SSRF",
+                        "severity": "critical",
+                        "cvss": 9.8,
+                        "kev": True,
+                        "epss_percent": 92.4,
+                        "version_fit": "<= 4.2.1",
+                        "has_check": True,
+                    },
+                    {
+                        "technology": "acme-gw",
+                        "cve_id": "CVE-2025-41001",  # duplicate -> deduplicated
+                        "name": "Duplicate entry",
+                        "kev": True,
+                    },
+                    {
+                        "technology": "acme-gw",
+                        "cve_id": "CVE-2025-41002",
+                        "name": "Secondary variant",
+                        "severity": "high",
+                        "cvss": 7.5,
+                        "kev": False,
+                    },
+                    "ignored-non-dict",
+                    {"technology": "acme-gw", "cve_id": "NOT-A-CVE", "kev": False},
+                ]
+                if with_variants
+                else []
+            ),
+            "defense_bypass_precedents": [
+                {
+                    "report_id": 2001,
+                    "program": "acme",
+                    "got_past": ["WAF", "IP-allowlist"],
+                    "title": "DNS rebinding bypasses webhook SSRF check",
+                },
+                "ignored-non-dict",
+                {"report_id": 2002, "title": ""},
+            ],
+            "often_chained_with": [],
+            "lateral_references": {},
+        }
+
+    def test_import_intel_from_boresight_populates_stage_e_and_r_and_deduplicates(self) -> None:
+        tmp = self.make_tmp_dir()
+        d = tmp / "dos"
+        self.assertEqual(self.run_cli(["init", str(d), "--name", "acme-ssrf"])[0], 0)
+        bs_file = tmp / "boresight.json"
+        bs_file.write_text(json.dumps(self._sample_boresight_bundle()), encoding="utf-8")
+
+        rc, out, _ = self.run_cli(["import-intel", str(d), "--from-boresight", str(bs_file), "--json"])
+        self.assertEqual(rc, 0)
+        rep = json.loads(out)
+        self.assertEqual(rep["schema"], "metamorph/intel-import@1")
+        self.assertEqual(rep["cve_matches_added"], 2)
+        self.assertEqual(rep["cve_matches_total"], 2)
+        self.assertEqual(rep["kev_matches"], 1)
+        self.assertEqual(rep["prior_art_logged"], 1)
+        self.assertEqual(rep["bypasses_logged"], 1)
+
+        # Stage E intel gate now passes automatically without hitting the internet!
+        by_gate = {r["gate"]: r["ok"] for r in mm.check_dossier(d, strict=False)}
+        self.assertTrue(by_gate["intel"])
+        cmap = json.loads((d / "cve-map.json").read_text(encoding="utf-8"))
+        self.assertTrue(cmap["kev_sweep"]["checked"])
+        self.assertEqual(cmap["kev_sweep"]["matches"], ["CVE-2025-41001"])
+
+        mem_rows = [
+            json.loads(ln)
+            for ln in (d / "memory.jsonl").read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ]
+        self.assertTrue(any(r["kind"] == "prior-art" and "H1#1001" in r["text"] for r in mem_rows))
+        self.assertTrue(any(r["kind"] == "bypass" and "H1#2001" in r["text"] for r in mem_rows))
+
+        # Re-importing the same bundle deduplicates CVEs cleanly and covers text output.
+        rc2, out2, _ = self.run_cli(["import-intel", str(d), "--from-boresight", str(bs_file)])
+        self.assertEqual(rc2, 0)
+        self.assertIn("+0 CVE(s) (total 2, KEV 1)", out2)
+
+    def test_import_intel_empty_variants_records_no_match_and_rejects_bad_inputs(self) -> None:
+        from _helpers import _can_create_symlink
+
+        tmp = self.make_tmp_dir()
+        d = tmp / "empty_var"
+        self.run_cli(["init", str(d), "--name", "empty-var"])
+        empty_bs = tmp / "empty.json"
+        empty_bs.write_text(json.dumps(self._sample_boresight_bundle(with_variants=False)), encoding="utf-8")
+        rc, _, _ = self.run_cli(["import-intel", str(d), "--from-boresight", str(empty_bs)])
+        self.assertEqual(rc, 0)
+        by_gate = {r["gate"]: r["ok"] for r in mm.check_dossier(d, strict=False)}
+        self.assertTrue(by_gate["intel"])
+
+        # Fail-closed error cases (exit 2).
+        self.assertEqual(
+            self.run_cli_exit(["import-intel", str(tmp / "not-a-dossier"), "--from-boresight", str(empty_bs)])[0],
+            2,
+        )
+        self.assertEqual(
+            self.run_cli_exit(["import-intel", str(d), "--from-boresight", str(tmp / "missing.json")])[0],
+            2,
+        )
+        if _can_create_symlink():
+            sym = tmp / "sym.json"
+            os.symlink(empty_bs, sym)
+            self.assertEqual(
+                self.run_cli_exit(["import-intel", str(d), "--from-boresight", str(sym)])[0],
+                2,
+            )
+
+        bad_cases: list[tuple[str, str]] = [
+            ("bad-json", "{broken"),
+            ("non-obj", "[1, 2]"),
+            ("wrong-schema", json.dumps({"schema": "other.v1"})),
+            ("missing-target", json.dumps({"schema": "xonoxitron.metamorph.prior-art.v1", "target": "", "scenario": "s", "vuln_class": "v"})),
+            (
+                "bad-lists",
+                json.dumps(
+                    {
+                        "schema": "xonoxitron.metamorph.prior-art.v1",
+                        "target": "t",
+                        "scenario": "s",
+                        "vuln_class": "v",
+                        "kev_and_cve_variants": "not-list",
+                        "prior_art_reports": [],
+                        "defense_bypass_precedents": [],
+                    }
+                ),
+            ),
+        ]
+        for name, raw in bad_cases:
+            with self.subTest(case=name):
+                p = tmp / f"{name}.json"
+                p.write_text(raw, encoding="utf-8")
+                self.assertEqual(
+                    self.run_cli_exit(["import-intel", str(d), "--from-boresight", str(p)])[0],
+                    2,
+                )
+
+        with mock.patch("metamorph_lib.io_utils.read_bounded_bytes", return_value=(b"{}", True)):
+            self.assertEqual(
+                self.run_cli_exit(["import-intel", str(d), "--from-boresight", str(empty_bs)])[0],
+                2,
+            )
+
+
 class VariantTests(_HermeticTestCase):
     def test_find_variants_literal_regex_single_file_and_ancestor_build_dir(self) -> None:
         tmp = self.make_tmp_dir()

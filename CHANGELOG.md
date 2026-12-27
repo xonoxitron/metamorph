@@ -5,6 +5,61 @@ SemVer.
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-27
+
+### Added
+
+- **Unified 7-Tool `xonoxitron` Sovereign Suite Interoperability (0 external runtime deps):**
+  - Added `--provider asmie` (`config.PROVIDERS["asmie"]`, OpenAI-compatible air-gapped local
+    sidecar on `http://localhost:11434/v1` with `ASMIE_API_KEY` / `ASMIE_MODEL` /
+    `ASMIE_BASE_URL` env support and `$0.0` local token cost).
+  - Added `metamorph import-intel <dir> --from-boresight <FILE> [--json]` ingesting offline
+    `xonoxitron.metamorph.prior-art.v1` JSON bundles from `BORESIGHT` into Stage E/R
+    (`cve-map.json` with deduplicated CVE/KEV matches + `kev_sweep.checked = true`, and
+    `memory.jsonl` `prior-art` / `bypass` entries).
+  - Added `metamorph export <dir> --target boresight|caisson-pov|ironforge-sarif [--out PATH] [--json]`
+    emitting round-trip `xonoxitron.metamorph.prior-art.v1` JSON for `BORESIGHT`, untrusted
+    `xonoxitron.caisson.pov-seed.v1` PoV mutation seeds for `CAISSON`
+    (`untrusted_pov_input_only: true`, strictly respecting `NO_AI_AUTHORED_SPECS`), and
+    deterministic OASIS SARIF 2.1.0 for `IRONFORGE`.
+- **Governance, Packaging & Supply-Chain Hardening:**
+  - Added root [`llms.txt`](llms.txt) (`llmstxt.org`) documenting the 9-stage loop, 16 strict
+    gates, 33 CLI commands, 33 playbooks, and the Unified 7-Tool `xonoxitron` Suite Ecosystem.
+  - Added PEP 561 type marker `skills/metamorph/scripts/metamorph_lib/py.typed` (verified in
+    wheel venv and `--target` CI smoke tests) and `.github/CODEOWNERS` (`* @xonoxitron`).
+  - Added Node-24 40-char SHA-pinned SLSA `actions/attest-build-provenance` step to
+    `.github/workflows/release.yml` over wheels, sdist, skill tarball, and `SHA256SUMS.txt`.
+  - Expanded `tests/check_repo.py` with `check_no_dashes` (0 `U+2014` em-dashes / 0 `U+2013`
+    en-dashes), `check_workflow_sha_pins` (100% 40-char SHA pins on `.github/workflows/*.yml`),
+    required governance assets (`llms.txt`, `py.typed`, `.github/CODEOWNERS`), and 11-surface
+    version parity (`metamorph.py`, `config.py`, `cli.py`, `SKILL.md`, `CHANGELOG.md`,
+    `README.md`, `pyproject.toml`, `llms.txt`, `examples/toy-lab/dossier/dossier.json`,
+    `examples/toy-lab/dossier/disclosure/advisory.md`, `docs/dossier-format.md`).
+
+### Fixed
+
+- **`orchestrate prompt` & `orchestrate handoff` verifier stage crash:** Allowed `--stage verify`
+  for veto roles (`verifier`) in `_orch_prompt` and `_orch_handoff` (previously crashed with
+  `exit 2: unknown stage: verify` after `orchestrate claim --role verifier --stage verify`).
+- **Concurrent `orchestrate swarm --max-cost-usd` overspend race:** Added thread-safe
+  `_SharedCostBudget` shared across all concurrent `ThreadPoolExecutor` workers in `_orch_swarm`
+  and checked before every LLM turn in `agent_loop`, preventing `N x max_cost_usd` overspend.
+- **Missing default `User-Agent` on pooled HTTP requests:** Injected default
+  `User-Agent: config.UA` inside `OriginHttpPool.request()` when absent (matching
+  `http_request()` so pooled `agent`/`swarm` provider POSTs are not rejected by WAFs).
+- **Local free provider billing bug:** Priced local zero-cost providers (`ollama`, `lmstudio`,
+  `asmie`) at `$0.0 / $0.0` per 1M tokens in `providers.normalize_usage()` under
+  `--max-cost-usd` (still overridable via `METAMORPH_*_COST_PER_M`), instead of falling back to
+  `$1.00 / $3.00`.
+- **PoW micro-optimization:** Removed redundant double `sha256(...).digest()` calls inside
+  `stealth._pow_mine_range()` when the first byte is zero.
+- **Documentation & hygiene fixes:** Removed invalid `"NONE"` `baseSeverity` from
+  `docs/migration-v3.md`, updated `docs/sentinel-watch.md` workflow example to Node-24 40-char
+  SHA-pinned Actions, populated the Apache-2.0 Appendix copyright line in `LICENSE` (keeping
+  lines 1-188 verbatim Apache-2.0), added direct advisory link in `SECURITY.md`, stripped all
+  stray `U+2014` em-dashes and `U+2013` en-dashes across tracked files, and synchronized
+  `skills/metamorph/references/index.json` word counts (`33/33` exact parity).
+
 ## [3.1.0] - 2026-12-24
 
 ### Security

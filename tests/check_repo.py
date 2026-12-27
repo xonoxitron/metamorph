@@ -626,7 +626,7 @@ def check_versions(root: Path = ROOT, cache: _RepoCache | None = None) -> list[s
         (
             "readme",
             root / "README.md",
-            r"version-([0-9]+\.[0-9]+\.[0-9]+)-black\.svg",
+            r"version-v?([0-9]+\.[0-9]+\.[0-9]+)-black\.svg",
             0,
         ),
     ]
@@ -648,6 +648,24 @@ def check_versions(root: Path = ROOT, cache: _RepoCache | None = None) -> list[s
     pyproject_path = root / "pyproject.toml"
     if pyproject_path.is_file():
         sources.append(("pyproject", pyproject_path, r'^version = "([0-9]+\.[0-9]+\.[0-9]+)"', re.M))
+    llms_path = root / "llms.txt"
+    if llms_path.is_file():
+        sources.append(("llms", llms_path, r"^Version:\s*([0-9]+\.[0-9]+\.[0-9]+)", re.M))
+    toy_dossier_path = root / "examples" / "toy-lab" / "dossier" / "dossier.json"
+    if toy_dossier_path.is_file():
+        sources.append(
+            ("toy_dossier", toy_dossier_path, r'"tool_version"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+)"', 0)
+        )
+    toy_adv_path = root / "examples" / "toy-lab" / "dossier" / "disclosure" / "advisory.md"
+    if toy_adv_path.is_file():
+        sources.append(
+            ("toy_advisory", toy_adv_path, r"metamorph `([0-9]+\.[0-9]+\.[0-9]+)`", 0)
+        )
+    dossier_doc_path = root / "docs" / "dossier-format.md"
+    if dossier_doc_path.is_file():
+        sources.append(
+            ("dossier_doc", dossier_doc_path, r'"tool_version"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+)"', 0)
+        )
 
     versions: dict[str, str | None] = {}
     for label, path, pattern, flags in sources:
@@ -677,6 +695,9 @@ def _check_sh_syntax(sh_bin: str, sh_path: Path, root: Path) -> str | None:
 def check_assets(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
     required = [
         "DISCLAIMER.md",
+        "llms.txt",
+        ".github/CODEOWNERS",
+        "skills/metamorph/scripts/metamorph_lib/py.typed",
         "bootstrap.sh",
         "assets/banner.svg",
         "assets/logo.png",
@@ -882,6 +903,55 @@ def check_secrets(root: Path = ROOT, cache: _RepoCache | None = None) -> list[st
     return errs
 
 
+_WORKFLOW_USES_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)")
+_SHA_PIN_RE = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+
+
+def check_no_dashes(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
+    """Enforce zero U+2014 em-dashes and zero U+2013 en-dashes across tracked text files."""
+    errs: list[str] = []
+    em_dash = "\u2014"
+    en_dash = "\u2013"
+    for path in _get_files(root, cache):
+        is_bin = cache.is_binary(path) if cache is not None else _is_binary_file(path)
+        if is_bin:
+            continue
+        text = _read_cached_text(path, cache)
+        if text is None:
+            continue
+        em_cnt = text.count(em_dash)
+        en_cnt = text.count(en_dash)
+        if em_cnt or en_cnt:
+            rel = _rel(path, root)
+            errs.append(f"disallowed typographic dashes in {rel} (em={em_cnt}, en={en_cnt})")
+    return errs
+
+
+def check_workflow_sha_pins(root: Path = ROOT, cache: _RepoCache | None = None) -> list[str]:
+    """Ensure every external `uses:` action in .github/workflows/*.yml is pinned to a 40-char SHA."""
+    errs: list[str] = []
+    wf_dir = root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return errs
+    for path in sorted(wf_dir.glob("*.y*ml")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        text = _read_cached_text(path, cache)
+        if text is None:
+            continue
+        rel = _rel(path, root)
+        for line_no, line in enumerate(text.splitlines(), 1):
+            m = _WORKFLOW_USES_RE.match(line)
+            if not m:
+                continue
+            ref = m.group(1).strip("'\"")
+            if ref.startswith(("./", "docker://")):
+                continue
+            if not _SHA_PIN_RE.match(ref):
+                errs.append(f"unpinned GitHub Action in {rel}:{line_no}: {ref}")
+    return errs
+
+
 def run_all(root: Path = ROOT) -> list[str]:
     cache = _RepoCache(root)
     errs: list[str] = []
@@ -895,6 +965,8 @@ def run_all(root: Path = ROOT) -> list[str]:
     errs.extend(check_dossier_artifacts(root, cache))
     errs.extend(check_tables(root, cache))
     errs.extend(check_secrets(root, cache))
+    errs.extend(check_no_dashes(root, cache))
+    errs.extend(check_workflow_sha_pins(root, cache))
     return errs
 
 
@@ -906,7 +978,7 @@ def main(root: Path = ROOT) -> int:
         return 1
     print(
         "OK: skill structure, reference index, templates, JSON, links, versions, "
-        "assets, dossier artifacts, tables, secrets"
+        "assets, dossier artifacts, tables, secrets, dashes, workflow SHA pins"
     )
     return 0
 

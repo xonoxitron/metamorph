@@ -1662,43 +1662,40 @@ def _pow_mine_range(
             if full_bytes >= 2:
                 if full_bytes == 2 and mask == 0:
                     for sfx in slice_sfx:
-                        if not s256(full_pref + sfx).digest()[0]:
-                            dg = s256(full_pref + sfx).digest()
-                            if not dg[1]:
-                                attempt = cur + slice_sfx.index(sfx)
-                                return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+                        dg = s256(full_pref + sfx).digest()
+                        if not dg[0] and not dg[1]:
+                            attempt = cur + slice_sfx.index(sfx)
+                            return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
                 elif full_bytes == 2:
                     for sfx in slice_sfx:
-                        if not s256(full_pref + sfx).digest()[0]:
-                            dg = s256(full_pref + sfx).digest()
-                            if not dg[1] and not (dg[2] & mask):
-                                attempt = cur + slice_sfx.index(sfx)
-                                return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
-                else:
-                    for sfx in slice_sfx:
-                        if not s256(full_pref + sfx).digest()[0]:
-                            dg = s256(full_pref + sfx).digest()
-                            if (
-                                not dg[1]
-                                and dg.startswith(zero_prefix)
-                                and (mask == 0 or not (dg[full_bytes] & mask))
-                            ):
-                                attempt = cur + slice_sfx.index(sfx)
-                                return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
-            elif full_bytes == 1:
-                if mask == 0:
-                    for sfx in slice_sfx:
-                        if not s256(full_pref + sfx).digest()[0]:
-                            dg = s256(full_pref + sfx).digest()
+                        dg = s256(full_pref + sfx).digest()
+                        if not dg[0] and not dg[1] and not (dg[2] & mask):
                             attempt = cur + slice_sfx.index(sfx)
                             return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
                 else:
                     for sfx in slice_sfx:
-                        if not s256(full_pref + sfx).digest()[0]:
-                            dg = s256(full_pref + sfx).digest()
-                            if not (dg[1] & mask):
-                                attempt = cur + slice_sfx.index(sfx)
-                                return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+                        dg = s256(full_pref + sfx).digest()
+                        if (
+                            not dg[0]
+                            and not dg[1]
+                            and dg.startswith(zero_prefix)
+                            and (mask == 0 or not (dg[full_bytes] & mask))
+                        ):
+                            attempt = cur + slice_sfx.index(sfx)
+                            return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+            elif full_bytes == 1:
+                if mask == 0:
+                    for sfx in slice_sfx:
+                        dg = s256(full_pref + sfx).digest()
+                        if not dg[0]:
+                            attempt = cur + slice_sfx.index(sfx)
+                            return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
+                else:
+                    for sfx in slice_sfx:
+                        dg = s256(full_pref + sfx).digest()
+                        if not dg[0] and not (dg[1] & mask):
+                            attempt = cur + slice_sfx.index(sfx)
+                            return (prefix_b + sfx).decode("ascii"), dg.hex(), attempt - start + 1
             else:
                 for sfx in slice_sfx:
                     dg = s256(full_pref + sfx).digest()

@@ -194,8 +194,9 @@ operator-supplied command, logs prompt/stdout/stderr/exit/time, releases the lea
 advances only when the stage gates pass (auto-advance is enabled by default; pass
 `--no-advance` to leave stage state unchanged). A failed command or a stage whose artifacts
 do not pass leaves the campaign blocked. `run --provider <name>` calls a real endpoint instead
-of a command; supported providers are openai, anthropic, ollama, lmstudio, openrouter, and
-venice (prefer environment variables or `--api-key-file <path>` over the deprecated
+of a command; supported providers are openai, anthropic, ollama, lmstudio, asmie, openrouter,
+and venice (`ollama`, `lmstudio`, and `asmie` default to `$0.0` local cost under
+`--max-cost-usd`; prefer environment variables or `--api-key-file <path>` over the deprecated
 `--api-key` CLI flag so keys stay out of process listings). The reply is saved under
 `agents/<role>-<stage>-<stamp>-response.md` and recorded in `agents.jsonl`. Provider mode is
 one-shot: it reasons and returns text, but does not edit the dossier. Use `--cmd` or
@@ -206,9 +207,17 @@ gates, `trap_scan` (scope-locked to `target-map.json` origins), optional shell w
 `--allow-run`, and `finish`. Every step is recorded under `agents/`. `orchestrate swarm`
 runs those loops concurrently across roles with leases and `--rounds`, then applies a strict
 gate check. Both `agent` and `swarm` enforce per-role `budget_minutes` and optional
-`--max-cost-usd <amount>` spending caps, and treat `00-scope.md` as human-authored
-(protected from agent overwrites). The full protocol, including fan-out, verifier veto, and
-anti-patterns, is `references/multi-agent.md`.
+`--max-cost-usd <amount>` spending caps (shared atomically across concurrent swarm workers
+via `_SharedCostBudget`), and treat `00-scope.md` as human-authored
+(protected from agent overwrites). `orchestrate prompt` and `orchestrate handoff` also
+accept `--stage verify` for veto roles (`verifier`). The full protocol, including fan-out,
+verifier veto, and anti-patterns, is `references/multi-agent.md`.
+
+- **7-tool suite interoperability:** `import-intel <dir> --from-boresight <FILE>` ingests
+  offline `xonoxitron.metamorph.prior-art.v1` bundles from `BORESIGHT` into `cve-map.json`
+  and `memory.jsonl`; `export <dir> --target boresight|caisson-pov|ironforge-sarif [--out PATH]`
+  emits round-trip `BORESIGHT` JSON, untrusted `xonoxitron.caisson.pov-seed.v1` PoV seeds
+  for `CAISSON` (`NO_AI_AUTHORED_SPECS`), and OASIS SARIF 2.1.0 for `IRONFORGE`.
 
 Additional CLI capabilities and hardening flags:
 

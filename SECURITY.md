@@ -7,9 +7,10 @@ server, no service, and no weaponized payload.
 
 ## Reporting
 
-Report vulnerabilities in the CLI, templates, or scripts privately to the maintainer:
-open a GitHub private security advisory on this repository (Security → Advisories → New
-advisory), or contact the maintainer listed on the repository profile.
+Report vulnerabilities in the CLI, templates, or scripts privately to the maintainer
+(`@xonoxitron`): open a GitHub private security advisory at
+`https://github.com/xonoxitron/metamorph/security/advisories/new` (Security -> Advisories ->
+New advisory), or contact the maintainer listed on the repository profile.
 
 Include:
 

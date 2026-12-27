@@ -58,6 +58,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,6 +113,14 @@ jobs:
           TAR_SUM=$(sha256sum "$TAR_PATH" | awk '{print $1}')
           sh bootstrap.sh --from-tarball "$TAR_PATH" --sha256 "$TAR_SUM" --dir "$RUNNER_TEMP/release-skill" --no-doctor
           test -f "$RUNNER_TEMP/release-skill/DISCLAIMER.md"
+
+      - name: Attest build provenance (SLSA)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release-artifacts/*.whl
+            ${{ runner.temp }}/release-artifacts/*.tar.gz
+            ${{ runner.temp }}/release-artifacts/SHA256SUMS.txt
 
       - name: Create GitHub Release
         env:

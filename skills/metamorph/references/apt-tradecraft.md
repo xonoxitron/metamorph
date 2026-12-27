@@ -73,7 +73,7 @@ Loader principles:
 
 - Keep stage 1 small and generic; fetch the capability later.
 - Prefer living-off-the-land parents (`rundll32`, `regsvr32`, `mshta`, `certutil`,
-  `bitsadmin`, or legacy `wmic` — removed in Windows 11 24H2; prefer CIM/WMI COM on modern
+  `bitsadmin`, or legacy `wmic`, removed in Windows 11 24H2; prefer CIM/WMI COM on modern
   builds) only when their baseline is normal in the environment.
 - On Linux, prefer `memfd` or `execveat` over dropping files when file telemetry is strong.
 - On macOS, prefer signed helpers and `launchd` over unsigned binaries in `/tmp`.

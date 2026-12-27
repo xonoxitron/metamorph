@@ -51,7 +51,7 @@ render, verify, bound, and register.
   `.../make-challenge`, mascot/test assets, and cookies named after the gate
   (`*-anubis-auth`-family) plus a test cookie that detects blanket cookie blocking.
 - Mechanics: find a decimal nonce so hex-encoded `SHA256(challenge + nonce)` starts with
-  **N leading hexadecimal zero characters** (`difficulty * 4` leading zero bits — so
+  **N leading hexadecimal zero characters** (`difficulty * 4` leading zero bits, so
   `difficulty: 4` = 16 zero bits and `difficulty: 5` = 20 zero bits; hardened deployments
   use memory-hard HashX at equivalent cost). When solving Anubis challenges with the CLI,
   pass `metamorph pow --anubis` (or `--difficulty-unit hex`), since v3.x defaults to

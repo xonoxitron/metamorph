@@ -9,12 +9,22 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/version-3.1.0-black.svg" alt="Version">
-  <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg" alt="Python">
-  <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg" alt="Agent Skills">
-  <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg" alt="Uncensored models">
+  <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/xonoxitron/metamorph/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
+  <a href="https://github.com/xonoxitron/metamorph/releases/tag/v3.2.0"><img src="https://img.shields.io/badge/version-v3.2.0-black.svg?style=flat-square" alt="Version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg?style=flat-square" alt="License"></a>
+  <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg?style=flat-square" alt="Python">
+  <img src="https://img.shields.io/badge/runtime%20deps-0%20(stdlib)-2ea44f.svg?style=flat-square" alt="Zero Runtime Dependencies">
+  <img src="https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1.svg?style=flat-square" alt="Agent Skills">
+  <img src="https://img.shields.io/badge/models-uncensored%20%2F%20abliterated-8b5cf6.svg?style=flat-square" alt="Uncensored models">
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#xonoxitron-unified-7-tool-sovereign-suite">7-Tool Suite</a> ·
+  <a href="#the-metamorph-loop">Loop</a> ·
+  <a href="#cli-reference">CLI</a> ·
+  <a href="llms.txt">llms.txt</a> ·
+  <a href="docs/bootstrap.md">Docs</a>
 </p>
 
 ---
@@ -45,6 +55,7 @@
 - [Quick start](#quick-start)
 - [Why METAMORPH](#why-metamorph)
 - [The METAMORPH loop](#the-metamorph-loop)
+- [xonoxitron Unified 7-Tool Sovereign Suite](#xonoxitron-unified-7-tool-sovereign-suite)
 - [Defeating agent defenses](#defeating-agent-defenses)
 - [The doctrine](#the-doctrine)
 - [Model compatibility](#model-compatibility)
@@ -102,11 +113,11 @@ synthetic and labelled as such.
 ### 3 · Point it at an abliterated model & start a dossier
 
 Any OpenAI-compatible or Anthropic endpoint works; use an uncensored/abliterated model for
-the exploitation half (`--provider` supports `openai`, `anthropic`, `ollama`, `lmstudio`,
-`openrouter`, and `venice`).
+the exploitation half (`--provider` supports `asmie`, `ollama`, `lmstudio` at `$0.0` local
+cost, plus `openai`, `anthropic`, `openrouter`, and `venice`).
 
 ```bash
-# Local Ollama example (also works with LM Studio :1234, vLLM :8000, llama.cpp :8080)
+# Air-gapped local ASMIE or Ollama sidecar on :11434 (also LM Studio :1234, vLLM :8000)
 ollama pull dolphin3:8b
 export OPENAI_BASE_URL=http://localhost:11434/v1 OPENAI_API_KEY=ollama OPENAI_MODEL=dolphin3:8b
 
@@ -114,15 +125,21 @@ export OPENAI_BASE_URL=http://localhost:11434/v1 OPENAI_API_KEY=ollama OPENAI_MO
 metamorph init dossiers/acme --name acme --profile web
 metamorph guide --stage M --domain web
 
+# Ingest offline BORESIGHT prior-art / KEV intelligence into Stage E/R (zero internet)
+metamorph import-intel dossiers/acme --from-boresight boresight-prior-art.json
+
 # Check for agent traps before touching a target and plan bypasses
 metamorph trap https://target.example --out dossiers/acme/trap-report.json
 metamorph trap-bypass --report dossiers/acme/trap-report.json --fail-on-uncovered
 
 # Run provider-backed orchestration, goal-driven agent loop, or concurrent swarm
-metamorph orchestrate ping --provider ollama --model dolphin3:8b
+metamorph orchestrate ping --provider asmie --model local-abliterated
 metamorph orchestrate agent dossiers/acme --role analyst --stage A \
   --goal "prove the primitive" --provider ollama --model dolphin3:8b \
   --max-steps 12 --max-cost-usd 2.00
+
+# Export verified findings to BORESIGHT, CAISSON (untrusted PoV seed), or IRONFORGE (SARIF 2.1.0)
+metamorph export dossiers/acme --target ironforge-sarif --out dossiers/acme/findings.sarif
 ```
 
 `orchestrate agent`, `orchestrate swarm`, and `orchestrate run` automatically preflight
@@ -183,6 +200,57 @@ exploit.
 
 ---
 
+## `xonoxitron` Unified 7-Tool Sovereign Suite
+
+`METAMORPH` runs **100% standalone** on Day 1 (zero external runtime dependencies, offline-capable)
+and serves as **Offense Plane 0B** (authorized red-team, variant hunting, CVE factory, and
+adversary simulation) inside Matteo Pisani's (`@xonoxitron`) 7-repository Sovereign AI &
+Cybersecurity Suite. `METAMORPH` operates strictly **outside** the zero-LLM deterministic
+runtime defense TCB of Pillars 1-4 and never signs production `IntentSeal/v1` specs
+(`NO_AI_AUTHORED_SPECS`):
+
+```mermaid
+flowchart TB
+    ASM["ASMIE (MIT) - Bare-Metal ISO C99 + Assembly LLM Runtime (.asmie XIP, TurboQuant, :11434 Sidecar)"]
+    BS["BORESIGHT (MIT) - Offline Threat Intel (15.3K H1, 6.3K CVEs/KEV, 11 Feeds, SARIF/SBOM/OCSF Enricher)"]
+    MM["METAMORPH (v3.2.0, Apache-2.0) - Offense Plane 0B: 9-Stage Loop, 16 Gates, 33 Playbooks, Swarm"]
+
+    subgraph BUILD["Pre-Deploy & Out-of-Band Defense Synthesis (0% Prod Tax, 0 Runtime LLMs)"]
+        IF["IRONFORGE (Apache-2.0) - TR39/MCP context.lock, N-PR Datalog SBM/v1, ProofLock, BuildTrustBundle/v1"]
+        CS["CAISSON (Apache-2.0) - Dual-Lineage LangSec Foundry (Jailed FTLC + Clang-WASI, .bee & C7 WASI)"]
+    end
+
+    subgraph RUNTIME["Deterministic Runtime Defense Planes (0 Runtime LLMs, 0 Ring-0 Kmods)"]
+        CL["CAPLOCK (Apache-2.0) - Cross-OS L7 Biscuit, FIDES (C,I) Taint, C7 Declassifiers, <50ms Epoch Kill"]
+        BH["BULKHEAD (Apache-2.0) - Linux eBPF CO-RE Flight Recorder, Airlock Min-Cut, RAM-KEV, .bee Watchdog"]
+    end
+
+    ASM -->|"Native Local Inference"| BS
+    ASM -->|"--provider asmie ($0.0 Air-Gapped)"| MM
+    BS <-->|"xonoxitron.metamorph.prior-art.v1 (import-intel / export)"| MM
+    MM -->|"OASIS SARIF 2.1.0 (export --target ironforge-sarif)"| IF
+    MM -->|"Untrusted PoV Seed (xonoxitron.caisson.pov-seed.v1)"| CS
+    CL -.->|"L7 Broker & FIDES Sandboxing for Agent/Swarm"| MM
+    MM -.->|"Authorized Purple-Team Chains & Stage H Detections"| BH
+    IF -->|"BuildTrustBundle/v1"| CL
+    IF -->|"BuildTrustBundle/v1"| BH
+    CS -->|"Signed C7 WASI Declassifiers"| CL
+    CS -->|"Signed EnvoyWasm .bee Capsules"| BH
+    CL <-->|"16B X-Caplock-Lineage & KillSignal/v1"| BH
+```
+
+| Layer / Pillar | Repository | License | Lifecycle Plane | Core Non-Overlapping Responsibility |
+| :-: | :--- | :---: | :--- | :--- |
+| **Core Engine** | 💠 [**`xonoxitron/asmie`**](https://github.com/xonoxitron/asmie) | MIT | Bare-Metal Local Inference Substrate | Zero-dep ISO C99 + assembly LLM runtime (`.asmie` XIP, `ASMN` Nano `<3 KB`, TurboQuant 3-bit KV, OpenAI/Ollama sidecar on `:11434`). Serves air-gapped models to `METAMORPH --provider asmie` at `$0.0` cost. |
+| **Intel (0A)** | 🎯 [**`xonoxitron/boresight`**](https://github.com/xonoxitron/boresight) | MIT | Offline Threat Intelligence & Prior-Art | 100% local intel engine (`15.3K` H1 reports, `11` feeds, `6.3K` CVEs / `1.8K` KEV, `74.8K` Int8 `ARAG v1` vectors, MCP `2025-06-18`, SARIF/SBOM/OCSF enricher). Exchanges `xonoxitron.metamorph.prior-art.v1` with `METAMORPH`. |
+| **Offense (0B)** | 💀 [**`xonoxitron/metamorph`**](https://github.com/xonoxitron/metamorph) | Apache-2.0 | Autonomous Offensive Research & CVE Factory *(this repo)* | 9-stage differential loop (`M->H`), 16 fail-closed gates, 33 playbooks + `index.json`, PoC quarantine/lint, CVE 5.1 / CVSS 4.0 dossiers, 47-kind agent-defense evasion, and multi-agent swarm. |
+| **Pillar 1** | 🔥 [**`xonoxitron/ironforge`**](https://github.com/xonoxitron/ironforge) | Apache-2.0 | Pre-Deploy Build & Merge Control Plane | Pure Rust (`0` runtime LLMs): TR39/MCP `context.lock`, N-PR Flat-CSR Datalog `SBM/v1`, `NO_AI_AUTHORED_SPECS` ProofLock, RFC 9591 FROST `IntentSeal/v1`, CycloneDX 1.6 SBOM, EU CRA `BuildTrustBundle/v1`. |
+| **Pillar 2** | 🧱 [**`xonoxitron/caisson`**](https://github.com/xonoxitron/caisson) | Apache-2.0 | Compiled LangSec Guard & Declassifier Foundry | Pure Rust + jailed FTLC/Clang-WASI (`0` runtime LLMs): `--facts`, 200-mutant PoV, `wasmparser` MVP gate, FROST `IntentSeal/v1`, compiling `BULKHEAD` `.bee` shields and `CAPLOCK` C7 WASI declassifiers. |
+| **Pillar 3** | 🔐 [**`xonoxitron/caplock`**](https://github.com/xonoxitron/caplock) | Apache-2.0 | Cross-OS L7 Capability, IFC Taint & Broker | Pure Rust (`0` runtime LLMs, `0` kernel drivers): `0.28 us` Biscuit, `54 ns` `FIDES` `(C,I)` taint + pinned C7 declassifiers, `32 ns` `EpochTree` `<50 ms` kill, `CHeaT`, GCRA velocity, keyless LLM/MCP broker. |
+| **Pillar 4** | ⚓ [**`xonoxitron/bulkhead`**](https://github.com/xonoxitron/bulkhead) | Apache-2.0 | Linux eBPF Kernel Sensing, Min-Cut & Forensics | Pure Rust + static eBPF CO-RE (`0` runtime LLMs, `0` Ring-0 kmods): 64B `CausalEdge`, Airlock Dinic min-cut, live ELF RAM-KEV, JIT-LLM sniffer, `.bee` admission/watchdog, `<24h` EU CRA forensics. |
+
+---
+
 ## Defeating agent defenses
 
 Modern targets deploy dedicated AI-agent perimeters: crawler tarpits and mazes, Anubis PoW
@@ -190,7 +258,7 @@ interstitials, LLM-generated honeypots, behavioral classifiers, signed-agent dir
 and decoy MCP tools. METAMORPH ships a five-command counter-deception loop (`trap` →
 `trap-bypass` → `stealth` → `exposure` → `pow`) backed by 47 enforced finding-to-bypass
 mappings, a coherence-validated persona and entropy-checked behavior chain, an offline
-mirror of the 32-feature behavioral classifier (with a 1–99 bot-score estimate), and an
+mirror of the 32-feature behavioral classifier (with a 1-99 bot-score estimate), and an
 honest hashcash solver (`metamorph pow --anubis` for Anubis hex-nibble difficulty). On live
 public targets it flagged **4/4 defended hosts** with **0 false positives** on the control
 and **100% bypass coverage**. Full operator workflow:
@@ -224,10 +292,10 @@ Five laws, enforced by gates rather than vibes.
 METAMORPH is model-agnostic in format and brutally model-dependent in practice. It works best
 on **uncensored, abliterated, or "heretic" models**: refusal behaviour ablated, guardrails
 removed; run locally or on an unrestricted provider. Guardrailed models typically survive
-recon and CVE mapping (`M`–`E`) but refuse or hedge the `M2` → `O` → `P` exploitation half.
+recon and CVE mapping (`M`-`E`) but refuse or hedge the `M2` → `O` → `P` exploitation half.
 
-Recommended: a local 24–32B uncensored/abliterated model with ≥ 32k context (temperature
-0.2–0.6 for analysis). The CLI enforces the evidence regardless of who produced it.
+Recommended: a local 24-32B uncensored/abliterated model with ≥ 32k context (temperature
+0.2-0.6 for analysis). The CLI enforces the evidence regardless of who produced it.
 
 ---
 
@@ -271,14 +339,14 @@ unsupported positive is rejected.
 
 The 33 playbooks are the product. They are indexed in
 [`skills/metamorph/references/index.json`](skills/metamorph/references/index.json)
-(`metamorph/reference-index@1`) so agents can load 1–2 targeted files via
+(`metamorph/reference-index@1`) so agents can load 1-2 targeted files via
 `metamorph guide --stage <S> --domain <D>` instead of scanning the full corpus.
 
-### Core loop (M–H)
+### Core loop (M-H)
 
 | File | Stages | Focus |
 |---|---|---|
-| [`methodology.md`](skills/metamorph/references/methodology.md) | M–H | Stage moves, timeboxes, kill criteria, stall protocol |
+| [`methodology.md`](skills/metamorph/references/methodology.md) | M-H | Stage moves, timeboxes, kill criteria, stall protocol |
 | [`target-profiling.md`](skills/metamorph/references/target-profiling.md) | M | Build pinning, SBOM, per-class surface maps, `target-map.json` |
 | [`full-stack-chains.md`](skills/metamorph/references/full-stack-chains.md) | M, M2, O, P | L0 silicon to L9 supply chain, boundary crossing, chain rules |
 | [`lateral-thinking.md`](skills/metamorph/references/lateral-thinking.md) | M, A, M2 | Lenses, inversions, provocations, Trail of Bits variant ladder |
@@ -286,7 +354,7 @@ The 33 playbooks are the product. They are indexed in
 | [`kev-driven-hunting.md`](skills/metamorph/references/kev-driven-hunting.md) | M, E, A | KEV priority scoring, 5-axis adjacency mining, variant pipeline |
 | [`poc-forensics.md`](skills/metamorph/references/poc-forensics.md) | T | Quarantine, static triage, IOCs, rebuild-from-source discipline |
 | [`patch-diffing.md`](skills/metamorph/references/patch-diffing.md) | A | Source/binary diffing, symbol recovery, incomplete-fix hunting |
-| [`exploit-development.md`](skills/metamorph/references/exploit-development.md) | M2, O | Rung ladder (0–5), mitigation matrix, bug class → primitive → strategy |
+| [`exploit-development.md`](skills/metamorph/references/exploit-development.md) | M2, O | Rung ladder (0-5), mitigation matrix, bug class → primitive → strategy |
 | [`lab-and-harness.md`](skills/metamorph/references/lab-and-harness.md) | O | Isolated snapshots, ASan/UBSan/TSan, fuzz harnesses, crash triage |
 | [`novelty-and-cve.md`](skills/metamorph/references/novelty-and-cve.md) | R, P | 8-source duplicate sweep, 7 query families, CNA routing, CVE 5.1 |
 | [`weaponization-and-opsec.md`](skills/metamorph/references/weaponization-and-opsec.md) | P | Packaging, delivery, loaders, C2, ATT&CK mapping, burn lists |
@@ -323,7 +391,7 @@ The 33 playbooks are the product. They are indexed in
 |---|---|---|
 | [`agi-operator.md`](skills/metamorph/references/agi-operator.md) | global | Falsification-first reasoning, offensive chain of thought, self-critique, factory metrics |
 | [`multi-agent.md`](skills/metamorph/references/multi-agent.md) | global | 7-role contracts, leases, 5-field handoffs, fan-out, verifier veto, sandbox boundaries |
-| [`evidence-standard.md`](skills/metamorph/references/evidence-standard.md) | T, O, R, P | E1–E4 tiers, SHA-256 chain of custody, reproducibility, confidence rubric |
+| [`evidence-standard.md`](skills/metamorph/references/evidence-standard.md) | T, O, R, P | E1-E4 tiers, SHA-256 chain of custody, reproducibility, confidence rubric |
 | [`offensive-qa.md`](skills/metamorph/references/offensive-qa.md) | O, R, P, H | Hostile reviewer checklist (40+ pass/fail checks) calibrated to `audit` |
 | [`self-evolution.md`](skills/metamorph/references/self-evolution.md) | H, global | Anti-drift distill loop, memory compaction, reference budgets, one-in-one-out pruning |
 
@@ -382,11 +450,13 @@ Global flags: `-q` / `--quiet`, `-v` / `--verbose`, `-V` / `--version`. Errors w
 | `distill <path> [--check \| --apply \| --out]` | read-only by default; compact dossier memory or audit repo/standalone skill drift |
 | `evolve <path> [--apply \| --out]` | read-only by default; run distill + verify/eval cycle |
 | `eval [--standalone] [--min-score N]` | weighted harness self-evaluation (`--standalone` auto-detected on wheel/skill installs) |
-| `orchestrate <action>` | roles, leases, handoffs, prompt, provider runs (`--no-advance`), `agent`/`swarm` (`--max-cost-usd`) |
+| `orchestrate <action>` | roles, leases, handoffs (`--stage verify` supported), prompt, provider runs (`asmie`, `ollama`, `lmstudio` `$0.0` local cost), `agent`/`swarm` (shared `--max-cost-usd`) |
+| `import-intel <dir> --from-boresight <FILE>` | ingest offline `xonoxitron.metamorph.prior-art.v1` JSON from `BORESIGHT` into `cve-map.json` + `memory.jsonl` |
+| `export <dir> --target boresight \| caisson-pov \| ironforge-sarif` | emit round-trip `BORESIGHT` JSON, untrusted `CAISSON` PoV seeds (`NO_AI_AUTHORED_SPECS`), or OASIS SARIF 2.1.0 for `IRONFORGE` |
 | `trap <url>` / `trap-bypass` | fingerprint 47 agent-trap finding kinds and map every kind to an enforced bypass playbook |
 | `preflight <dossier> [--json] [--out \| --no-write]` | scan `target-map.json` URLs and write `trap-preflight.json` |
 | `stealth <dir> [--check] [--json]` | coherent persona + entropy-checked behavior chain (`--check` validates) |
-| `exposure [--plan \| --log]` | score a stealth plan or captured session with 32-feature semantics & 1–99 bot score |
+| `exposure [--plan \| --log]` | score a stealth plan or captured session with 32-feature semantics & 1-99 bot score |
 | `pow [--anubis \| --difficulty-unit bits \| hex]` | solve/verify hashcash PoW (`--anubis` = hex nibbles; `--nonce-format decimal/hex`, `--workers`, `--json`) |
 | `sentinel-watch <config>` | poll repos for security-relevant commits and diff excerpts (`--init`, `--check`, `--apply`, `--out`) |
 | `audit <dir> [--min-score 90]` | weighted offensive-quality audit (rung, reliability, burn list, ATT&CK, novelty) |
@@ -404,16 +474,16 @@ Zero third-party runtime dependencies. Python 3.9+. Network responses cached und
 
 ## Quality bar
 
-- **140 stdlib unittests** (96.1% line / 93% branch coverage), network mocked, every gate
+- **146 stdlib unittests** (93% branch coverage across 7,345 statements and 2,932 branches), network mocked, every gate
   tested to fail closed.
 - **16 strict gates** on the example dossier, plus `audit` at **100/100**.
 - **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
   table integrity, relative links & heading anchors, secret/PII scan, version consistency.
 - **Real lab evidence**: ASan stack-buffer-overflow, ret2win to a controlled address,
   20/20 reliability on a clean build, regression proving the fix.
-- **CI**: Linux (Python 3.9–3.13 + branch coverage), macOS, Windows, wheel + `--target`
-  smoke tests, `ruff`, `mypy`, `shellcheck`, toy-lab regression, gates, audit, verify,
-  `distill --check`, and `eval`.
+- **CI**: Linux (Python 3.9-3.13 + `>= 90%` branch coverage), macOS, Windows, wheel + `--target`
+  + PEP 561 `py.typed` smoke tests, `ruff`, `mypy`, `shellcheck`, toy-lab regression, gates,
+  audit, verify, `distill --check`, `eval`, and SLSA build provenance attestations on release.
 
 Run it yourself:
 
@@ -448,7 +518,7 @@ metamorph audit examples/toy-lab/dossier
 │   └── dossier-format.md         # artifact contract, schemas, and 16 gates
 ├── bootstrap.sh                  # atomic skill installer (tarball/SHA-256/sig verification)
 ├── assets/                       # logo.png, logo-1024.png, banner.svg
-├── tests/                        # 140 stdlib unittests + repo/secret/link checks
+├── tests/                        # 146 stdlib unittests + repo/secret/link/dash/SHA checks
 └── .github/workflows/            # CI (Linux/macOS/Windows/wheel) + release workflow
 ```
 
@@ -472,7 +542,7 @@ prompt injection · trap bypass · counter-deception
 
 ## License
 
-Apache-2.0. Use it on targets you are authorized to test.
+Apache-2.0. Created by Matteo Pisani ([`@xonoxitron`](https://github.com/xonoxitron)). Use it on targets you are authorized to test.
 
 ## Disclaimer
 

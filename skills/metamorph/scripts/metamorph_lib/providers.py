@@ -17,6 +17,7 @@ _PROVIDER_MAX_BYTES = 16 * 1024 * 1024
 _API_KEY_MAX_BYTES = 4096
 _PROVIDER_BREAKER = io_utils.CircuitBreaker(threshold=5, cooldown_s=30.0)
 _PROVIDER_RETRY = models.RetryPolicy(max_retries=2, base_delay_s=0.1, max_delay_s=10.0)
+_LOCAL_FREE_PROVIDERS: frozenset[str] = frozenset({"ollama", "lmstudio", "asmie"})
 
 # Conservative baseline per-1M-token USD estimates (overridable via METAMORPH_*_COST_PER_M).
 _DEFAULT_COST_PER_M: tuple[tuple[str, float, float], ...] = (
@@ -43,7 +44,7 @@ def _first_env(names: tuple[str, ...]) -> str | None:
     return None
 
 
-def _cost_rates_for_model(model: str) -> tuple[float, float]:
+def _cost_rates_for_model(model: str, provider: str = "") -> tuple[float, float]:
     env_in = os.environ.get("METAMORPH_INPUT_COST_PER_M")
     env_out = os.environ.get("METAMORPH_OUTPUT_COST_PER_M")
     if env_in and env_out:
@@ -51,6 +52,8 @@ def _cost_rates_for_model(model: str) -> tuple[float, float]:
             return max(0.0, float(env_in)), max(0.0, float(env_out))
         except ValueError:
             pass
+    if provider.strip().lower() in _LOCAL_FREE_PROVIDERS:
+        return 0.0, 0.0
     model_lo = model.lower()
     for prefix, in_rate, out_rate in _DEFAULT_COST_PER_M:
         if prefix in model_lo:
@@ -59,7 +62,7 @@ def _cost_rates_for_model(model: str) -> tuple[float, float]:
 
 
 def normalize_usage(
-    raw_usage: dict[str, Any] | None, *, model: str = ""
+    raw_usage: dict[str, Any] | None, *, model: str = "", provider: str = ""
 ) -> models.NormalizedUsage:
     """Normalize OpenAI and Anthropic token usage dicts into uniform counts and USD estimate."""
     if not isinstance(raw_usage, dict):
@@ -78,7 +81,7 @@ def normalize_usage(
         raw_usage.get("completion_tokens")
     )
     total_tok = _to_int(raw_usage.get("total_tokens")) or (in_tok + out_tok)
-    in_rate, out_rate = _cost_rates_for_model(model)
+    in_rate, out_rate = _cost_rates_for_model(model, provider=provider)
     est_cost = (in_tok * in_rate + out_tok * out_rate) / 1_000_000.0
     return models.NormalizedUsage(
         input_tokens=in_tok,
@@ -346,7 +349,9 @@ def call_provider(
         "text": text,
         "model": model_used,
         "usage": usage,
-        "normalized_usage": normalize_usage(usage, model=model_used).to_dict(),
+        "normalized_usage": normalize_usage(
+            usage, model=model_used, provider=provider
+        ).to_dict(),
         "stop_reason": stop_reason,
         "provider": provider,
         "url": url,
@@ -697,6 +702,8 @@ def call_provider_tools(
         "text": text,
         "tool_calls": calls,
         "usage": usage,
-        "normalized_usage": normalize_usage(usage, model=model_used).to_dict(),
+        "normalized_usage": normalize_usage(
+            usage, model=model_used, provider=str(cfg["provider"])
+        ).to_dict(),
         "stop_reason": stop_reason,
     }

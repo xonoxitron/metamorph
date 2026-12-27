@@ -37,7 +37,7 @@ metamorph trap https://target.example --out dossiers/acme/trap-report.json
 ```
 
 Report schema: `metamorph/trap-report@1` (url, origin, score, verdict, findings,
-robots, probes, pages — raw page bodies are hashed/excerpted rather than dumped verbatim).
+robots, probes, pages; raw page bodies are hashed/excerpted rather than dumped verbatim).
 Exit 1 with `--fail-on-trap` on a non-low verdict. Pass `--block-private` to `trap`,
 `trap-bypass`, or `preflight` to refuse private/loopback IP destinations when scanning
 public targets. `preflight` also supports `--json`, `--out <path>`, and `--no-write`.
@@ -129,7 +129,7 @@ replay the cookie with the same fingerprint.
 
 **Difficulty units (Anubis hex nibbles vs. bit count):** Real Anubis gates
 (`TecharoHQ/anubis`) specify `rules.difficulty` in **leading hexadecimal zero characters**
-(`difficulty * 4` leading zero bits — so `difficulty: 4` requires 16 zero bits and
+(`difficulty * 4` leading zero bits, so `difficulty: 4` requires 16 zero bits and
 `difficulty: 5` requires 20 zero bits). For SemVer compatibility, `metamorph pow` defaults
 to `--difficulty-unit bits` in `v3.x`; pass **`--anubis`** (alias for
 `--difficulty-unit hex`) whenever solving real Anubis challenges so the solver targets
@@ -148,7 +148,7 @@ metamorph pow --challenge "<randomData>" --difficulty 5 --anubis --nonce <nonce>
 
 Solution schema: `metamorph/pow-solution@1` (challenge, difficulty, difficulty_unit,
 raw_difficulty, nonce_format, nonce, digest, attempts, elapsed_ms). Submit a plausible
-elapsed time and keep the client clock sane — gates validate both (see
+elapsed time and keep the client clock sane; gates validate both (see
 `references/agent-defense-intel.md` for the current challenge-algorithm matrix: fast,
 hashx, metarefresh, and the WebAssembly tiers).
 

@@ -1549,3 +1549,208 @@ def cmd_sentinel_watch(args: Any) -> int:
             if rounds > 0 and args.interval > 0:
                 time.sleep(args.interval)
     return 0
+
+
+# --------------------------------------------------------------------------- boresight import
+
+BORESIGHT_PRIOR_ART_SCHEMA = "xonoxitron.metamorph.prior-art.v1"
+_IMPORT_INTEL_MAX_BYTES = 16 * 1024 * 1024
+
+
+def _strip_placeholder_rows(rows: Any) -> list[dict[str, Any]]:
+    if not isinstance(rows, list):
+        return []
+    return [
+        r
+        for r in rows
+        if isinstance(r, dict) and not config.has_placeholder(json.dumps(r))
+    ]
+
+
+def import_boresight_intel(d: Path | str, source_file: Path | str) -> dict[str, Any]:
+    """Ingest a `xonoxitron.metamorph.prior-art.v1` JSON bundle offline into Stage E/R."""
+    root = Path(d)
+    if not (root / "dossier.json").exists():
+        raise ValueError(f"not a dossier: {root}")
+    src = Path(source_file)
+    if src.is_symlink() or not src.is_file():
+        raise ValueError(f"boresight intel file not found or symlink: {src}")
+    raw_bytes, truncated = io_utils.read_bounded_bytes(src, _IMPORT_INTEL_MAX_BYTES)
+    if truncated:
+        raise ValueError(f"boresight intel file exceeds {_IMPORT_INTEL_MAX_BYTES} bytes: {src}")
+    try:
+        payload = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(f"invalid JSON in {src}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("boresight intel payload must be a JSON object")
+    if payload.get("schema") != BORESIGHT_PRIOR_ART_SCHEMA:
+        raise ValueError(
+            f"unsupported schema {payload.get('schema')!r}; expected {BORESIGHT_PRIOR_ART_SCHEMA!r}"
+        )
+
+    target = str(payload.get("target") or "").strip()
+    scenario = str(payload.get("scenario") or "").strip()
+    vuln_class = str(payload.get("vuln_class") or "").strip()
+    if not target or not scenario or not vuln_class:
+        raise ValueError("boresight intel payload missing non-empty target, scenario, or vuln_class")
+    source_engine = str(payload.get("source_engine") or "boresight").strip()
+    generated_at = str(payload.get("generated_at") or config.now_iso()).strip()
+
+    kev_variants = payload.get("kev_and_cve_variants")
+    prior_art = payload.get("prior_art_reports")
+    bypasses = payload.get("defense_bypass_precedents")
+    if not isinstance(kev_variants, list) or not isinstance(prior_art, list) or not isinstance(
+        bypasses, list
+    ):
+        raise ValueError(
+            "boresight intel payload requires list fields: "
+            "kev_and_cve_variants, prior_art_reports, defense_bypass_precedents"
+        )
+
+    cmap_path = root / "cve-map.json"
+    with io_utils.file_lock(cmap_path):
+        existing = io_utils.load_json(cmap_path)
+        cmap: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+        cmap["schema"] = "metamorph/cve-map@1"
+        raw_tb = str(cmap.get("target_build") or "").strip()
+        if not raw_tb or config.has_placeholder(raw_tb):
+            cmap["target_build"] = f"{target} ({source_engine})"
+
+        queries = _strip_placeholder_rows(cmap.get("queries"))
+        queries.append(
+            {
+                "source": source_engine,
+                "query": f"boresight:{vuln_class}:{target}",
+                "timestamp": generated_at,
+                "hits": len(kev_variants),
+                "offline": True,
+            }
+        )
+        cmap["queries"] = queries
+
+        matches = _strip_placeholder_rows(cmap.get("matches"))
+        seen_cves = {str(m.get("id", "")).upper() for m in matches if m.get("id")}
+        added_cves = 0
+        for item in kev_variants:
+            if not isinstance(item, dict):
+                continue
+            cid = str(item.get("cve_id") or "").strip().upper()
+            if not cid or not config.CVE_ID_RE.match(cid) or cid in seen_cves:
+                continue
+            seen_cves.add(cid)
+            is_kev = bool(item.get("kev"))
+            matches.append(
+                {
+                    "id": cid,
+                    "component": str(item.get("technology") or target),
+                    "affected_range": str(item.get("version_fit") or "review-required"),
+                    "in_range": True,
+                    "source": source_engine,
+                    "kev": is_kev,
+                    "epss": item.get("epss_percent"),
+                    "cvss": item.get("cvss"),
+                    "severity": item.get("severity"),
+                    "notes": str(item.get("name") or scenario)[:200],
+                    "confidence": "high" if is_kev else "medium",
+                }
+            )
+            added_cves += 1
+        cmap["matches"] = matches
+
+        no_match = _strip_placeholder_rows(cmap.get("no_match"))
+        if not matches and not no_match:
+            no_match.append(
+                {
+                    "component": target,
+                    "reason": (
+                        f"no CVE/KEV variants in offline {source_engine} bundle for {vuln_class}"
+                    ),
+                    "queries_run": [f"{source_engine}:{vuln_class}"],
+                }
+            )
+        cmap["no_match"] = no_match
+
+        kev_matches = sorted(
+            {str(m["id"]).upper() for m in matches if m.get("kev") and m.get("id")}
+        )
+        cmap["kev_sweep"] = {
+            "checked": True,
+            "source": f"CISA KEV (offline via {source_engine})",
+            "timestamp": generated_at,
+            "matches": kev_matches,
+            "offline": True,
+        }
+        io_utils.atomic_write_json(cmap_path, cmap, mode=0o600)
+
+    prior_art_logged = 0
+    for rep in prior_art:
+        if not isinstance(rep, dict):
+            continue
+        title = str(rep.get("title") or "").strip()
+        if not title:
+            continue
+        rid = rep.get("report_id", "?")
+        prog = str(rep.get("program") or "unknown")
+        sev = str(rep.get("severity") or "n/a")
+        io_utils.append_memory(
+            root,
+            "prior-art",
+            f"H1#{rid} [{prog} | {sev}] {title}",
+            source="boresight",
+        )
+        prior_art_logged += 1
+
+    bypasses_logged = 0
+    for bp in bypasses:
+        if not isinstance(bp, dict):
+            continue
+        title = str(bp.get("title") or "").strip()
+        if not title:
+            continue
+        rid = bp.get("report_id", "?")
+        prog = str(bp.get("program") or "unknown")
+        got_past_raw = bp.get("got_past")
+        got_past = (
+            ",".join(str(x) for x in got_past_raw if x)
+            if isinstance(got_past_raw, list)
+            else ""
+        )
+        io_utils.append_memory(
+            root,
+            "bypass",
+            f"H1#{rid} [{prog}] got_past={got_past or 'n/a'}: {title}",
+            source="boresight",
+        )
+        bypasses_logged += 1
+
+    return {
+        "schema": "metamorph/intel-import@1",
+        "imported_at": config.now_iso(),
+        "source_schema": BORESIGHT_PRIOR_ART_SCHEMA,
+        "source_engine": source_engine,
+        "target": target,
+        "vuln_class": vuln_class,
+        "cve_matches_added": added_cves,
+        "cve_matches_total": len(matches),
+        "kev_matches": len(kev_matches),
+        "prior_art_logged": prior_art_logged,
+        "bypasses_logged": bypasses_logged,
+    }
+
+
+def cmd_import_intel(args: Any) -> int:
+    try:
+        report = import_boresight_intel(Path(args.dir), Path(args.from_boresight))
+    except ValueError as exc:
+        config.die(str(exc), 2)
+    if getattr(args, "json", False):
+        print(json.dumps(report, indent=2))
+        return 0
+    print(
+        f"imported {report['source_engine']} ({report['target']} / {report['vuln_class']}): "
+        f"+{report['cve_matches_added']} CVE(s) (total {report['cve_matches_total']}, "
+        f"KEV {report['kev_matches']}), {report['prior_art_logged']} prior-art, "
+        f"{report['bypasses_logged']} bypass(es)"
+    )
+    return 0

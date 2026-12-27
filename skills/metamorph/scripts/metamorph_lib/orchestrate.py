@@ -646,6 +646,44 @@ def _redact_event_for_transcript(
     return io_utils.redact_secrets(json.dumps(event), extra_secrets)
 
 
+class _SharedCostBudget:
+    """Thread-safe cumulative USD spend tracker shared across concurrent swarm workers."""
+
+    def __init__(self, cap_usd: float) -> None:
+        self.cap_usd = max(0.0, float(cap_usd))
+        self._lock = threading.Lock()
+        self._spent_usd = 0.0
+
+    @property
+    def spent_usd(self) -> float:
+        with self._lock:
+            return self._spent_usd
+
+    def exceeded(self) -> tuple[bool, float]:
+        with self._lock:
+            over = (
+                self._spent_usd >= self.cap_usd
+                if self.cap_usd > 0.0
+                else self._spent_usd > 0.0
+            )
+            return over, self._spent_usd
+
+    def record(self, delta_usd: float) -> tuple[bool, float]:
+        with self._lock:
+            self._spent_usd += max(0.0, float(delta_usd))
+            over = (
+                self._spent_usd >= self.cap_usd
+                if self.cap_usd > 0.0
+                else self._spent_usd > 0.0
+            )
+            return over, self._spent_usd
+
+    def sync_minimum(self, total_usd: float) -> float:
+        with self._lock:
+            self._spent_usd = max(self._spent_usd, max(0.0, float(total_usd)))
+            return self._spent_usd
+
+
 def agent_loop(
     d: Path | str,
     role: str,
@@ -662,6 +700,7 @@ def agent_loop(
     max_tokens: int = 4096,
     *,
     max_cost_usd: float | None = None,
+    cost_tracker: _SharedCostBudget | None = None,
     allow_private_targets: bool = False,
 ) -> dict[str, Any]:
     """Goal-driven tool loop with try/finally lease & audit trail, IPI framing, pooling, and budgets."""
@@ -717,7 +756,15 @@ def agent_loop(
                 if budget_seconds is not None and elapsed_now > budget_seconds:
                     error = f"budget_minutes exceeded ({raw_budget_min}m)"
                     break
-                if max_cost_usd is not None and total_usage.estimated_cost_usd > max_cost_usd:
+                if cost_tracker is not None:
+                    over_shared, spent_shared = cost_tracker.exceeded()
+                    if over_shared:
+                        error = (
+                            f"max_cost_usd exceeded (${spent_shared:.4f} >= "
+                            f"${cost_tracker.cap_usd:.4f})"
+                        )
+                        break
+                elif max_cost_usd is not None and total_usage.estimated_cost_usd > max_cost_usd:
                     error = (
                         f"max_cost_usd exceeded (${total_usage.estimated_cost_usd:.4f} > "
                         f"${max_cost_usd:.4f})"
@@ -749,9 +796,13 @@ def agent_loop(
                     )
                 else:
                     step_usage = providers.normalize_usage(
-                        response.get("usage"), model=str(cfg.get("model", ""))
+                        response.get("usage"),
+                        model=str(cfg.get("model", "")),
+                        provider=str(cfg.get("provider", "")),
                     )
                 total_usage = total_usage.add(step_usage)
+                if cost_tracker is not None:
+                    cost_tracker.record(step_usage.estimated_cost_usd)
 
                 transcript.append(response)
                 history.append(response)
@@ -976,7 +1027,13 @@ def _orch_handoff(args: Any) -> int:
             config.die(f"unknown --from role: {args.from_role}", 2)
         if args.to_role not in roles:
             config.die(f"unknown --to role: {args.to_role}", 2)
-        if args.stage not in config.STAGE_KEYS:
+        from_meta = roles.get(args.from_role)
+        to_meta = roles.get(args.to_role)
+        involves_veto = (
+            (isinstance(from_meta, dict) and bool(from_meta.get("veto")))
+            or (isinstance(to_meta, dict) and bool(to_meta.get("veto")))
+        )
+        if args.stage not in config.STAGE_KEYS and not (args.stage == "verify" and involves_veto):
             config.die(f"unknown stage: {args.stage}", 2)
         entry: dict[str, Any] = {
             "at": config.now_iso(),
@@ -1019,9 +1076,12 @@ def _orch_next(args: Any) -> int:
 def _orch_prompt(args: Any) -> int:
     d = Path(args.dir)
     data = orchestration_load(d)
-    if args.role not in (data.get("roles") or {}):
+    roles = data.get("roles") or {}
+    if args.role not in roles:
         config.die(f"unknown role: {args.role}", 2)
-    if args.stage not in config.STAGE_KEYS:
+    role_meta = roles.get(args.role)
+    is_veto = isinstance(role_meta, dict) and bool(role_meta.get("veto"))
+    if args.stage not in config.STAGE_KEYS and not (args.stage == "verify" and is_veto):
         config.die(f"unknown stage: {args.stage}", 2)
     print(role_brief(d, args.role, args.stage))
     return 0
@@ -1279,14 +1339,18 @@ def _orch_swarm(args: Any) -> int:
 
     max_cost_usd: float | None = getattr(args, "max_cost_usd", None)
     allow_priv = bool(getattr(args, "allow_private_targets", False))
+    shared_budget = _SharedCostBudget(max_cost_usd) if max_cost_usd is not None else None
     swarm_cost_usd = 0.0
     records: list[dict[str, Any]] = []
     for round_index in range(1, args.rounds + 1):
-        if max_cost_usd is not None and swarm_cost_usd >= max_cost_usd:
-            config.log_warn(
-                f"swarm stopped: --max-cost-usd ceiling reached (${swarm_cost_usd:.4f} >= ${max_cost_usd:.4f})"
-            )
-            break
+        if shared_budget is not None:
+            over_cap, spent_now = shared_budget.exceeded()
+            if over_cap:
+                config.log_warn(
+                    f"swarm stopped: --max-cost-usd ceiling reached "
+                    f"(${spent_now:.4f} >= ${shared_budget.cap_usd:.4f})"
+                )
+                break
         current_rows = rows if round_index == 1 else dossier.stage_rows(d)
         completed_before = {r["key"] for r in current_rows if r["status"] == "complete"}
         tasks = initial_tasks if round_index == 1 else _build_swarm_tasks(
@@ -1296,7 +1360,9 @@ def _orch_swarm(args: Any) -> int:
             break
         print(f"swarm round {round_index}: {', '.join(f'{r}/{s}' for r, s in tasks)}")
         remaining_cost = (
-            max(0.0, max_cost_usd - swarm_cost_usd) if max_cost_usd is not None else None
+            max(0.0, max_cost_usd - shared_budget.spent_usd)
+            if (max_cost_usd is not None and shared_budget is not None)
+            else None
         )
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
             futures = [
@@ -1316,6 +1382,7 @@ def _orch_swarm(args: Any) -> int:
                     args.temperature,
                     args.max_tokens,
                     max_cost_usd=remaining_cost,
+                    cost_tracker=shared_budget,
                     allow_private_targets=allow_priv,
                 )
                 for role, stage in tasks
@@ -1328,6 +1395,8 @@ def _orch_swarm(args: Any) -> int:
                 f"  {record.get('role')!s:<10} {record.get('stage')!s:<3} "
                 f"exit={record.get('exit')} steps={record.get('steps')} ready={record.get('ready')}"
             )
+        if shared_budget is not None:
+            shared_budget.sync_minimum(swarm_cost_usd)
         rows_after = dossier.stage_rows(d)
         completed_after = {r["key"] for r in rows_after if r["status"] == "complete"}
         # Count ONLY real stage state transitions, not idle ready=True loops.

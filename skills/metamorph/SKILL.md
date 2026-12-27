@@ -3,7 +3,7 @@ name: metamorph
 description: Use when hunting, proving, or weaponizing an unknown vulnerability on an authorized target; maps the target to known CVEs, harvests and dissects public PoCs, reconstructs root cause from patches, forges a novel exploit, and rules it out as a brand-new CVE with a duplicate-proof dossier.
 license: Apache-2.0
 metadata:
-  version: "3.1.0"
+  version: "3.2.0"
   domain: offensive-security
   loop: METAMORPH
 ---
@@ -105,9 +105,9 @@ Run via `metamorph <cmd>` (installed wheel/package), `python3 -m metamorph_lib <
 
 - **Routing & discovery:** `guide [--stage S] [--domain D] [--query Q] [--json]`, `completion bash|zsh|fish`, `doctor [--json]`
 - **Campaign & gates:** `init [--profile generic|web|binary|kernel|cloud|api]`, `status`, `next`, `run [--all]`, `validate [--strict] [--explain GATE] [--json]`, `audit`, `verify [--out|--no-write]`, `score`, `chain [--out|--no-write]`, `hypotheses`, `variant [--out|--no-write]`, `memory`, `render [--out]`
-- **Intel & quarantine:** `query --cve/--purl`, `kev [--related]`, `fetch --out [--max-bytes] [--block-private]`, `lint [--json]`
+- **Intel & quarantine:** `query --cve/--purl`, `kev [--related]`, `import-intel --from-boresight <FILE>`, `export --target boresight|caisson-pov|ironforge-sarif [--out]`, `fetch --out [--max-bytes] [--block-private]`, `lint [--json]`
 - **Agent defense:** `trap`, `trap-bypass`, `preflight [--json] [--out|--no-write]`, `stealth [--check] [--json]`, `exposure`, `pow [--anubis|--difficulty-unit bits|hex] [--nonce-format decimal|hex] [--workers N] [--json]`, `sentinel-watch`
-- **Orchestration & evolution:** `orchestrate {init,status,claim,release,handoff,next,prompt,run [--no-advance],agent [--max-cost-usd],swarm [--max-cost-usd],providers,ping}`, `distill <path> [--check|--apply|--out]`, `evolve <path> [--apply|--out]`, `eval [--standalone]`
+- **Orchestration & evolution:** `orchestrate {init,status,claim,release,handoff,next,prompt,run [--no-advance],agent [--max-cost-usd],swarm [--max-cost-usd],providers,ping}` (`--provider` includes air-gapped local `asmie`, `ollama`, `lmstudio` at `$0.0` cost), `distill <path> [--check|--apply|--out]`, `evolve <path> [--apply|--out]`, `eval [--standalone]`
 
 ## Dossier layout quick-reference
 
@@ -119,8 +119,8 @@ Self-contained layout created by `init` (schemas: `metamorph/*@1`, templates in 
 ## Reference routing
 
 **Machine-readable index:** query `references/index.json` (`metamorph/reference-index@1`) via
-`metamorph guide --stage <stage> --domain <domain> [--json]` to load only the 1–2 targeted
-playbooks needed (~2–5k tokens instead of scanning all 33). Load only what the current stage
+`metamorph guide --stage <stage> --domain <domain> [--json]` to load only the 1-2 targeted
+playbooks needed (~2-5k tokens instead of scanning all 33). Load only what the current stage
 or domain requires:
 
 ### Core Loop (M-H)
@@ -182,7 +182,7 @@ or domain requires:
 - Lead with the **verdict** (duplicate / variant / novel candidate + confidence), then
   primitive and preconditions, then the verbatim evidence chain, then what is **not** proven.
 - Timestamp and hash everything fetched or built; never inflate severity or speculate.
-- **Stall protocol:** A lane with no new evidence in one timebox is dead — record why and
+- **Stall protocol:** A lane with no new evidence in one timebox is dead; record why and
   pivot to another sink, surface, or component.
 
 ## Done means

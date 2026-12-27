@@ -96,6 +96,8 @@ EXPORTS: dict[str, str] = {
     "cmd_memory": "dossier",
     "cmd_audit": "dossier",
     "cmd_score": "dossier",
+    "export_dossier": "dossier",
+    "cmd_export": "dossier",
     # intel
     "LINT_RULES": "intel",
     "COMMON_TOKENS": "intel",
@@ -121,6 +123,8 @@ EXPORTS: dict[str, str] = {
     "cmd_kev": "intel",
     "cmd_variant": "intel",
     "cmd_sentinel_watch": "intel",
+    "import_boresight_intel": "intel",
+    "cmd_import_intel": "intel",
     # traps
     "TrapParser": "traps",
     "TRAP_BYPASS_PLAYBOOK": "traps",

@@ -116,7 +116,7 @@ telemetry, Landlock W^X sandboxes) with two distributed layers:
   daemon-checked unbans.
 
 **PoW interstitial note:** Hashcash gates such as Anubis express `rules.difficulty` in
-**leading hexadecimal zero characters** (`difficulty * 4` leading zero bits — e.g.,
+**leading hexadecimal zero characters** (`difficulty * 4` leading zero bits, e.g.,
 `difficulty: 5` = 20 zero bits). In v3.x, `metamorph pow` defaults to `--difficulty-unit bits`
 for backward compatibility; pass `--anubis` (or `--difficulty-unit hex`) when solving
 Anubis challenges so the solver matches the gate's nibble difficulty.
@@ -202,7 +202,7 @@ hidden links). Pass `--no-trap-preflight` when zero HTTP contact is required.
 ## 10. Stealth operating mode
 
 Stealth pairs a **coherent persona** (one cookie jar, agreeing UA, client hints,
-`sec-fetch-*`, `accept-language`, header order, and TLS stack class — self-checked against
+`sec-fetch-*`, `accept-language`, header order, and TLS stack class, self-checked against
 an echo endpoint) with an unpredictable **behavior chain** (shuffled independent targets,
 45-240 s jittered cadence passing delay CV >= 0.25 and max constant-delay run <= 2).
 Plan before contact with `metamorph stealth <dossier>` (writes `stealth-plan.json`) and

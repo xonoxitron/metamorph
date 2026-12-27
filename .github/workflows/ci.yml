@@ -127,6 +127,7 @@ jobs:
           (
             cd "$RUNNER_TEMP"
             "$RUNNER_TEMP/wheel-venv/bin/metamorph" --version
+            "$RUNNER_TEMP/wheel-venv/bin/python" -c "import metamorph_lib, pathlib; assert (pathlib.Path(metamorph_lib.__file__).with_name('py.typed')).is_file()"
             "$RUNNER_TEMP/wheel-venv/bin/metamorph" doctor
             "$RUNNER_TEMP/wheel-venv/bin/metamorph" init "$RUNNER_TEMP/wheel-venv-dossier" --name wheel-venv
             "$RUNNER_TEMP/wheel-venv/bin/metamorph" eval --standalone
@@ -142,6 +143,7 @@ jobs:
           (
             cd "$RUNNER_TEMP"
             PYTHONPATH="$TARGET" PATH="$TARGET/bin:$PATH" metamorph --version
+            PYTHONPATH="$TARGET" python -c "import metamorph_lib, pathlib; assert (pathlib.Path(metamorph_lib.__file__).with_name('py.typed')).is_file()"
             PYTHONPATH="$TARGET" PATH="$TARGET/bin:$PATH" metamorph doctor
             PYTHONPATH="$TARGET" PATH="$TARGET/bin:$PATH" metamorph init "$RUNNER_TEMP/wheel-target-dossier" --name wheel-target
             PYTHONPATH="$TARGET" PATH="$TARGET/bin:$PATH" metamorph eval --standalone

@@ -153,7 +153,7 @@ Android:
 | Notarization | gatekeeper | signed installer, `xattr` removal |
 
 macOS persistence and execution: LaunchAgents/Daemons, login items (`SMAppService` +
-Background Task Management / BTM — replacing the removed `AuthorizationExecuteWithPrivileges`
+Background Task Management / BTM, replacing the removed `AuthorizationExecuteWithPrivileges`
 API), configuration profiles, dylib hijacking, `osascript`, `launchctl`, and XPC services.
 Modern macOS surfaces BTM registrations to both users and EndpointSecurity; evasion is in
 parentage, signing trust, and timing, not in hiding the event.

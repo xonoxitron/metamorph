@@ -45,7 +45,7 @@ Verify that `cve-request.json` includes:
    - `"version": "4.0"`
    - `"vectorString"` containing all 11 mandatory Base metrics (`AV/AC/AT/PR/UI/VC/VI/VA/SC/SI/SA`)
    - numeric `"baseScore"` in `(0, 10]`
-   - `"baseSeverity"` (`"NONE" | "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"`)
+   - `"baseSeverity"` (`"LOW" | "MEDIUM" | "HIGH" | "CRITICAL"`)
 
 Minimal valid `metrics` snippet:
 
