@@ -22,10 +22,11 @@ pow                   # solve the machine-friendly gates honestly
 ## 1. Detect: `trap`
 
 `metamorph trap <url>` fetches the root page, robots.txt, and a fixed set of
-agent-discovery probes once each (browser-like client, no retries) and scores 47
+agent-discovery probes once each (browser-like client, no retries) and scores 50
 finding kinds into a verdict: `agent-trap-likely` (>= 6 points), `suspicious` (>= 3),
 or `low-signal`. Finding kinds cover trap and decision headers, hidden comments and
-links, cache-directive and metadata comments, internal/recon/neutral bait paths,
+links, Unicode tag/bidi prompt smuggling, CSS stealth prompt injections, SSE trickle
+tarpits, cache-directive and metadata comments, internal/recon/neutral bait paths,
 JSON-LD and trace-body canaries, peer-mesh and post-quantum headers, maze shapes and
 generators, robots and discovery bait, OpenAPI/GraphQL/sourcemap decoys, MCP bait and
 goal-sinks, tool-poisoning hints, user-enumeration decoys, behavioral metrics,
@@ -49,7 +50,7 @@ target looks trapped. Disable with `--no-trap-preflight` when zero contact is re
 
 ## 2. Bypass: `trap-bypass`
 
-`metamorph trap-bypass` maps every finding kind onto a 47-entry playbook. Each entry
+`metamorph trap-bypass` maps every finding kind onto a 50-entry playbook. Each entry
 answers three questions: the technique that neutralizes the trap, the discipline to
 hold while inside it, and the observable success check. Coverage is an enforced
 invariant - the test suite fails if the scanner can emit a kind the playbook cannot

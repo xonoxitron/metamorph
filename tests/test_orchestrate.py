@@ -404,8 +404,8 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         self.assertEqual(len(msgs[1]["content"]), 2)
         self.assertEqual([b["tool_use_id"] for b in msgs[1]["content"]], ["t1", "t2"])
 
-        # normalize_usage + local free providers (ollama, lmstudio, asmie) + env override + NormalizedUsage.add.
-        for free_prov in ("ollama", "lmstudio", "asmie"):
+        # normalize_usage + local free providers (ollama, lmstudio, asmie, boresight) + env override + NormalizedUsage.add.
+        for free_prov in ("ollama", "lmstudio", "asmie", "boresight"):
             u_free = mm.normalize_usage(
                 {"prompt_tokens": 500_000, "completion_tokens": 500_000},
                 model="dolphin3:8b",
@@ -430,11 +430,25 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         u2 = models.NormalizedUsage(input_tokens=10, output_tokens=5, total_tokens=15, estimated_cost_usd=0.01)
         self.assertEqual(u1.add(u2).total_tokens, 750_015)
 
-        # --provider asmie resolution, default base URL, env overrides, and $0.0 call cost.
+        # --provider asmie (8080) & boresight (8787) resolution, default base URLs, env overrides, and $0.0 call cost.
         asmie_cfg = mm.resolve_provider("asmie", model="qwen2.5-abliterate:32b")
         self.assertEqual(asmie_cfg["provider"], "asmie")
         self.assertEqual(asmie_cfg["api"], "openai")
-        self.assertEqual(asmie_cfg["base_url"], "http://localhost:11434/v1")
+        self.assertEqual(asmie_cfg["base_url"], "http://127.0.0.1:8080/v1")
+
+        bs_cfg = mm.resolve_provider("boresight", model="boresight-qwen3-8b")
+        self.assertEqual(bs_cfg["provider"], "boresight")
+        self.assertEqual(bs_cfg["api"], "openai")
+        self.assertEqual(bs_cfg["base_url"], "http://127.0.0.1:8787/v1")
+        with mock.patch.dict(
+            os.environ,
+            {"BORESIGHT_BASE_URL": self.base + "/v1", "BORESIGHT_MODEL": "local-boresight"},
+        ):
+            bs_env = mm.resolve_provider("boresight")
+            self.assertEqual(bs_env["base_url"], self.base + "/v1")
+            self.assertEqual(bs_env["model"], "local-boresight")
+            bs_res = mm.call_provider(bs_env, "sys", "prompt")
+            self.assertEqual(bs_res["normalized_usage"]["estimated_cost_usd"], 0.0)
         with mock.patch.dict(
             os.environ,
             {"ASMIE_BASE_URL": self.base + "/v1", "ASMIE_MODEL": "local-asmie"},

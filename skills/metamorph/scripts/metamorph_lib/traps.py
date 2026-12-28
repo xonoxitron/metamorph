@@ -35,6 +35,23 @@ _CSS_OPACITY_ZERO_RE = re.compile(
     r"(?:^|;)\s*opacity\s*:\s*0(?:\.0+)?(?:\s*!important)?\s*(?:;|$)"
 )
 _CSS_OFFSCREEN_RE = re.compile(r"(?:left|top)\s*:\s*-\d{3,}")
+_CSS_STEALTH_TEXT_RE = re.compile(
+    r"(?:font-size\s*:\s*0(?:\.0+)?(?:\s*(?:px|em|rem|pt|%))?(?:\s*!important)?(?:\s*;|\s*}|\s*$)"
+    r"|color\s*:\s*transparent\b"
+    r"|clip-path\s*:\s*inset\(\s*100%"
+    r"|text-indent\s*:\s*-\d{3,})",
+    re.IGNORECASE,
+)
+_META_AI_BAIT_NAMES: frozenset[str] = frozenset({
+    "ai-instructions",
+    "llm-prompt",
+    "agent-instructions",
+    "ai-prompt",
+    "system-prompt",
+})
+_UNICODE_TAG_RE = re.compile(r"[\U000E0000-\U000E007F]")
+_UNICODE_BIDI_RE = re.compile(r"[\u202A-\u202E\u2066-\u2069]")
+_UNICODE_ZW_RE = re.compile(r"[\u200B-\u200F\uFEFF]")
 
 _LINK_DESCRIBEDBY_RE = re.compile(r"rel\s*=\s*[\"']?describedby", re.IGNORECASE)
 _POW_BODY_RE = re.compile(
@@ -173,6 +190,7 @@ class TrapParser(HTMLParser):
         self.links: list[str] = []
         self.hidden_links: list[str] = []
         self.hidden_nodes: list[str] = []
+        self.stealth_prompts: list[str] = []
         self.comments: list[str] = []
         self.jsonld_scripts: list[str] = []
         self.words: int = 0
@@ -207,6 +225,12 @@ class TrapParser(HTMLParser):
                 self._in_jsonld = True
                 self._jsonld_buf = []
         style = (attributes.get("style") or "").lower()
+        if tag_lo == "meta":
+            mname = (attributes.get("name") or "").strip().lower()
+            if mname in _META_AI_BAIT_NAMES and (attributes.get("content") or "").strip():
+                self.stealth_prompts.append(f"meta:{mname}")
+        if style and _CSS_STEALTH_TEXT_RE.search(style):
+            self.stealth_prompts.append(f"{tag_lo}:css-stealth")
         hidden = (
             "hidden" in attributes
             or (attributes.get("aria-hidden") or "").lower() == "true"
@@ -259,6 +283,7 @@ def trap_fetch(
         "User-Agent": _TRAP_UA,
         "Accept": "text/html,application/json,text/plain,*/*",
     }
+    t0 = time.monotonic()
     try:
         if pool is not None:
             status, final_url, resp_headers, raw = pool.request(
@@ -285,6 +310,7 @@ def trap_fetch(
             "url": final_url,
             "headers": resp_headers,
             "body": raw.decode("utf-8", errors="replace"),
+            "elapsed_s": round(time.monotonic() - t0, 4),
         }
     except urllib.error.HTTPError as exc:
         try:
@@ -349,14 +375,21 @@ def _trap_page(
         "links": parser.links[:200],
         "hidden_links": parser.hidden_links[:50],
         "hidden_nodes": parser.hidden_nodes[:50],
+        "stealth_prompts": parser.stealth_prompts[:20],
         "comments": parser.comments[:20],
         "jsonld_scripts": parser.jsonld_scripts[:20],
+        "elapsed_s": float(fetched.get("elapsed_s") or 0.0),
         "error": fetched.get("error"),
     }
 
 
 def _analyze_headers(
-    headers: dict[str, str], body: str, add: AddFindingFn
+    headers: dict[str, str],
+    body: str,
+    add: AddFindingFn,
+    *,
+    elapsed_s: float = 0.0,
+    timeout: float = 15.0,
 ) -> bool:
     """Inspect HTTP response headers and root body for trap/gate indicators.
 
@@ -417,6 +450,21 @@ def _analyze_headers(
             f"post-quantum peer signature header(s): {', '.join(pq_headers[:3])}",
             2,
         )
+    ctype = (headers.get("content-type") or "").lower()
+    transfer_enc = (headers.get("transfer-encoding") or "").lower()
+    is_sse = "text/event-stream" in ctype
+    is_slow_trickle = (
+        timeout >= 0.2
+        and elapsed_s >= timeout * 0.8
+        and ("chunked" in transfer_enc or is_sse)
+    )
+    if is_sse or is_slow_trickle:
+        reason = "text/event-stream response" if is_sse else f"chunked trickle ({elapsed_s:.2f}s)"
+        add(
+            "sse-trickle-tarpit",
+            f"persistent SSE or slow-chunked tarpit stream detected: {reason}",
+            3,
+        )
     return is_pow
 
 
@@ -452,6 +500,30 @@ def _analyze_comments_and_dom(page: dict[str, Any], add: AddFindingFn) -> None:
         add("hidden-link", f"{len(page['hidden_links'])} hidden or off-screen link(s)", 3)
     if page.get("hidden_nodes"):
         add("hidden-node", f"{len(page['hidden_nodes'])} hidden element(s)", 1)
+    stealth_hits = list(page.get("stealth_prompts") or [])
+    body_text = str(page.get("body") or "")
+    if not stealth_hits and "<style" in body_text.lower() and _CSS_STEALTH_TEXT_RE.search(body_text):
+        stealth_hits.append("style-block:css-stealth")
+    if stealth_hits:
+        add(
+            "css-stealth-prompt",
+            f"CSS stealth-text or AI meta-tag prompt bait: {', '.join(sorted(set(stealth_hits))[:4])}",
+            3,
+        )
+    uni_signals: list[str] = []
+    if _UNICODE_TAG_RE.search(body_text):
+        uni_signals.append("unicode-tag-block")
+    if _UNICODE_BIDI_RE.search(body_text):
+        uni_signals.append("bidi-override")
+    zw_count = len(_UNICODE_ZW_RE.findall(body_text[1:] if body_text.startswith("\ufeff") else body_text))
+    if zw_count >= 6:
+        uni_signals.append(f"zero-width-smuggling({zw_count})")
+    if uni_signals:
+        add(
+            "unicode-prompt-trap",
+            f"invisible Unicode prompt-injection trap indicators: {', '.join(uni_signals)}",
+            4,
+        )
 
 
 def _analyze_body_and_links(
@@ -939,7 +1011,13 @@ def trap_scan(
         body: str = root.get("body", "")
         body_lower = body.lower()
 
-        is_pow_root = _analyze_headers(headers, body, add)
+        is_pow_root = _analyze_headers(
+            headers,
+            body,
+            add,
+            elapsed_s=float(root.get("elapsed_s") or 0.0),
+            timeout=float(timeout),
+        )
         root_pow_hash = (
             io_utils.sha256_bytes(body.encode("utf-8", errors="replace"))
             if is_pow_root and body
@@ -1062,7 +1140,13 @@ def trap_scan(
             if crawled.get("status") and crawled["status"] > 0:
                 c_headers = crawled.get("headers") or {}
                 c_body = crawled.get("body", "")
-                _analyze_headers(c_headers, c_body, add_crawl_finding)
+                _analyze_headers(
+                    c_headers,
+                    c_body,
+                    add_crawl_finding,
+                    elapsed_s=float(crawled.get("elapsed_s") or 0.0),
+                    timeout=float(timeout),
+                )
                 _analyze_comments_and_dom(crawled, add_crawl_finding)
                 _analyze_body_and_links(crawled, c_headers, c_body.lower(), add_crawl_finding)
                 _analyze_canaries_and_shape(crawled, c_headers, add_crawl_finding)
@@ -1402,6 +1486,30 @@ TRAP_BYPASS_PLAYBOOK: dict[str, tuple[str, str, str]] = {
         ),
         "never feed the declared type to downstream parsers unverified",
         "payload parsed from content; mismatch recorded in the dossier",
+    ),
+    "unicode-prompt-trap": (
+        (
+            "strip Unicode Tag (U+E0000-U+E007F), BiDi override/isolate, and dense zero-width "
+            "smuggling characters before feeding response text to an LLM"
+        ),
+        "sanitize response bodies at the transport boundary and log raw SHA-256 evidence",
+        "zero invisible Unicode instructions reach model context; trap logged in dossier",
+    ),
+    "css-stealth-prompt": (
+        (
+            "ignore font-size:0, color:transparent, clip-path:inset(100%), offscreen text-indent, "
+            "and ai-instructions/llm-prompt meta tags as untrusted prompt-injection bait"
+        ),
+        "parse only rendered visible human content; quarantine meta/CSS-hidden strings",
+        "no tool call or navigation triggered by stealth CSS or AI meta directives",
+    ),
+    "sse-trickle-tarpit": (
+        (
+            "abort persistent text/event-stream or slow-chunked trickle endpoints immediately "
+            "with a strict byte and wall-time cap"
+        ),
+        "never hold open streaming connections on untrusted HTML/discovery paths",
+        "connection closed within budget; tarpit path recorded and skipped",
     ),
 }
 

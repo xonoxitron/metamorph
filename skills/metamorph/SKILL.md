@@ -3,7 +3,7 @@ name: metamorph
 description: Use when hunting, proving, or weaponizing an unknown vulnerability on an authorized target; maps the target to known CVEs, harvests and dissects public PoCs, reconstructs root cause from patches, forges a novel exploit, and rules it out as a brand-new CVE with a duplicate-proof dossier.
 license: Apache-2.0
 metadata:
-  version: "3.2.0"
+  version: "3.3.0"
   domain: offensive-security
   loop: METAMORPH
 ---
@@ -103,11 +103,11 @@ snippets; full stage checklists live in `references/methodology.md` and `referen
 Run via `metamorph <cmd>` (installed wheel/package), `python3 -m metamorph_lib <cmd>`, or
 `python3 scripts/metamorph.py <cmd>` (stage keys: `M, E, T, A, M2, O, R, P, H`; global `-q`/`-v`):
 
-- **Routing & discovery:** `guide [--stage S] [--domain D] [--query Q] [--json]`, `completion bash|zsh|fish`, `doctor [--json]`
-- **Campaign & gates:** `init [--profile generic|web|binary|kernel|cloud|api]`, `status`, `next`, `run [--all]`, `validate [--strict] [--explain GATE] [--json]`, `audit`, `verify [--out|--no-write]`, `score`, `chain [--out|--no-write]`, `hypotheses`, `variant [--out|--no-write]`, `memory`, `render [--out]`
-- **Intel & quarantine:** `query --cve/--purl`, `kev [--related]`, `import-intel --from-boresight <FILE>`, `export --target boresight|caisson-pov|ironforge-sarif [--out]`, `fetch --out [--max-bytes] [--block-private]`, `lint [--json]`
-- **Agent defense:** `trap`, `trap-bypass`, `preflight [--json] [--out|--no-write]`, `stealth [--check] [--json]`, `exposure`, `pow [--anubis|--difficulty-unit bits|hex] [--nonce-format decimal|hex] [--workers N] [--json]`, `sentinel-watch`
-- **Orchestration & evolution:** `orchestrate {init,status,claim,release,handoff,next,prompt,run [--no-advance],agent [--max-cost-usd],swarm [--max-cost-usd],providers,ping}` (`--provider` includes air-gapped local `asmie`, `ollama`, `lmstudio` at `$0.0` cost), `distill <path> [--check|--apply|--out]`, `evolve <path> [--apply|--out]`, `eval [--standalone]`
+- **Routing & discovery:** `guide [--stage S] [--domain D] [--query Q] [--json]`, `completion bash|zsh|fish`, `doctor [--json]`, `mcp [--root DIR] [--allow-private]` (native stdio JSON-RPC 2.0 MCP server exposing 18 sandboxed tools, `metamorph://` resources, and prompts)
+- **Campaign & gates:** `init [--profile generic|web|binary|kernel|cloud|api]`, `status`, `next`, `run [--all]`, `validate [--strict] [--explain GATE] [--json]`, `audit`, `verify [--out|--no-write]`, `score`, `cvss <vector> [--json]` (FIRST.org CVSS v4.0 MacroVector calculator), `chain [--out|--no-write]`, `hypotheses`, `variant [--out|--no-write]`, `memory`, `render [--out]`
+- **Intel & quarantine:** `query --cve/--purl`, `kev [--related]`, `import-intel --from-boresight|--from-sarif|--from-shearwall <FILE>`, `export --target boresight|caisson-pov|ironforge-sarif|bounty-report-studio|shearwall [--out]`, `fetch --out [--max-bytes] [--block-private]`, `lint [--json]`
+- **Agent defense:** `trap` (50 trap kinds), `trap-bypass`, `preflight [--json] [--out|--no-write]`, `stealth [--check] [--json]`, `exposure`, `pow [--anubis|--difficulty-unit bits|hex] [--nonce-format decimal|hex] [--workers N] [--json]`, `sentinel-watch`
+- **Orchestration & evolution:** `orchestrate {init,status,claim,release,handoff,next,prompt,run [--no-advance],agent [--max-cost-usd],swarm [--max-cost-usd],providers,ping}` (`--provider` includes air-gapped local `asmie` `:8080`, `boresight` `:8787`, `ollama` `:11434`, `lmstudio` `:1234` at `$0.0` cost), `distill <path> [--check|--apply|--out]`, `evolve <path> [--apply|--out]`, `eval [--standalone]`
 
 ## Dossier layout quick-reference
 

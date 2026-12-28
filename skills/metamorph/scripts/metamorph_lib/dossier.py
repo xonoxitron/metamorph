@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import config, io_utils
+from . import config, cvss4, io_utils
 
 if TYPE_CHECKING:
     from . import models
@@ -231,26 +231,42 @@ def _has_valid_cvss4(cve: Any, raw_text: str) -> tuple[bool, str]:
     metrics = cna.get("metrics") if isinstance(cna, dict) else None
     if not isinstance(metrics, list):
         return False, "strict: no metrics list in cve-request.json"
-    saw_cvss = False
     for item in metrics:
         if not isinstance(item, dict):
             continue
         cvss = item.get("cvssV4_0")
         if not isinstance(cvss, dict):
             continue
-        saw_cvss = True
         vec = cvss.get("vectorString")
-        if not isinstance(vec, str) or not _CVSS4_VECTOR_RE.fullmatch(vec.strip()):
+        if not isinstance(vec, str) or not vec.strip():
             return (
                 False,
                 "strict: CVSS 4.0 vectorString invalid (must specify all 11 base metrics: "
                 "AV/AC/AT/PR/UI/VC/VI/VA/SC/SI/SA)",
             )
+        try:
+            computed = cvss4.calculate_cvss4(vec)
+        except ValueError as exc:
+            return False, f"strict: CVSS 4.0 vectorString invalid ({exc})"
         score = cvss.get("baseScore")
         if isinstance(score, bool) or not isinstance(score, (int, float)):
             return False, "strict: CVSS 4.0 baseScore missing or non-numeric"
         if not math.isfinite(score) or score <= 0.0 or score > 10.0:
             return False, f"strict: CVSS 4.0 baseScore must be in (0, 10] (found {score})"
+        computed_score = float(computed["score"])
+        computed_sev = str(computed["severity"])
+        if computed_score <= 0.0 or computed_sev not in _VALID_CVSS4_SEVERITIES:
+            return (
+                False,
+                f"strict: CVSS 4.0 vectorString computes to {computed_score:.1f} {computed_sev} "
+                "(must be > 0.0)",
+            )
+        if abs(float(score) - computed_score) > 0.1 + 1e-9:
+            return (
+                False,
+                f"strict: CVSS 4.0 baseScore {float(score):.1f} disagrees with computed "
+                f"MacroVector score {computed_score:.1f} ({computed_sev}) for {computed['vector']}",
+            )
         severity = cvss.get("baseSeverity")
         if not isinstance(severity, str) or severity not in _VALID_CVSS4_SEVERITIES:
             return (
@@ -259,15 +275,17 @@ def _has_valid_cvss4(cve: Any, raw_text: str) -> tuple[bool, str]:
                 "LOW|MEDIUM|HIGH|CRITICAL",
             )
         expected_sev = _expected_cvss4_severity(float(score))
-        if severity != expected_sev:
+        if severity != expected_sev or severity != computed_sev:
             return (
                 False,
-                f"strict: CVSS 4.0 baseSeverity {severity} disagrees with baseScore {score:.1f} "
-                f"(expected {expected_sev})",
+                f"strict: CVSS 4.0 baseSeverity {severity} disagrees with computed "
+                f"{computed_score:.1f} {computed_sev} (baseScore {float(score):.1f})",
             )
-        return True, f"CVSS 4.0 vector, baseScore {score:.1f}, and baseSeverity {severity} valid"
-    if saw_cvss:
-        return False, "strict: CVSS 4.0 metric failed validation"
+        return (
+            True,
+            f"CVSS 4.0 vector, baseScore {float(score):.1f}, and baseSeverity {severity} valid "
+            f"(computed {computed_score:.1f} {computed_sev}, MV {computed['macro_vector']})",
+        )
     return False, "strict: no valid CVSS 4.0 metric in cve-request.json"
 
 
@@ -1326,8 +1344,8 @@ GATE_EXPLANATIONS: dict[str, models.GateExplanation] = {
         "strict_only": True,
         "required_files": ["cve-request.json"],
         "checks": [
-            "`containers.cna.metrics[].cvssV4_0` has full 11-metric CVSS 4.0 `vectorString` (AV/AC/AT/PR/UI/VC/VI/VA/SC/SI/SA)",
-            "`baseScore` finite in `(0, 10]` and CVE 5.1 `baseSeverity` in `LOW|MEDIUM|HIGH|CRITICAL` matching the score band",
+            "`containers.cna.metrics[].cvssV4_0` has canonical 11-metric CVSS 4.0 `vectorString` (AV/AC/AT/PR/UI/VC/VI/VA/SC/SI/SA)",
+            "`baseScore` matches exact FIRST.org CVSS 4.0 MacroVector score (<= 0.1 delta, in `(0, 10]`) and `baseSeverity` matches computed qualitative rating",
         ],
         "schema_or_regex": "CVSS:4.0/AV:[NALP]/AC:[LH]/AT:[NP]/PR:[NLH]/UI:[NPA]/VC:[HLN]/VI:[HLN]/VA:[HLN]/SC:[HLN]/SI:[HLN]/SA:[HLN]",
         "minimal_snippet": '{"cvssV4_0":{"version":"4.0","vectorString":"CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N","baseScore":8.6,"baseSeverity":"HIGH"}}',
@@ -1829,18 +1847,18 @@ def cmd_memory(args: Any) -> int:
 # --------------------------------------------------------------------------- audit & score
 
 
-def cmd_audit(args: Any) -> int:
-    """Strict offensive-quality audit of a dossier. Weighted, fail-closed."""
-    d = Path(args.dir)
-    if not (d / "dossier.json").exists():
-        config.die(f"not a dossier: {d}")
-    ctx = io_utils.DossierContext(d)
+def audit_dossier(d: Path | str, min_score: int = 90) -> dict[str, Any]:
+    """Compute the strict weighted 100-point offensive-quality audit report for a dossier."""
+    root = Path(d)
+    if not (root / "dossier.json").exists():
+        raise ValueError(f"not a dossier: {root}")
+    ctx = io_utils.DossierContext(root)
     manifest = ctx.json("dossier.json")
     manifest_dict = manifest if isinstance(manifest, dict) else {}
-    hypotheses, hyp_src = _load_hypotheses_with_source(d, ctx=ctx)
+    hypotheses, hyp_src = _load_hypotheses_with_source(root, ctx=ctx)
     hyp_raw = ctx.text(hyp_src)
     scope = ctx.text("00-scope.md")
-    root = ctx.text("root-cause.md")
+    root_md = ctx.text("root-cause.md")
     lab = ctx.text("lab-validation.md")
     weapon = ctx.text("weaponization.md")
     novelty = ctx.text("novelty-dossier.md")
@@ -1859,8 +1877,8 @@ def cmd_audit(args: Any) -> int:
     add(
         "root cause",
         10,
-        bool(_STATEMENT_HEADING_RE.search(root)) and not config.has_placeholder(root),
-        "falsifiable statement" if root else "root-cause.md missing",
+        bool(_STATEMENT_HEADING_RE.search(root_md)) and not config.has_placeholder(root_md),
+        "falsifiable statement" if root_md else "root-cause.md missing",
     )
 
     hyp_clean = not config.has_placeholder(hyp_raw)
@@ -1902,7 +1920,7 @@ def cmd_audit(args: Any) -> int:
         "weaponization.md",
     )
 
-    det_ok, det_count = _has_non_placeholder_files(d / "detection")
+    det_ok, det_count = _has_non_placeholder_files(root / "detection")
     add("detections", 10, det_ok, f"{det_count} non-placeholder file(s)")
 
     rows, sources = parse_novelty_log(novelty)
@@ -1915,23 +1933,31 @@ def cmd_audit(args: Any) -> int:
 
     score = sum(int(c["weight"]) for c in criteria if c["ok"])
     total = sum(int(c["weight"]) for c in criteria)
-    result = {
-        "dossier": str(d.resolve()),
+    return {
+        "dossier": str(root.resolve()),
         "score": score,
         "total": total,
-        "min_score": args.min_score,
-        "pass": score >= args.min_score,
+        "min_score": min_score,
+        "pass": score >= min_score,
         "criteria": criteria,
     }
+
+
+def cmd_audit(args: Any) -> int:
+    """Strict offensive-quality audit of a dossier. Weighted, fail-closed."""
+    try:
+        result = audit_dossier(Path(args.dir), min_score=args.min_score)
+    except ValueError as exc:
+        config.die(str(exc))
     if args.json:
         print(json.dumps(result, indent=2))
     else:
-        print(f"audit {d.resolve()}")
-        for c in criteria:
+        print(f"audit {result['dossier']}")
+        for c in result["criteria"]:
             pts = c["weight"] if c["ok"] else 0
             status = "PASS" if c["ok"] else "FAIL"
             print(f"  {c['check']:<18} {pts:2d}/{c['weight']:2d}  {status}  {c['detail']}")
-        print(f"\nscore {score}/{total} (minimum {args.min_score})")
+        print(f"\nscore {result['score']}/{result['total']} (minimum {args.min_score})")
     return 0 if result["pass"] else 1
 
 
@@ -1977,10 +2003,17 @@ def cmd_score(args: Any) -> int:
     return 0
 
 
-# --------------------------------------------------------------------------- 7-tool suite export
+# --------------------------------------------------------------------------- suite & companion export
 
-_EXPORT_TARGETS: tuple[str, ...] = ("boresight", "caisson-pov", "ironforge-sarif")
+_EXPORT_TARGETS: tuple[str, ...] = (
+    "boresight",
+    "caisson-pov",
+    "ironforge-sarif",
+    "bounty-report-studio",
+    "shearwall",
+)
 _CWE_EXTRACT_RE = re.compile(r"\bCWE-\d{1,5}\b", re.IGNORECASE)
+_ATTACK_TECH_RE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 _SINK_LOC_RE = re.compile(r"\b([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,6}):(\d{1,7})\b")
 _PURL_SLUG_RE = re.compile(r"[^a-z0-9._-]+")
 _ISO_DATE_PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})")
@@ -1998,6 +2031,45 @@ def _clean_section_text(body: str | None) -> str:
     return " ".join(lines).strip()
 
 
+def _sanitize_no_nul(text: str) -> str:
+    return text.replace("\x00", "")
+
+
+def _sarif_fingerprint(*parts: str) -> str:
+    joined = "\x1f".join(parts).encode("utf-8", errors="replace")
+    return io_utils.sha256_bytes(joined)[:32]
+
+
+def _resolve_cvss4_effective(
+    cvss_info: dict[str, Any],
+) -> tuple[float | None, str, str, dict[str, Any] | None]:
+    """Return (score, severity, canonical_vector, computed_dict) preferring exact CVSS 4.0 calc."""
+    vec = _str_field(cvss_info, "vectorString")
+    if vec:
+        try:
+            computed = cvss4.calculate_cvss4(vec)
+            return (
+                float(computed["score"]),
+                str(computed["severity"]),
+                str(computed["vector"]),
+                computed,
+            )
+        except ValueError:
+            pass
+    raw_score = cvss_info.get("baseScore")
+    score: float | None = (
+        float(raw_score)
+        if isinstance(raw_score, (int, float))
+        and not isinstance(raw_score, bool)
+        and math.isfinite(float(raw_score))
+        else None
+    )
+    sev = _str_field(cvss_info, "baseSeverity").upper()
+    if sev not in _VALID_CVSS4_SEVERITIES:
+        sev = _expected_cvss4_severity(score) if (score is not None and score > 0.0) else "MEDIUM"
+    return score, sev, "", None
+
+
 def _extract_dossier_export_context(root: Path) -> dict[str, Any]:
     ctx = io_utils.DossierContext(root)
     manifest = ctx.json("dossier.json")
@@ -2010,12 +2082,17 @@ def _extract_dossier_export_context(root: Path) -> dict[str, Any]:
     cve_d = cve_req if isinstance(cve_req, dict) else {}
     chain = ctx.json("chain.json")
     chain_d = chain if isinstance(chain, dict) else {}
+    variants_doc = ctx.json("variant-candidates.json")
+    variants_d = variants_doc if isinstance(variants_doc, dict) else {}
     root_md = ctx.text("root-cause.md")
     lab_md = ctx.text("lab-validation.md")
+    weapon_md = ctx.text("weaponization.md")
+    advisory_md = ctx.text("disclosure/advisory.md") or ctx.text("advisory.md")
     hyps = load_hypotheses(root, ctx=ctx)
     mem_rows = io_utils.read_jsonl_rows(root / "memory.jsonl")
 
     dossier_name = _str_field(manifest_d, "name") or root.name
+    profile = _str_field(manifest_d, "profile") or "generic"
     target_obj = manifest_d.get("target")
     target_d = target_obj if isinstance(target_obj, dict) else {}
     target_name = _str_field(target_d, "name") or dossier_name
@@ -2087,6 +2164,7 @@ def _extract_dossier_export_context(root: Path) -> dict[str, Any]:
             if isinstance(m_item, dict) and isinstance(m_item.get("cvssV4_0"), dict):
                 cvss_info = dict(m_item["cvssV4_0"])
                 break
+    eff_score, eff_sev, eff_vec, cvss_computed = _resolve_cvss4_effective(cvss_info)
 
     sink_file = "root-cause.md"
     sink_line = 1
@@ -2098,15 +2176,45 @@ def _extract_dossier_export_context(root: Path) -> dict[str, Any]:
     reproducer = _clean_section_text(_extract_section(lab_md, "Reproducer"))
     if config.has_placeholder(reproducer):
         reproducer = ""
+    lab_env = _clean_section_text(_extract_section(lab_md, "Environment"))
+    if config.has_placeholder(lab_env):
+        lab_env = ""
+
+    exploit_obj = manifest_d.get("exploit")
+    exploit_d = exploit_obj if isinstance(exploit_obj, dict) else {}
+    repro_rate = _str_field(exploit_d, "reliability")
+    m_rate = _SUCCESS_RATE_RE.search(lab_md)
+    if not repro_rate and m_rate:
+        repro_rate = f"{m_rate.group(1)}/{m_rate.group(2)}"
 
     reg_dir = root / "90-regression"
     regression_drivers: list[str] = []
+    regression_snippet = ""
     if reg_dir.is_dir():
         for p in sorted(reg_dir.glob("*")):
             if p.is_file() and not p.is_symlink():
                 txt = io_utils.read_text(p)
                 if txt.strip() and not config.has_placeholder(txt):
-                    regression_drivers.append(p.relative_to(root).as_posix())
+                    rel_p = p.relative_to(root).as_posix()
+                    regression_drivers.append(rel_p)
+                    if not regression_snippet:
+                        regression_snippet = txt[:4096]
+
+    det_dir = root / "detection"
+    detection_artifacts: list[dict[str, str]] = []
+    if det_dir.is_dir():
+        for p in sorted(det_dir.glob("*")):
+            if p.is_file() and not p.is_symlink():
+                txt = io_utils.read_text(p)
+                if txt.strip() and not config.has_placeholder(txt):
+                    detection_artifacts.append(
+                        {
+                            "path": p.relative_to(root).as_posix(),
+                            "excerpt": txt.strip()[:600],
+                        }
+                    )
+
+    attack_techniques = sorted(set(_ATTACK_TECH_RE.findall(weapon_md)))
 
     target_purl = ""
     raw_comps = tmap_d.get("components")
@@ -2121,8 +2229,6 @@ def _extract_dossier_export_context(root: Path) -> dict[str, Any]:
         ver_suffix = f"@{target_build}" if target_build else ""
         target_purl = f"pkg:generic/{_slugify_purl(target_name)}{ver_suffix}"
 
-    exploit_obj = manifest_d.get("exploit")
-    exploit_d = exploit_obj if isinstance(exploit_obj, dict) else {}
     primitive = _str_field(exploit_d, "primitive")
     if not primitive and hyps:
         primitive = _str_field(hyps[0], "primitive")
@@ -2144,8 +2250,16 @@ def _extract_dossier_export_context(root: Path) -> dict[str, Any]:
     verdict_obj = manifest_d.get("verdict")
     verdict_d = verdict_obj if isinstance(verdict_obj, dict) else {}
 
+    raw_vmatches = variants_d.get("matches")
+    variant_candidates = (
+        [vm for vm in raw_vmatches if isinstance(vm, dict)]
+        if isinstance(raw_vmatches, list)
+        else []
+    )
+
     return {
         "dossier_name": dossier_name,
+        "profile": profile,
         "target_name": target_name,
         "target_build": target_build,
         "cve_id": cve_id,
@@ -2153,12 +2267,22 @@ def _extract_dossier_export_context(root: Path) -> dict[str, Any]:
         "title": title,
         "description": description,
         "root_cause": root_stmt or description,
+        "advisory_text": advisory_md if not config.has_placeholder(advisory_md) else "",
         "cwe_ids": cwe_ids,
         "cvss": cvss_info,
+        "cvss_score": eff_score,
+        "cvss_severity": eff_sev,
+        "cvss_vector": eff_vec,
+        "cvss_computed": cvss_computed,
         "sink_file": sink_file,
         "sink_line": sink_line,
         "reproducer": reproducer,
+        "lab_env": lab_env,
+        "repro_rate": repro_rate,
         "regression_drivers": regression_drivers,
+        "regression_snippet": regression_snippet,
+        "detection_artifacts": detection_artifacts,
+        "attack_techniques": attack_techniques,
         "target_purl": target_purl,
         "vuln_class": vuln_class,
         "primitive": primitive,
@@ -2167,6 +2291,7 @@ def _extract_dossier_export_context(root: Path) -> dict[str, Any]:
         "kev_catalog_entry": kev_catalog_entry,
         "chain_links": chain_links,
         "chain_reliability": chain_rel,
+        "variant_candidates": variant_candidates,
         "hypotheses": hyps,
         "memory": mem_rows,
         "verdict": verdict_d,
@@ -2176,9 +2301,8 @@ def _extract_dossier_export_context(root: Path) -> dict[str, Any]:
 def _export_boresight(info: dict[str, Any]) -> dict[str, Any]:
     variants: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
-    cvss = info["cvss"]
-    primary_sev = str(cvss.get("baseSeverity") or "HIGH").lower()
-    primary_score = cvss.get("baseScore")
+    primary_sev = str(info["cvss_severity"] or "HIGH").lower()
+    primary_score = info["cvss_score"]
     if info["cve_id"]:
         seen_ids.add(info["cve_id"])
         variants.append(
@@ -2187,7 +2311,7 @@ def _export_boresight(info: dict[str, Any]) -> dict[str, Any]:
                 "cve_id": info["cve_id"],
                 "name": info["title"],
                 "severity": primary_sev,
-                "cvss": primary_score if isinstance(primary_score, (int, float)) else None,
+                "cvss": primary_score,
                 "kev": bool(info["kev_catalog_entry"]),
                 "epss_percent": None,
                 "version_fit": info["target_build"] or None,
@@ -2213,18 +2337,45 @@ def _export_boresight(info: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
-    findings: list[dict[str, Any]] = [
-        {
-            "id": info["cve_id"] or f"metamorph-{info['dossier_name']}",
-            "title": info["title"],
-            "severity": primary_sev,
-            "target": info["target_name"],
-            "technology": info["target_name"],
-            "cve_id": info["cve_id"] or None,
-            "cwe_id": info["cwe_ids"][0] if info["cwe_ids"] else None,
-            "detail": info["root_cause"][:400],
-        }
-    ]
+    # Deduplicate findings against kev_and_cve_variants so boresight enrich never double-counts
+    # the primary CVE. Include unassigned findings and distinct variant hits in `findings`.
+    findings: list[dict[str, Any]] = []
+    if not info["cve_id"]:
+        findings.append(
+            {
+                "id": f"metamorph-{info['dossier_name']}",
+                "title": info["title"],
+                "severity": primary_sev,
+                "target": info["target_name"],
+                "technology": info["target_name"],
+                "cve_id": None,
+                "cwe_id": info["cwe_ids"][0] if info["cwe_ids"] else None,
+                "detail": info["root_cause"][:400],
+            }
+        )
+    seen_var_locs: set[tuple[str, int]] = set()
+    for idx, vm in enumerate(info["variant_candidates"], 1):
+        vfile = _str_field(vm, "file")
+        vline = int(vm.get("line") or 1) if isinstance(vm.get("line"), int) else 1
+        if not vfile or (vfile, vline) in seen_var_locs:
+            continue
+        seen_var_locs.add((vfile, vline))
+        if len(findings) >= 25:
+            break
+        vpat = _str_field(vm, "pattern") or "variant"
+        findings.append(
+            {
+                "id": f"metamorph-{info['dossier_name']}-var-{idx}",
+                "title": f"Variant candidate ({vpat}) at {vfile}:{vline}",
+                "severity": "medium",
+                "target": f"{vfile}:{vline}",
+                "technology": info["target_name"],
+                "cve_id": None,
+                "cwe_id": info["cwe_ids"][0] if info["cwe_ids"] else None,
+                "detail": (_str_field(vm, "text") or vpat)[:400],
+            }
+        )
+
     prior_art: list[dict[str, Any]] = []
     bypasses: list[dict[str, Any]] = []
     for idx, row in enumerate(info["memory"], 1):
@@ -2301,40 +2452,363 @@ def _export_caisson_pov(info: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _sarif_level(sev: str) -> str:
+    s = sev.upper()
+    if s in ("CRITICAL", "HIGH"):
+        return "error"
+    if s == "MEDIUM":
+        return "warning"
+    return "note"
+
+
 def _export_ironforge_sarif(info: dict[str, Any]) -> dict[str, Any]:
-    rule_id = info["cve_id"] or f"METAMORPH-{_slugify_purl(info['dossier_name']).upper()}"
-    cvss = info["cvss"]
-    sev = str(cvss.get("baseSeverity") or "MEDIUM").upper()
-    level = "error" if sev in ("CRITICAL", "HIGH") else ("warning" if sev == "MEDIUM" else "note")
-    raw_score = cvss.get("baseScore")
-    sec_sev = (
-        f"{float(raw_score):.1f}"
-        if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool)
-        else "5.0"
-    )
+    primary_rule_id = info["cve_id"] or f"METAMORPH-{_slugify_purl(info['dossier_name']).upper()}"
+    sev = str(info["cvss_severity"] or "MEDIUM").upper()
+    level = _sarif_level(sev)
+    eff_score = info["cvss_score"]
+    sec_sev = f"{float(eff_score):.1f}" if eff_score is not None else "5.0"
+
+    rules: list[dict[str, Any]] = []
+    rule_index_by_id: dict[str, int] = {}
+
+    def _register_rule(
+        rid: str,
+        name: str,
+        short_desc: str,
+        full_desc: str,
+        r_level: str,
+        r_props: dict[str, Any],
+    ) -> int:
+        existing = rule_index_by_id.get(rid)
+        if existing is not None:
+            return existing
+        idx = len(rules)
+        rule_index_by_id[rid] = idx
+        rules.append(
+            {
+                "id": rid,
+                "name": name,
+                "shortDescription": {"text": short_desc},
+                "fullDescription": {"text": full_desc},
+                "defaultConfiguration": {"level": r_level},
+                "properties": r_props,
+            }
+        )
+        return idx
+
     tags = ["security", "metamorph", *info["cwe_ids"]]
     if info["cve_id"]:
         tags.append(info["cve_id"])
-    rule_props: dict[str, Any] = {
+    if info["kev_catalog_entry"]:
+        tags.append("cisa-kev")
+    tags.extend(f"mitre-attack:{tech}" for tech in info["attack_techniques"])
+
+    primary_rule_props: dict[str, Any] = {
         "tags": tags,
+        "precision": "very-high",
         "security-severity": sec_sev,
         "baseSeverity": sev,
+        "kevPriority": bool(info["kev_catalog_entry"]),
     }
-    if _str_field(cvss, "vectorString"):
-        rule_props["cvssV4_0"] = _str_field(cvss, "vectorString")
+    if info["cvss_vector"]:
+        primary_rule_props["cvssV4_0"] = info["cvss_vector"]
 
-    result_props: dict[str, Any] = {
+    primary_idx = _register_rule(
+        primary_rule_id,
+        info["title"],
+        info["title"],
+        info["root_cause"],
+        level,
+        primary_rule_props,
+    )
+
+    cvss_result_obj = dict(info["cvss"])
+    if info["cvss_computed"] is not None:
+        cvss_result_obj["version"] = "4.0"
+        cvss_result_obj["vectorString"] = info["cvss_computed"]["vector"]
+        cvss_result_obj["baseScore"] = info["cvss_computed"]["score"]
+        cvss_result_obj["baseSeverity"] = info["cvss_computed"]["severity"]
+        cvss_result_obj["macroVector"] = info["cvss_computed"]["macro_vector"]
+
+    primary_props: dict[str, Any] = {
         "dossier": info["dossier_name"],
         "target": info["target_name"],
         "cweIds": info["cwe_ids"],
         "exploitRung": info["rung"],
         "chainReliability": round(float(info["chain_reliability"]), 4),
+        "severity": sev.lower(),
+        "security-severity": sec_sev,
+        "kevPriority": bool(info["kev_catalog_entry"]),
         "verdict": info["verdict"],
     }
     if info["cve_id"]:
-        result_props["cveId"] = info["cve_id"]
-    if cvss:
-        result_props["cvssV4_0"] = cvss
+        primary_props["cveId"] = info["cve_id"]
+    if cvss_result_obj:
+        primary_props["cvssV4_0"] = cvss_result_obj
+
+    primary_fp = _sarif_fingerprint(
+        info["dossier_name"], primary_rule_id, info["sink_file"], str(info["sink_line"])
+    )
+    results: list[dict[str, Any]] = [
+        {
+            "ruleId": primary_rule_id,
+            "ruleIndex": primary_idx,
+            "level": level,
+            "message": {"text": info["root_cause"]},
+            "locations": [
+                {
+                    "physicalLocation": {
+                        "artifactLocation": {
+                            "uri": info["sink_file"],
+                            "uriBaseId": "%SRCROOT%",
+                        },
+                        "region": {"startLine": info["sink_line"]},
+                    }
+                }
+            ],
+            "partialFingerprints": {
+                "metamorph/v1": primary_fp,
+                "primaryLocationLineHash": _sarif_fingerprint(
+                    info["sink_file"], str(info["sink_line"]), primary_rule_id
+                ),
+            },
+            "properties": primary_props,
+        }
+    ]
+
+    # Multi-link chain primitives (emit link findings when dossier proves a multi-step chain).
+    if len(info["chain_links"]) > 1:
+        for lk in info["chain_links"]:
+            lid = _str_field(lk, "id")
+            if not lid:
+                continue
+            layer = _str_field(lk, "layer") or "L5"
+            boundary = _str_field(lk, "boundary") or "boundary"
+            prim = _str_field(lk, "primitive") or info["primitive"] or "primitive"
+            consumer = _str_field(lk, "consumer")
+            lk_rule_id = f"{primary_rule_id}::CHAIN-{lid}"
+            lk_score = max(4.0, (float(eff_score) - 0.5) if eff_score is not None else 6.5)
+            lk_sev = _expected_cvss4_severity(lk_score)
+            lk_level = _sarif_level(lk_sev)
+            lk_idx = _register_rule(
+                lk_rule_id,
+                f"Chain link {lid}: {prim}",
+                f"Exploit chain link {lid} ({layer} / {boundary}): {prim}",
+                f"Chained primitive {prim} crossing {boundary} consumed by {consumer or 'next stage'}.",
+                lk_level,
+                {
+                    "tags": ["security", "metamorph", "exploit-chain", *info["cwe_ids"]],
+                    "precision": "high",
+                    "security-severity": f"{lk_score:.1f}",
+                    "baseSeverity": lk_sev,
+                },
+            )
+            lk_fp = _sarif_fingerprint(info["dossier_name"], lk_rule_id, layer, boundary, prim)
+            results.append(
+                {
+                    "ruleId": lk_rule_id,
+                    "ruleIndex": lk_idx,
+                    "level": lk_level,
+                    "message": {
+                        "text": (
+                            f"Chain link {lid} ({layer} {boundary}): primitive={prim} "
+                            f"-> consumer={consumer or 'n/a'} "
+                            f"(reliability={lk.get('reliability')})"
+                        )
+                    },
+                    "locations": [
+                        {
+                            "physicalLocation": {
+                                "artifactLocation": {
+                                    "uri": info["sink_file"],
+                                    "uriBaseId": "%SRCROOT%",
+                                },
+                                "region": {"startLine": info["sink_line"]},
+                            },
+                            "logicalLocations": [
+                                {
+                                    "name": lid,
+                                    "fullyQualifiedName": (
+                                        f"metamorph/{info['dossier_name']}/{layer}/{prim}"
+                                    ),
+                                    "kind": "module",
+                                }
+                            ],
+                        }
+                    ],
+                    "partialFingerprints": {
+                        "metamorph/v1": lk_fp,
+                        "primaryLocationLineHash": _sarif_fingerprint(
+                            info["sink_file"], str(info["sink_line"]), lk_rule_id
+                        ),
+                    },
+                    "properties": {
+                        "dossier": info["dossier_name"],
+                        "chainLinkId": lid,
+                        "layer": layer,
+                        "boundary": boundary,
+                        "primitive": prim,
+                        "consumer": consumer,
+                        "reliability": lk.get("reliability"),
+                        "severity": lk_sev.lower(),
+                        "security-severity": f"{lk_score:.1f}",
+                    },
+                }
+            )
+
+    # Variant candidates from Stage A `variant-candidates.json`.
+    seen_variants: set[tuple[str, int, str]] = set()
+    variant_count = 0
+    for vm in info["variant_candidates"]:
+        vfile = _str_field(vm, "file")
+        vline = int(vm.get("line") or 1) if isinstance(vm.get("line"), int) else 1
+        vpat = _str_field(vm, "pattern") or "variant"
+        if not vfile or (vfile == info["sink_file"] and vline == info["sink_line"]):
+            continue
+        vkey = (vfile, vline, vpat)
+        if vkey in seen_variants:
+            continue
+        seen_variants.add(vkey)
+        variant_count += 1
+        if variant_count > 50:
+            break
+        vrule_id = f"{primary_rule_id}::VARIANT"
+        vidx = _register_rule(
+            vrule_id,
+            f"Root-cause variant candidate ({info['dossier_name']})",
+            f"Potential variant of {primary_rule_id}",
+            f"Source pattern match sharing root-cause tokens with {primary_rule_id}.",
+            "warning",
+            {
+                "tags": ["security", "metamorph", "variant", *info["cwe_ids"]],
+                "precision": "medium",
+                "security-severity": "6.5",
+                "baseSeverity": "MEDIUM",
+            },
+        )
+        vfp = _sarif_fingerprint(info["dossier_name"], vrule_id, vfile, str(vline), vpat)
+        results.append(
+            {
+                "ruleId": vrule_id,
+                "ruleIndex": vidx,
+                "level": "warning",
+                "message": {
+                    "text": (
+                        f"Variant candidate matching `{vpat}` at {vfile}:{vline}: "
+                        f"{_str_field(vm, 'text')[:200]}"
+                    )
+                },
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": vfile, "uriBaseId": "%SRCROOT%"},
+                            "region": {"startLine": max(1, vline)},
+                        }
+                    }
+                ],
+                "partialFingerprints": {
+                    "metamorph/v1": vfp,
+                    "primaryLocationLineHash": _sarif_fingerprint(vfile, str(vline), vpat),
+                },
+                "properties": {
+                    "dossier": info["dossier_name"],
+                    "pattern": vpat,
+                    "severity": "medium",
+                    "security-severity": "6.5",
+                    "cweIds": info["cwe_ids"],
+                },
+            }
+        )
+
+    # Correlated in-range CVE/KEV matches from Stage E `cve-map.json`.
+    seen_cves: set[str] = {info["cve_id"]} if info["cve_id"] else set()
+    cve_added = 0
+    for m in info["cve_matches"]:
+        cid = _str_field(m, "id").upper()
+        if (
+            not cid
+            or not config.CVE_ID_RE.match(cid)
+            or cid in seen_cves
+            or m.get("in_range") is False
+        ):
+            continue
+        seen_cves.add(cid)
+        cve_added += 1
+        if cve_added > 25:
+            break
+        is_kev = bool(m.get("kev"))
+        raw_c_score = m.get("cvss")
+        if (
+            isinstance(raw_c_score, (int, float))
+            and not isinstance(raw_c_score, bool)
+            and math.isfinite(float(raw_c_score))
+            and 0.0 < float(raw_c_score) <= 10.0
+        ):
+            c_score = float(raw_c_score)
+        else:
+            c_score = 9.5 if is_kev else 7.5
+        c_sev = str(m.get("severity") or _expected_cvss4_severity(c_score)).upper()
+        if c_sev not in _VALID_CVSS4_SEVERITIES:
+            c_sev = _expected_cvss4_severity(c_score)
+        c_level = _sarif_level(c_sev)
+        c_tags = ["security", "metamorph", cid]
+        if is_kev:
+            c_tags.append("cisa-kev")
+        c_comp = _str_field(m, "component") or info["target_name"]
+        c_notes = _str_field(m, "notes") or f"In-range correlated CVE {cid} on {c_comp}"
+        c_idx = _register_rule(
+            cid,
+            f"Correlated CVE {cid}",
+            f"Correlated CVE {cid} affecting {c_comp}",
+            c_notes,
+            c_level,
+            {
+                "tags": c_tags,
+                "precision": "high",
+                "security-severity": f"{c_score:.1f}",
+                "baseSeverity": c_sev,
+                "kevPriority": is_kev,
+            },
+        )
+        c_fp = _sarif_fingerprint(info["dossier_name"], cid, c_comp)
+        results.append(
+            {
+                "ruleId": cid,
+                "ruleIndex": c_idx,
+                "level": c_level,
+                "message": {"text": c_notes},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {
+                                "uri": "cve-map.json",
+                                "uriBaseId": "%SRCROOT%",
+                            },
+                            "region": {"startLine": 1},
+                        },
+                        "logicalLocations": [
+                            {
+                                "name": c_comp,
+                                "fullyQualifiedName": f"metamorph/{info['dossier_name']}/{c_comp}",
+                                "kind": "module",
+                            }
+                        ],
+                    }
+                ],
+                "partialFingerprints": {
+                    "metamorph/v1": c_fp,
+                    "primaryLocationLineHash": _sarif_fingerprint("cve-map.json", "1", cid),
+                },
+                "properties": {
+                    "dossier": info["dossier_name"],
+                    "target": c_comp,
+                    "cveId": cid,
+                    "kevPriority": is_kev,
+                    "severity": c_sev.lower(),
+                    "security-severity": f"{c_score:.1f}",
+                },
+            }
+        )
 
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -2345,41 +2819,341 @@ def _export_ironforge_sarif(info: dict[str, Any]) -> dict[str, Any]:
                     "driver": {
                         "name": "METAMORPH",
                         "version": config.VERSION,
+                        "semanticVersion": config.VERSION,
                         "informationUri": "https://github.com/xonoxitron/metamorph",
-                        "rules": [
-                            {
-                                "id": rule_id,
-                                "name": info["title"],
-                                "shortDescription": {"text": info["title"]},
-                                "fullDescription": {"text": info["root_cause"]},
-                                "properties": rule_props,
-                            }
-                        ],
+                        "rules": rules,
                     }
                 },
-                "results": [
+                "invocations": [
                     {
-                        "ruleId": rule_id,
-                        "level": level,
-                        "message": {"text": info["root_cause"]},
-                        "locations": [
-                            {
-                                "physicalLocation": {
-                                    "artifactLocation": {"uri": info["sink_file"]},
-                                    "region": {"startLine": info["sink_line"]},
-                                }
-                            }
-                        ],
-                        "properties": result_props,
+                        "executionSuccessful": True,
+                        "endTimeUtc": config.now_iso(),
+                        "properties": {
+                            "dossier": info["dossier_name"],
+                            "target": info["target_name"],
+                            "exploitRung": info["rung"],
+                            "chainReliability": round(float(info["chain_reliability"]), 4),
+                            "verdict": info["verdict"],
+                        },
                     }
                 ],
+                "results": results,
             }
         ],
     }
 
 
+def _export_bounty_report_studio(info: dict[str, Any]) -> dict[str, Any]:
+    """Export a 100% `bounty-report-studio/schema/report.schema.json`-valid finding JSON."""
+    raw_title = _sanitize_no_nul(info["title"]).strip()
+    if len(raw_title) < 10:
+        raw_title = f"Vulnerability in {info['target_name']}: {raw_title or info['dossier_name']}"
+
+    prof = str(info["profile"]).lower()
+    cwe_blob = " ".join(info["cwe_ids"])
+    if prof in ("binary", "kernel"):
+        brs_vector = "re_hw"
+    elif any(c in cwe_blob for c in ("CWE-327", "CWE-347", "CWE-330", "CWE-295")):
+        brs_vector = "crypto"
+    elif "ai" in prof or "llm" in prof:
+        brs_vector = "ai"
+    else:
+        brs_vector = "offsec"
+
+    cvss4_vec = str(info["cvss_vector"] or "")
+    if cvss4_vec:
+        cvss31_metrics = cvss4.cvss4_to_cvss31_metrics(cvss4_vec)
+    else:
+        cvss31_metrics = {
+            "AV": "L",
+            "AC": "L",
+            "PR": "N",
+            "UI": "N",
+            "S": "U",
+            "C": "H",
+            "I": "H",
+            "A": "H",
+        }
+
+    # Normalize optional EPSS score to [0.0, 1.0].
+    epss_val: float | None = None
+    for m in info["cve_matches"]:
+        raw_e = m.get("epss")
+        if (
+            isinstance(raw_e, (int, float))
+            and not isinstance(raw_e, bool)
+            and math.isfinite(float(raw_e))
+            and float(raw_e) >= 0.0
+        ):
+            cand = float(raw_e) / 100.0 if float(raw_e) > 1.0 else float(raw_e)
+            if 0.0 <= cand <= 1.0:
+                epss_val = round(cand, 5) if epss_val is None else max(epss_val, round(cand, 5))
+
+    chain_flow = " -> ".join(
+        f"{_str_field(lk, 'id')}({_str_field(lk, 'layer')}/{_str_field(lk, 'boundary')}:{_str_field(lk, 'primitive')})"
+        for lk in info["chain_links"]
+        if _str_field(lk, "id")
+    )
+    boundary = chain_flow or f"Trust boundary crossed via {info['primitive'] or info['vuln_class']}"
+
+    steps: list[str] = [
+        f"Provision isolated lab target {info['target_name']} {info['target_build'] or '(pinned build)'}.",
+    ]
+    if info["reproducer"]:
+        steps.append(f"Execute minimal reproducer: {info['reproducer']}")
+    steps.append(
+        f"Observe proven primitive ({info['primitive'] or info['vuln_class']}, rung {info['rung']}) "
+        f"at {info['sink_file']}:{info['sink_line']}."
+    )
+    if info["regression_drivers"]:
+        steps.append(
+            f"Run post-patch verification driver: {', '.join(info['regression_drivers'][:3])}."
+        )
+
+    pocs: list[dict[str, str]] = []
+    if info["reproducer"]:
+        pocs.append(
+            {
+                "label": "Minimal Lab Reproducer",
+                "lang": "bash",
+                "code": _sanitize_no_nul(info["reproducer"]),
+            }
+        )
+    if info["regression_snippet"]:
+        reg_path = info["regression_drivers"][0] if info["regression_drivers"] else "regression"
+        reg_lang = "python" if reg_path.endswith(".py") else (
+            "c" if reg_path.endswith((".c", ".h")) else "bash"
+        )
+        pocs.append(
+            {
+                "label": f"Regression Driver ({reg_path})",
+                "lang": reg_lang,
+                "code": _sanitize_no_nul(info["regression_snippet"]),
+            }
+        )
+
+    timeline: list[dict[str, str]] = [
+        {
+            "date": info["disclosure_date"],
+            "event": f"METAMORPH dossier {info['dossier_name']} prepared for disclosure",
+        }
+    ]
+    for row in info["memory"][-15:]:
+        txt = _sanitize_no_nul(str(row.get("text") or "")).strip()
+        if not txt:
+            continue
+        dt_raw = str(row.get("at") or info["disclosure_date"])
+        timeline.append(
+            {
+                "date": dt_raw[:10] if _ISO_DATE_PREFIX_RE.match(dt_raw) else info["disclosure_date"],
+                "event": f"[{row.get('kind', 'note')}] {txt[:200]}",
+            }
+        )
+
+    primary_rule_id = info["cve_id"] or f"METAMORPH-{_slugify_purl(info['dossier_name']).upper()}"
+    sev = str(info["cvss_severity"] or "HIGH").upper()
+    primary_fp = _sarif_fingerprint(
+        info["dossier_name"], primary_rule_id, info["sink_file"], str(info["sink_line"])
+    )
+    det_summary = (
+        "; ".join(a["path"] for a in info["detection_artifacts"])
+        if info["detection_artifacts"]
+        else "Add regression and runtime detection rules for the vulnerable sink."
+    )
+
+    return {
+        "reportId": f"MM-{info['disclosure_date'][:4]}-{_slugify_purl(info['dossier_name']).upper()[:16]}",
+        "dateUtc": info["disclosure_date"],
+        "programId": "zdi_ghsa" if info["cve_id"] else "hackerone",
+        "program": _sanitize_no_nul(info["target_name"]),
+        "vector": brs_vector,
+        "asset": _sanitize_no_nul(f"{info['target_name']} ({info['sink_file']}:{info['sink_line']})"),
+        "version": _sanitize_no_nul(info["target_build"] or "pinned-build"),
+        "cwe": _sanitize_no_nul(", ".join(info["cwe_ids"])),
+        "cve": _sanitize_no_nul(info["cve_id"]),
+        "kev": bool(info["kev_catalog_entry"]),
+        "epss": epss_val,
+        "reproRate": _sanitize_no_nul(info["repro_rate"] or "verified"),
+        "blastRadius": _sanitize_no_nul(
+            f"{info['target_name']} {info['target_build'] or ''} "
+            f"(CVSS 4.0 {info['cvss_score'] or 'n/a'} {sev})"
+        ).strip(),
+        "title": raw_title,
+        "tldr": _sanitize_no_nul(info["description"]),
+        "boundary": _sanitize_no_nul(boundary),
+        "provenImpact": _sanitize_no_nul(
+            f"Exploit rung {info['rung']} proven in isolated lab "
+            f"(reliability {info['repro_rate'] or 'n/a'}, "
+            f"chain reliability {float(info['chain_reliability']):.2f})."
+        ),
+        "businessImpact": _sanitize_no_nul(
+            f"Severity {sev} (CVSS 4.0 {info['cvss_score'] if info['cvss_score'] is not None else 'n/a'})"
+            + (
+                f"; mapped ATT&CK techniques: {', '.join(info['attack_techniques'])}"
+                if info["attack_techniques"]
+                else ""
+            )
+            + (" [CISA KEV priority]" if info["kev_catalog_entry"] else "")
+        ),
+        "rootCause": _sanitize_no_nul(info["root_cause"]),
+        "rootCauseCode": _sanitize_no_nul(f"{info['sink_file']}:{info['sink_line']}"),
+        "prereqs": _sanitize_no_nul(
+            info["lab_env"] or "Isolated lab environment running pinned vulnerable build."
+        ),
+        "steps": [_sanitize_no_nul(s) for s in steps],
+        "pocs": pocs,
+        "remediationImmediate": _sanitize_no_nul(
+            f"Enforce missing invariant at {info['sink_file']}:{info['sink_line']} "
+            f"and validate with post-patch regression suite."
+        ),
+        "remediationDiff": _sanitize_no_nul(info["regression_snippet"][:2048]),
+        "remediationArch": _sanitize_no_nul(f"Stage H detections & regressions: {det_summary}"),
+        "cvss": cvss31_metrics,
+        "cvss4": cvss4_vec,
+        "sarifSource": {
+            "toolName": "METAMORPH",
+            "toolVersion": config.VERSION,
+            "ruleId": primary_rule_id,
+            "level": _sarif_level(sev),
+            "uri": _sanitize_no_nul(info["sink_file"]),
+            "startLine": max(1, int(info["sink_line"])),
+            "fingerprint": primary_fp,
+        },
+        "timeline": timeline,
+        "attest": {
+            "scope": True,
+            "minimal": True,
+            "noPii": True,
+            "cleanup": True,
+        },
+    }
+
+
+def _export_shearwall(info: dict[str, Any]) -> dict[str, Any]:
+    """Export purple-team hardening and detection verification controls for SHEARWALL."""
+    sev = str(info["cvss_severity"] or "HIGH").lower()
+    controls: list[dict[str, Any]] = []
+    mitigation_gaps: list[dict[str, Any]] = []
+    slug_prefix = _slugify_purl(info["dossier_name"]).upper().replace("-", "_")[:24]
+
+    for lk in info["chain_links"]:
+        lid = _str_field(lk, "id") or "L1"
+        layer = _str_field(lk, "layer") or "L5"
+        prim = _str_field(lk, "primitive") or info["primitive"] or "primitive"
+        mits = lk.get("mitigations")
+        if not isinstance(mits, list):
+            continue
+        for mit in mits:
+            if not isinstance(mit, dict):
+                continue
+            mname = _str_field(mit, "name")
+            mstatus = _str_field(mit, "status").lower()
+            if not mname or mstatus not in ("bypassed", "not-present", "not-present-in-build"):
+                continue
+            ctrl_id = f"MM-{slug_prefix}-{lid}-{_slugify_purl(mname).upper()}"
+            action = (
+                f"Harden/reinforce {mname} (bypassed on {layer} via {prim})"
+                if mstatus == "bypassed"
+                else f"Enable missing build/runtime mitigation {mname} for {layer} ({prim})"
+            )
+            gap = {
+                "control_id": ctrl_id,
+                "chain_link": lid,
+                "layer": layer,
+                "mitigation": mname,
+                "status": mstatus,
+                "recommended_action": action,
+            }
+            mitigation_gaps.append(gap)
+            controls.append(
+                {
+                    "control_id": ctrl_id,
+                    "title": f"Close {mname} gap on {info['target_name']} ({lid})",
+                    "domain": info["profile"] if info["profile"] != "generic" else "runtime",
+                    "severity": sev,
+                    "kev_priority": bool(info["kev_catalog_entry"]),
+                    "observed": f"{mname} status={mstatus} in chain link {lid} ({prim})",
+                    "expected": action,
+                    "verify_cmd": (
+                        f"sh {info['regression_drivers'][0]}"
+                        if info["regression_drivers"]
+                        else "metamorph verify <dossier> --no-write"
+                    ),
+                    "attack_techniques": info["attack_techniques"],
+                }
+            )
+
+    for idx, det in enumerate(info["detection_artifacts"], 1):
+        controls.append(
+            {
+                "control_id": f"MM-{slug_prefix}-DET-{idx:02d}",
+                "title": f"Deploy Stage H detection artifact {det['path']}",
+                "domain": "detection",
+                "severity": sev,
+                "kev_priority": bool(info["kev_catalog_entry"]),
+                "observed": f"Detection rule authored in {det['path']}",
+                "expected": "Detection rule deployed and verified against reproducer telemetry",
+                "verify_cmd": f"test -s {det['path']}",
+                "attack_techniques": info["attack_techniques"],
+                "artifact_path": det["path"],
+                "artifact_excerpt": det["excerpt"],
+            }
+        )
+
+    for idx, reg in enumerate(info["regression_drivers"], 1):
+        controls.append(
+            {
+                "control_id": f"MM-{slug_prefix}-REG-{idx:02d}",
+                "title": f"Gate CI with post-patch regression {reg}",
+                "domain": "regression",
+                "severity": sev,
+                "kev_priority": bool(info["kev_catalog_entry"]),
+                "observed": f"Regression driver available at {reg}",
+                "expected": "Regression test fails pre-patch and passes post-patch in CI",
+                "verify_cmd": f"sh {reg}" if reg.endswith(".sh") else f"python3 {reg}",
+                "attack_techniques": info["attack_techniques"],
+                "artifact_path": reg,
+            }
+        )
+
+    return {
+        "schema": "xonoxitron.shearwall.hardening-controls.v1",
+        "source_engine": f"metamorph/{config.VERSION}",
+        "offline": True,
+        "generated_at": config.now_iso(),
+        "dossier": info["dossier_name"],
+        "target": {
+            "name": info["target_name"],
+            "build": info["target_build"],
+            "purl": info["target_purl"],
+            "profile": info["profile"],
+        },
+        "finding": {
+            "cve_id": info["cve_id"] or None,
+            "cwe_ids": info["cwe_ids"],
+            "title": info["title"],
+            "severity": sev,
+            "cvss4_score": info["cvss_score"],
+            "cvss4_vector": info["cvss_vector"] or None,
+            "kev_priority": bool(info["kev_catalog_entry"]),
+            "exploit_rung": info["rung"],
+            "sink": f"{info['sink_file']}:{info['sink_line']}",
+        },
+        "attack_techniques": info["attack_techniques"],
+        "mitigation_gaps": mitigation_gaps,
+        "controls": controls,
+        "hardening_summary": {
+            "mitigation_gaps": len(mitigation_gaps),
+            "detection_artifacts": len(info["detection_artifacts"]),
+            "regression_drivers": len(info["regression_drivers"]),
+            "attack_techniques": len(info["attack_techniques"]),
+            "total_controls": len(controls),
+        },
+    }
+
+
 def export_dossier(d: Path | str, target: str) -> dict[str, Any]:
-    """Export a dossier for a sibling tool in the Unified 7-Tool xonoxitron Suite."""
+    """Export a dossier for the 8-Pillar xonoxitron Suite or standalone Bounty Report Studio."""
     root = Path(d)
     if not (root / "dossier.json").exists():
         raise ValueError(f"not a dossier: {root}")
@@ -2393,6 +3167,10 @@ def export_dossier(d: Path | str, target: str) -> dict[str, Any]:
         return _export_boresight(info)
     if norm_target == "caisson-pov":
         return _export_caisson_pov(info)
+    if norm_target == "bounty-report-studio":
+        return _export_bounty_report_studio(info)
+    if norm_target == "shearwall":
+        return _export_shearwall(info)
     return _export_ironforge_sarif(info)
 
 

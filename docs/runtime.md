@@ -194,10 +194,10 @@ operator-supplied command, logs prompt/stdout/stderr/exit/time, releases the lea
 advances only when the stage gates pass (auto-advance is enabled by default; pass
 `--no-advance` to leave stage state unchanged). A failed command or a stage whose artifacts
 do not pass leaves the campaign blocked. `run --provider <name>` calls a real endpoint instead
-of a command; supported providers are openai, anthropic, ollama, lmstudio, asmie, openrouter,
-and venice (`ollama`, `lmstudio`, and `asmie` default to `$0.0` local cost under
-`--max-cost-usd`; prefer environment variables or `--api-key-file <path>` over the deprecated
-`--api-key` CLI flag so keys stay out of process listings). The reply is saved under
+of a command; supported providers are openai, anthropic, ollama, lmstudio, asmie, boresight,
+openrouter, and venice (`ollama`, `lmstudio`, `asmie`, and `boresight` default to `$0.0`
+local cost under `--max-cost-usd`; prefer environment variables or `--api-key-file <path>`
+over the deprecated `--api-key` CLI flag so keys stay out of process listings). The reply is saved under
 `agents/<role>-<stage>-<stamp>-response.md` and recorded in `agents.jsonl`. Provider mode is
 one-shot: it reasons and returns text, but does not edit the dossier. Use `--cmd` or
 `orchestrate agent` for a tool-using loop.
@@ -213,12 +213,21 @@ via `_SharedCostBudget`), and treat `00-scope.md` as human-authored
 accept `--stage verify` for veto roles (`verifier`). The full protocol, including fan-out,
 verifier veto, and anti-patterns, is `references/multi-agent.md`.
 
-- **8-pillar suite interoperability:** `import-intel <dir> --from-boresight <FILE>` ingests
-  offline `xonoxitron.metamorph.prior-art.v1` bundles from `BORESIGHT` into `cve-map.json`
-  and `memory.jsonl`; `export <dir> --target boresight|caisson-pov|ironforge-sarif [--out PATH]`
+- **8-pillar suite & standalone interoperability:** `import-intel <dir>` supports
+  `--from-boresight <FILE>` (`xonoxitron.metamorph.prior-art.v1`), `--from-sarif <FILE>`
+  (OASIS SARIF 2.1.0 from `IRONFORGE`, `SHEARWALL`, or `BORESIGHT`), and
+  `--from-shearwall <FILE>` (`shearwall.agent-report/v1`) into `cve-map.json` and
+  `memory.jsonl`. `export <dir> --target boresight|caisson-pov|ironforge-sarif|bounty-report-studio|shearwall [--out PATH]`
   emits round-trip `BORESIGHT` JSON, untrusted `xonoxitron.caisson.pov-seed.v1` PoV seeds
-  for `CAISSON` (`NO_AI_AUTHORED_SPECS`), and standard OASIS SARIF 2.1.0 for `IRONFORGE` and
-  external SARIF consumers. See the [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md).
+  for `CAISSON` (`NO_AI_AUTHORED_SPECS`), multi-finding OASIS SARIF 2.1.0 (`partialFingerprints`,
+  `ruleIndex`, `security-severity`, exact CVSS 4.0) for `IRONFORGE`, schema-valid JSON for
+  standalone companion `bounty-report-studio`, and `xonoxitron.shearwall.hardening-controls.v1`
+  defensive control mappings for `SHEARWALL`. See the [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md).
+- **Zero-dependency MCP server & FIRST.org CVSS v4.0 calculator:** `metamorph mcp [--root DIR] [--allow-private]`
+  serves 18 sandboxed tools, `metamorph://` resources & templates, and 3 prompts over stdio
+  JSON-RPC 2.0 (`2025-11-25` / `2025-06-18`); `metamorph cvss <vector> [--json]` computes
+  exact FIRST.org CVSS v4.0 MacroVector scores (`EQ1`-`EQ6`), enforced directly in
+  `validate --strict` (`cvss` gate).
 
 Additional CLI capabilities and hardening flags:
 

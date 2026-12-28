@@ -75,7 +75,7 @@ jobs:
           COVERAGE_FILE: ${{ runner.temp }}/.coverage
         run: |
           coverage run --branch -m unittest discover -s tests -v
-          coverage report --fail-under=90
+          coverage report --fail-under=95
 
       - name: Unit tests
         if: matrix.python-version != '3.12'

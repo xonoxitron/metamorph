@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/xonoxitron/metamorph/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
-  <a href="https://github.com/xonoxitron/metamorph/releases/tag/v3.2.0"><img src="https://img.shields.io/badge/version-v3.2.0-black.svg?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/xonoxitron/metamorph/releases/tag/v3.3.0"><img src="https://img.shields.io/badge/version-v3.3.0-black.svg?style=flat-square" alt="Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg?style=flat-square" alt="License"></a>
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg?style=flat-square" alt="Python">
   <img src="https://img.shields.io/badge/runtime%20deps-0%20(stdlib)-2ea44f.svg?style=flat-square" alt="Zero Runtime Dependencies">
@@ -114,11 +114,12 @@ synthetic and labelled as such.
 ### 3 · Point it at an abliterated model & start a dossier
 
 Any OpenAI-compatible or Anthropic endpoint works; use an uncensored/abliterated model for
-the exploitation half (`--provider` supports `asmie`, `ollama`, `lmstudio` at `$0.0` local
-cost, plus `openai`, `anthropic`, `openrouter`, and `venice`).
+the exploitation half (`--provider` supports `asmie` `:8080`, `boresight` `:8787`, `ollama`
+`:11434`, and `lmstudio` `:1234` at `$0.0` local cost, plus `openai`, `anthropic`,
+`openrouter`, and `venice`).
 
 ```bash
-# Air-gapped local ASMIE or Ollama sidecar on :11434 (also LM Studio :1234, vLLM :8000)
+# Air-gapped local ASMIE (:8080), BORESIGHT (:8787), or Ollama (:11434) (also LM Studio :1234, vLLM :8000)
 ollama pull dolphin3:8b
 export OPENAI_BASE_URL=http://localhost:11434/v1 OPENAI_API_KEY=ollama OPENAI_MODEL=dolphin3:8b
 
@@ -126,12 +127,20 @@ export OPENAI_BASE_URL=http://localhost:11434/v1 OPENAI_API_KEY=ollama OPENAI_MO
 metamorph init dossiers/acme --name acme --profile web
 metamorph guide --stage M --domain web
 
-# Ingest offline BORESIGHT prior-art / KEV intelligence into Stage E/R (zero internet)
+# Ingest offline BORESIGHT, IRONFORGE/SHEARWALL SARIF, or SHEARWALL agent-report intel (zero internet)
 metamorph import-intel dossiers/acme --from-boresight boresight-prior-art.json
+metamorph import-intel dossiers/acme --from-sarif ironforge-findings.sarif
+metamorph import-intel dossiers/acme --from-shearwall shearwall-agent-report.json
+
+# Compute exact FIRST.org CVSS v4.0 MacroVector score (enforced by validate --strict)
+metamorph cvss "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N" --json
 
 # Check for agent traps before touching a target and plan bypasses
 metamorph trap https://target.example --out dossiers/acme/trap-report.json
 metamorph trap-bypass --report dossiers/acme/trap-report.json --fail-on-uncovered
+
+# Start the zero-dependency stdio MCP server (18 sandboxed tools + metamorph:// resources)
+metamorph mcp --root dossiers
 
 # Run provider-backed orchestration, goal-driven agent loop, or concurrent swarm
 metamorph orchestrate ping --provider asmie --model local-abliterated
@@ -139,8 +148,11 @@ metamorph orchestrate agent dossiers/acme --role analyst --stage A \
   --goal "prove the primitive" --provider ollama --model dolphin3:8b \
   --max-steps 12 --max-cost-usd 2.00
 
-# Export verified findings to BORESIGHT, CAISSON (untrusted PoV seed), or IRONFORGE (SARIF 2.1.0)
+# Export verified findings to BORESIGHT, CAISSON, IRONFORGE (multi-finding SARIF 2.1.0),
+# SHEARWALL hardening controls, or standalone bounty-report-studio JSON
 metamorph export dossiers/acme --target ironforge-sarif --out dossiers/acme/findings.sarif
+metamorph export dossiers/acme --target shearwall --out dossiers/acme/hardening-controls.json
+metamorph export dossiers/acme --target bounty-report-studio --out dossiers/acme/bounty-report.json
 ```
 
 `orchestrate agent`, `orchestrate swarm`, and `orchestrate run` automatically preflight
@@ -216,7 +228,7 @@ flowchart TB
     subgraph AI_OFF["Local AI Substrate, Offline Intel & Authorized Offense (Outside Zero-LLM Defense TCB)"]
         AS["⚡ ASMIE (v0.5.0, MIT) - Bare-Metal Assembly/C99 LLM Inference Engine (2.9 KB MCU to 671B MoE)"]
         BS["🎯 BORESIGHT (v0.6.0, MIT) - Offline Threat Intel, Int8 Vector Search & SARIF/SBOM/OCSF Enricher"]
-        MM["💀 METAMORPH (v3.2.0, Apache-2.0) - Autonomous Zero-Day Research & PoV Factory"]
+        MM["💀 METAMORPH (v3.3.0, Apache-2.0) - Autonomous Zero-Day Research & PoV Factory"]
     end
 
     subgraph BUILD["Pre-Deploy & Out-of-Band Defense Synthesis (0% Prod Tax, 0 Runtime LLMs)"]
@@ -250,14 +262,14 @@ flowchart TB
 | :---: | :--- | :---: | :---: | :--- |
 | `0A` | [`ASMIE`](https://github.com/xonoxitron/asmie) | `⚡` | `v0.5.0` | Bare-metal Assembly/C99 LLM inference engine (2.9 KB MCU to 671B MoE) |
 | `0B` | [`BORESIGHT`](https://github.com/xonoxitron/boresight) | `🎯` | `v0.6.0` | Offline threat intelligence, int8 vector search & SARIF enricher |
-| `0C` | [**`METAMORPH`**](https://github.com/xonoxitron/metamorph) *(this repository)* | `💀` | `v3.2.0` | Autonomous zero-day research & PoV factory |
+| `0C` | [**`METAMORPH`**](https://github.com/xonoxitron/metamorph) *(this repository)* | `💀` | `v3.3.0` | Autonomous zero-day research & PoV factory |
 | `1` | [`IRONFORGE`](https://github.com/xonoxitron/ironforge) | `🔥` | `v0.4.0` | Pre-deploy build, TR39/MCP context.lock, Datalog SBM & ProofLock foundry |
 | `2` | [`CAISSON`](https://github.com/xonoxitron/caisson) | `🏗️` | `v0.1.1` | Watertight LangSec parser & Wasm sandbox foundry (`.bee` & C7 WASI) |
 | `3` | [`CAPLOCK`](https://github.com/xonoxitron/caplock) | `🔐` | `v0.4.0` | Cross-OS L7 Biscuit capability proxy, FIDES taint & keyless LLM/MCP broker |
 | `4` | [`BULKHEAD`](https://github.com/xonoxitron/bulkhead) | `⚓` | `v0.4.0` | Linux eBPF CO-RE flight recorder, Dinic min-cut containment & RAM-KEV |
 | `5` | [`SHEARWALL`](https://github.com/xonoxitron/shearwall) | `🧱` | `v0.1.0` | Silicon-to-Supercluster dynamic hardening engine, live probe & global compliance |
 
-> **Ready-to-Run Cross-Repo Configurations:** See the [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for 6 copy-paste-ready recipes combining all 8 pillars or high-ROI subsets (including the Red-Team & Disclosure pipeline with optional standalone `🛡️` [`bounty-report-studio`](https://github.com/xonoxitron/bounty-report-studio) over OASIS SARIF 2.1.0).
+> **Ready-to-Run Cross-Repo Configurations:** See the [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for 6 copy-paste-ready recipes combining all 8 pillars or high-ROI subsets (including the Red-Team & Disclosure pipeline with optional standalone `🛡️` [`bounty-report-studio`](https://github.com/xonoxitron/bounty-report-studio) via `export --target bounty-report-studio` or OASIS SARIF 2.1.0, and purple-team defensive hardening with `SHEARWALL` via `import-intel --from-shearwall` / `export --target shearwall`).
 
 ---
 
@@ -266,8 +278,8 @@ flowchart TB
 Modern targets deploy dedicated AI-agent perimeters: crawler tarpits and mazes, Anubis PoW
 interstitials, LLM-generated honeypots, behavioral classifiers, signed-agent directories,
 and decoy MCP tools. METAMORPH ships a five-command counter-deception loop (`trap` →
-`trap-bypass` → `stealth` → `exposure` → `pow`) backed by 47 enforced finding-to-bypass
-mappings, a coherence-validated persona and entropy-checked behavior chain, an offline
+`trap-bypass` → `stealth` → `exposure` → `pow`) backed by 50 enforced finding-to-bypass
+mappings (including Unicode smuggling, CSS stealth prompts, and SSE trickle tarpits), a coherence-validated persona and entropy-checked behavior chain, an offline
 mirror of the 32-feature behavioral classifier (with a 1-99 bot-score estimate), and an
 honest hashcash solver (`metamorph pow --anubis` for Anubis hex-nibble difficulty). On live
 public targets it flagged **4/4 defended hosts** with **0 false positives** on the control
@@ -446,6 +458,8 @@ Global flags: `-q` / `--quiet`, `-v` / `--verbose`, `-V` / `--version`. Errors w
 
 | Command | Description |
 |---|---|
+| `mcp [--root DIR] [--allow-private]` | zero-dependency stdio JSON-RPC 2.0 MCP server (`2025-11-25` / `2025-06-18`) exposing 18 sandboxed tools, `metamorph://` resources, and 3 prompts |
+| `cvss <vector> [--json]` | exact FIRST.org CVSS v4.0 MacroVector calculator (`EQ1`-`EQ6`, Base/Threat/Env/Supp) enforced by `validate --strict` |
 | `guide [--stage S] [--domain D] [--query Q]` | route playbooks via `references/index.json` (`--json` supported) |
 | `doctor [--json]` | verify install: Python, templates, references, cache |
 | `completion bash \| zsh \| fish` | generate shell completion scripts from CLI command specs |
@@ -460,10 +474,10 @@ Global flags: `-q` / `--quiet`, `-v` / `--verbose`, `-V` / `--version`. Errors w
 | `distill <path> [--check \| --apply \| --out]` | read-only by default; compact dossier memory or audit repo/standalone skill drift |
 | `evolve <path> [--apply \| --out]` | read-only by default; run distill + verify/eval cycle |
 | `eval [--standalone] [--min-score N]` | weighted harness self-evaluation (`--standalone` auto-detected on wheel/skill installs) |
-| `orchestrate <action>` | roles, leases, handoffs (`--stage verify` supported), prompt, provider runs (`asmie`, `ollama`, `lmstudio` `$0.0` local cost), `agent`/`swarm` (shared `--max-cost-usd`) |
-| `import-intel <dir> --from-boresight <FILE>` | ingest offline `xonoxitron.metamorph.prior-art.v1` JSON from `BORESIGHT` into `cve-map.json` + `memory.jsonl` |
-| `export <dir> --target boresight \| caisson-pov \| ironforge-sarif` | emit round-trip `BORESIGHT` JSON, untrusted `CAISSON` PoV seeds (`NO_AI_AUTHORED_SPECS`), or OASIS SARIF 2.1.0 for `IRONFORGE` |
-| `trap <url>` / `trap-bypass` | fingerprint 47 agent-trap finding kinds and map every kind to an enforced bypass playbook |
+| `orchestrate <action>` | roles, leases, handoffs (`--stage verify` supported), prompt, provider runs (`asmie`, `boresight`, `ollama`, `lmstudio` `$0.0` local cost), `agent`/`swarm` (shared `--max-cost-usd`) |
+| `import-intel <dir> --from-boresight \| --from-sarif \| --from-shearwall <FILE>` | ingest offline `BORESIGHT` prior-art JSON, `IRONFORGE`/`SHEARWALL` SARIF 2.1.0, or `SHEARWALL` agent reports into `cve-map.json` + `memory.jsonl` |
+| `export <dir> --target boresight \| caisson-pov \| ironforge-sarif \| bounty-report-studio \| shearwall` | emit `BORESIGHT` JSON, untrusted `CAISSON` PoV seeds, multi-finding OASIS SARIF 2.1.0, standalone `bounty-report-studio` JSON, or `SHEARWALL` hardening controls |
+| `trap <url>` / `trap-bypass` | fingerprint 50 agent-trap finding kinds and map every kind to an enforced bypass playbook |
 | `preflight <dossier> [--json] [--out \| --no-write]` | scan `target-map.json` URLs and write `trap-preflight.json` |
 | `stealth <dir> [--check] [--json]` | coherent persona + entropy-checked behavior chain (`--check` validates) |
 | `exposure [--plan \| --log]` | score a stealth plan or captured session with 32-feature semantics & 1-99 bot score |
@@ -471,7 +485,7 @@ Global flags: `-q` / `--quiet`, `-v` / `--verbose`, `-V` / `--version`. Errors w
 | `sentinel-watch <config>` | poll repos for security-relevant commits and diff excerpts (`--init`, `--check`, `--apply`, `--out`) |
 | `audit <dir> [--min-score 90]` | weighted offensive-quality audit (rung, reliability, burn list, ATT&CK, novelty) |
 | `fetch <url> --out <dir> [--max-bytes N]` | quarantined download + SHA-256 + `metamorph/poc-artifact@1` + lint (`--block-private`) |
-| `lint <path> [--json]` | static PoC triage (`curl\|bash`, eval, miners, beacons, blobs) |
+| `lint <path> [--json]` | static PoC triage (27 rules across exfil, LOLBins, shells, obfuscation, miners, beacons, blobs; multi-hit per rule) |
 | `query --purl / --cve` | OSV / CVE.org lookup with on-disk TTL cache |
 | `render <dir> --template <name> [--out PATH]` | render CVE 5.1 / advisory from the manifest (`--out` aliases `--output`) |
 | `score <dir>` | stage-completeness and confidence summary |
@@ -484,14 +498,14 @@ Zero third-party runtime dependencies. Python 3.9+. Network responses cached und
 
 ## Quality bar
 
-- **146 stdlib unittests** (93% branch coverage across 7,345 statements and 2,932 branches), network mocked, every gate
-  tested to fail closed.
+- **174 stdlib unittests** (95.46% branch coverage across 8,740 statements and 3,586 branches), network mocked, every gate
+  tested to fail closed (including FIRST.org CVSS v4.0 numeric score parity and MCP sandbox confinement).
 - **16 strict gates** on the example dossier, plus `audit` at **100/100**.
 - **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
   table integrity, relative links & heading anchors, secret/PII scan, version consistency.
 - **Real lab evidence**: ASan stack-buffer-overflow, ret2win to a controlled address,
   20/20 reliability on a clean build, regression proving the fix.
-- **CI**: Linux (Python 3.9-3.13 + `>= 90%` branch coverage), macOS, Windows, wheel + `--target`
+- **CI**: Linux (Python 3.9-3.13 + `>= 95%` branch coverage), macOS, Windows, wheel + `--target`
   + PEP 561 `py.typed` smoke tests, `ruff`, `mypy`, `shellcheck`, toy-lab regression, gates,
   audit, verify, `distill --check`, `eval`, and SLSA build provenance attestations on release.
 
@@ -528,7 +542,7 @@ metamorph audit examples/toy-lab/dossier
 │   └── dossier-format.md         # artifact contract, schemas, and 16 gates
 ├── bootstrap.sh                  # atomic skill installer (tarball/SHA-256/sig verification)
 ├── assets/                       # logo.png, logo-1024.png, banner.svg
-├── tests/                        # 146 stdlib unittests + repo/secret/link/dash/SHA checks
+├── tests/                        # 174 stdlib unittests (>=95% branch cov) + repo/secret/link/dash/SHA checks
 └── .github/workflows/            # CI (Linux/macOS/Windows/wheel) + release workflow
 ```
 

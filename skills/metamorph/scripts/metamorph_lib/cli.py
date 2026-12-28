@@ -10,13 +10,14 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import argparse
 
-VERSION = "3.2.0"
+VERSION = "3.3.0"
 
 RegisterFn = Callable[["argparse.ArgumentParser"], None]
 
 _PROVIDER_CHOICES: tuple[str, ...] = (
     "anthropic",
     "asmie",
+    "boresight",
     "lmstudio",
     "ollama",
     "openai",
@@ -356,11 +357,21 @@ def _reg_kev(p: argparse.ArgumentParser) -> None:
 
 def _reg_import_intel(p: argparse.ArgumentParser) -> None:
     p.add_argument("dir", help="dossier directory")
-    p.add_argument(
+    src_group = p.add_mutually_exclusive_group(required=True)
+    src_group.add_argument(
         "--from-boresight",
-        required=True,
         metavar="FILE",
         help="path to xonoxitron.metamorph.prior-art.v1 JSON exported by BORESIGHT",
+    )
+    src_group.add_argument(
+        "--from-sarif",
+        metavar="FILE",
+        help="path to OASIS SARIF 2.1.0 report (IRONFORGE, SHEARWALL, BORESIGHT, etc.)",
+    )
+    src_group.add_argument(
+        "--from-shearwall",
+        metavar="FILE",
+        help="path to shearwall.agent-report/v1 JSON posture report",
     )
     p.add_argument("--json", action="store_true", help="emit JSON import report")
 
@@ -370,11 +381,38 @@ def _reg_export(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--target",
         required=True,
-        choices=["boresight", "caisson-pov", "ironforge-sarif"],
-        help="downstream suite format: boresight, caisson-pov, or ironforge-sarif",
+        choices=[
+            "boresight",
+            "caisson-pov",
+            "ironforge-sarif",
+            "bounty-report-studio",
+            "shearwall",
+        ],
+        help=(
+            "downstream format: boresight, caisson-pov, ironforge-sarif, "
+            "bounty-report-studio, or shearwall"
+        ),
     )
     p.add_argument("--out", help="write exported JSON to file path")
     p.add_argument("--json", action="store_true", help="print exported JSON to stdout")
+
+
+def _reg_cvss(p: argparse.ArgumentParser) -> None:
+    p.add_argument("vector", help="FIRST.org CVSS 4.0 vector string (CVSS:4.0/AV:...)")
+    p.add_argument("--json", action="store_true", help="emit JSON score breakdown")
+
+
+def _reg_mcp(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--root",
+        default=None,
+        help="workspace directory confining all MCP file and dossier operations (default: cwd)",
+    )
+    p.add_argument(
+        "--allow-private",
+        action="store_true",
+        help="allow metamorph_trap_scan to contact private/loopback IP targets",
+    )
 
 
 def _reg_guide(p: argparse.ArgumentParser) -> None:
@@ -588,16 +626,28 @@ _COMMAND_SPECS: dict[str, tuple[str, str, str, RegisterFn]] = {
     "audit": ("strict offensive-quality audit of a dossier", "dossier", "cmd_audit", _reg_audit),
     "kev": ("query and expand the CISA KEV catalog", "intel", "cmd_kev", _reg_kev),
     "import-intel": (
-        "ingest offline prior-art and KEV intelligence (e.g. from BORESIGHT) into Stage E/R",
+        "ingest offline BORESIGHT, OASIS SARIF 2.1.0, or SHEARWALL intelligence into Stage M/E/M2/R",
         "intel",
         "cmd_import_intel",
         _reg_import_intel,
     ),
     "export": (
-        "export dossier findings for BORESIGHT, CAISSON PoV seeds, or IRONFORGE SARIF 2.1.0",
+        "export dossier for BORESIGHT, CAISSON PoV, IRONFORGE SARIF 2.1.0, Bounty Report Studio, or SHEARWALL",
         "dossier",
         "cmd_export",
         _reg_export,
+    ),
+    "cvss": (
+        "calculate exact FIRST.org CVSS v4.0 MacroVector score and qualitative severity",
+        "cvss4",
+        "cmd_cvss",
+        _reg_cvss,
+    ),
+    "mcp": (
+        "run zero-dependency JSON-RPC 2.0 stdio MCP server (2025-11-25 / 2025-06-18)",
+        "mcp_server",
+        "cmd_mcp",
+        _reg_mcp,
     ),
     "guide": ("find targeted reference playbooks by stage, domain, or query", "maintenance", "cmd_guide", _reg_guide),
     "completion": ("generate bash, zsh, or fish shell completions", "cli", "cmd_completion", _reg_completion),

@@ -17,7 +17,7 @@ _PROVIDER_MAX_BYTES = 16 * 1024 * 1024
 _API_KEY_MAX_BYTES = 4096
 _PROVIDER_BREAKER = io_utils.CircuitBreaker(threshold=5, cooldown_s=30.0)
 _PROVIDER_RETRY = models.RetryPolicy(max_retries=2, base_delay_s=0.1, max_delay_s=10.0)
-_LOCAL_FREE_PROVIDERS: frozenset[str] = frozenset({"ollama", "lmstudio", "asmie"})
+_LOCAL_FREE_PROVIDERS: frozenset[str] = frozenset({"ollama", "lmstudio", "asmie", "boresight"})
 
 # Conservative baseline per-1M-token USD estimates (overridable via METAMORPH_*_COST_PER_M).
 _DEFAULT_COST_PER_M: tuple[tuple[str, float, float], ...] = (

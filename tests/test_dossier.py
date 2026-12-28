@@ -335,18 +335,45 @@ class InitValidateTests(_HermeticTestCase):
                 cve_obj = {"containers": {"cna": {"metrics": [{"cvssV4_0": bad_cvss}]}}}
                 ok, _ = dossier_mod._has_valid_cvss4(cve_obj, "{}")
                 self.assertFalse(ok)
-        # Valid LOW / MEDIUM / HIGH / CRITICAL bands all pass.
-        for score, sev in ((2.5, "LOW"), (5.5, "MEDIUM"), (8.0, "HIGH"), (9.8, "CRITICAL")):
+        # Valid LOW / MEDIUM / HIGH / CRITICAL bands with matching FIRST.org CVSS 4.0 vectors pass,
+        # while claiming inflated scores (e.g. 9.8 CRITICAL on a 1.0 LOW vector) fails closed!
+        band_vectors = (
+            ("CVSS:4.0/AV:P/AC:H/AT:P/PR:H/UI:A/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N", 1.0, "LOW"),
+            ("CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N", 5.1, "MEDIUM"),
+            ("CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", 8.6, "HIGH"),
+            ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H", 10.0, "CRITICAL"),
+        )
+        for vec_str, score, sev in band_vectors:
             cve_ok = {
                 "containers": {
                     "cna": {
                         "metrics": [
-                            {"cvssV4_0": {"vectorString": valid_vec, "baseScore": score, "baseSeverity": sev}}
+                            {"cvssV4_0": {"vectorString": vec_str, "baseScore": score, "baseSeverity": sev}}
                         ]
                     }
                 }
             }
             self.assertTrue(dossier_mod._has_valid_cvss4(cve_ok, "{}")[0])
+
+        # Score inflation bypass is strictly rejected: 1.0 LOW vector claiming 9.8 CRITICAL fails!
+        inflated = {
+            "containers": {
+                "cna": {
+                    "metrics": [
+                        {
+                            "cvssV4_0": {
+                                "vectorString": "CVSS:4.0/AV:P/AC:H/AT:P/PR:H/UI:A/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N",
+                                "baseScore": 9.8,
+                                "baseSeverity": "CRITICAL",
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+        ok_inf, msg_inf = dossier_mod._has_valid_cvss4(inflated, "{}")
+        self.assertFalse(ok_inf)
+        self.assertIn("disagrees with computed MacroVector score 1.0", msg_inf)
 
     def test_reliability_invalid_ratios_fail(self) -> None:
         for bad_rate in ("0/20", "25/20", "19/19"):
@@ -1064,7 +1091,7 @@ class ExportTests(_HermeticTestCase):
         tmp = self.make_tmp_dir()
         toy_dossier = REPO / "examples" / "toy-lab" / "dossier"
 
-        # 1. ironforge-sarif on worked toy-lab dossier (checks sink file:line morphd.c:40 and CVSS 4.0)
+        # 1. ironforge-sarif on worked toy-lab dossier (multi-finding SARIF 2.1.0 + fingerprints + CVSS 4.0)
         sarif_out = tmp / "toy.sarif"
         rc_s, out_s, _ = self.run_cli(
             ["export", str(toy_dossier), "--target", "ironforge-sarif", "--out", str(sarif_out)]
@@ -1076,13 +1103,23 @@ class ExportTests(_HermeticTestCase):
         run0 = sarif["runs"][0]
         self.assertEqual(run0["tool"]["driver"]["name"], "METAMORPH")
         self.assertEqual(run0["tool"]["driver"]["version"], mm.VERSION)
+        self.assertEqual(run0["tool"]["driver"]["semanticVersion"], mm.VERSION)
+        self.assertTrue(run0["invocations"][0]["executionSuccessful"])
         res0 = run0["results"][0]
         self.assertEqual(res0["ruleId"], "CVE-2026-0001")
+        self.assertEqual(res0["ruleIndex"], 0)
         self.assertEqual(res0["level"], "error")
+        self.assertIn("metamorph/v1", res0["partialFingerprints"])
+        self.assertIn("primaryLocationLineHash", res0["partialFingerprints"])
         loc0 = res0["locations"][0]["physicalLocation"]
         self.assertEqual(loc0["artifactLocation"]["uri"], "morphd.c")
+        self.assertEqual(loc0["artifactLocation"]["uriBaseId"], "%SRCROOT%")
         self.assertEqual(loc0["region"]["startLine"], 40)
         self.assertIn("CWE-121", res0["properties"]["cweIds"])
+        self.assertEqual(res0["properties"]["cvssV4_0"]["baseScore"], 8.6)
+        self.assertEqual(res0["properties"]["cvssV4_0"]["macroVector"], "100200")
+        # Multi-link chain on toy-lab emits > 1 result in SARIF 2.1.0!
+        self.assertGreater(len(run0["results"]), 1)
 
         # 2. caisson-pov on worked toy-lab dossier (untrusted PoV seed respecting NO_AI_AUTHORED_SPECS)
         rc_c, out_c, _ = self.run_cli(
@@ -1101,11 +1138,49 @@ class ExportTests(_HermeticTestCase):
         self.assertIn("mitigation-bypass:NX", pov["h1_bypass_mutations"])
         self.assertEqual(pov["suggested_max_input_bytes"], 65536)
 
-        # 3. boresight export + round-trip back into another dossier via import-intel!
+        # 3. bounty-report-studio standalone companion export
+        rc_brs, out_brs, _ = self.run_cli(
+            ["export", str(toy_dossier), "--target", "bounty-report-studio", "--json"]
+        )
+        self.assertEqual(rc_brs, 0)
+        brs = json.loads(out_brs)
+        self.assertEqual(brs["cve"], "CVE-2026-0001")
+        self.assertEqual(brs["programId"], "zdi_ghsa")
+        self.assertIn("CWE-121", brs["cwe"])
+        self.assertTrue(brs["cvss4"].startswith("CVSS:4.0/"))
+        self.assertEqual(set(brs["cvss"]), {"AV", "AC", "PR", "UI", "S", "C", "I", "A"})
+        self.assertGreaterEqual(len(brs["title"]), 10)
+        self.assertTrue(brs["steps"])
+        self.assertEqual(brs["sarifSource"]["toolName"], "METAMORPH")
+
+        # 4. shearwall purple-team hardening export
+        rc_sw, out_sw, _ = self.run_cli(
+            ["export", str(toy_dossier), "--target", "shearwall", "--json"]
+        )
+        self.assertEqual(rc_sw, 0)
+        sw = json.loads(out_sw)
+        self.assertEqual(sw["schema"], "xonoxitron.shearwall.hardening-controls.v1")
+        self.assertEqual(sw["finding"]["cve_id"], "CVE-2026-0001")
+        self.assertEqual(sw["finding"]["cvss4_score"], 8.6)
+        self.assertGreater(len(sw["mitigation_gaps"]), 0)
+        self.assertGreater(len(sw["controls"]), 0)
+
+        # 5. boresight export (deduplicated: primary CVE NOT duplicated in findings!) + round-trip
         d = fill_dossier(tmp / "src_dos")
         mm.append_memory(d, "prior-art", "H1#777 similar boundary overflow", source="test")
         mm.append_memory(d, "bypass", "bypassed header check", source="test")
         mm.append_memory(d, "note", "", source="test")
+        (d / "variant-candidates.json").write_text(
+            json.dumps(
+                {
+                    "schema": "metamorph/variant-candidates@1",
+                    "matches": [
+                        {"file": "src/other.c", "line": 77, "pattern": "frame_len", "text": "memcpy(buf, in, frame_len)"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
         bs_out = tmp / "mm-export.json"
         rc_b, out_b, _ = self.run_cli(
             ["export", str(d), "--target", "boresight", "--out", str(bs_out), "--json"]
@@ -1118,8 +1193,19 @@ class ExportTests(_HermeticTestCase):
         self.assertEqual(len(bs_payload["kev_and_cve_variants"]), 2)
         self.assertEqual(len(bs_payload["prior_art_reports"]), 1)
         self.assertEqual(len(bs_payload["defense_bypass_precedents"]), 1)
+        # Primary CVE is NOT double-counted in findings; variant hit IS emitted as distinct finding.
         self.assertEqual(len(bs_payload["findings"]), 1)
+        self.assertIsNone(bs_payload["findings"][0]["cve_id"])
+        self.assertEqual(bs_payload["findings"][0]["target"], "src/other.c:77")
         self.assertEqual(len(bs_payload["often_chained_with"]), 2)
+
+        # Multi-finding SARIF on `d` includes primary + 2 chain links + 1 variant + 1 correlated CVE!
+        sarif_multi = mm.export_dossier(d, "ironforge-sarif")
+        r_ids = [r["ruleId"] for r in sarif_multi["runs"][0]["results"]]
+        self.assertIn("CVE-2026-99999", r_ids)
+        self.assertIn("CVE-2026-99999::CHAIN-L1", r_ids)
+        self.assertIn("CVE-2026-99999::VARIANT", r_ids)
+        self.assertIn("CVE-2025-0001", r_ids)
 
         # Round-trip import into a freshly initialized dossier passes Stage E intel gate!
         d_dst = tmp / "dst_dos"
@@ -1146,8 +1232,16 @@ class ExportTests(_HermeticTestCase):
         self.assertTrue(pov_min["target_purl"].startswith("pkg:generic/"))
         self.assertEqual(pov_min["root_cause"], "min-case (min-case)")
 
-        # MEDIUM and LOW SARIF levels map to warning and note.
-        for sev, score, expected_level in (("MEDIUM", 5.5, "warning"), ("LOW", 2.1, "note")):
+        # Unassigned dossier emits primary finding in boresight `findings` (no double count).
+        bs_min = mm.export_dossier(d, "boresight")
+        self.assertEqual(len(bs_min["findings"]), 1)
+        self.assertEqual(bs_min["findings"][0]["id"], "metamorph-min-case")
+
+        # MEDIUM and LOW SARIF levels use exact computed CVSS 4.0 scores -> warning and note.
+        for vec_str, sev, score, expected_level in (
+            ("CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N", "MEDIUM", 5.1, "warning"),
+            ("CVSS:4.0/AV:P/AC:H/AT:P/PR:H/UI:A/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N", "LOW", 1.0, "note"),
+        ):
             cve_obj = {
                 "dataType": "CVE_RECORD",
                 "dataVersion": "5.1",
@@ -1162,7 +1256,7 @@ class ExportTests(_HermeticTestCase):
                                 "cvssV4_0": {
                                     "baseScore": score,
                                     "baseSeverity": sev,
-                                    "vectorString": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N",
+                                    "vectorString": vec_str,
                                 }
                             }
                         ],
@@ -1172,6 +1266,10 @@ class ExportTests(_HermeticTestCase):
             (d / "cve-request.json").write_text(json.dumps(cve_obj), encoding="utf-8")
             sarif = mm.export_dossier(d, "ironforge-sarif")
             self.assertEqual(sarif["runs"][0]["results"][0]["level"], expected_level)
+            self.assertEqual(
+                sarif["runs"][0]["results"][0]["properties"]["security-severity"],
+                f"{score:.1f}",
+            )
 
         # Error handling: non-dossier, invalid target, empty --out.
         self.assertEqual(

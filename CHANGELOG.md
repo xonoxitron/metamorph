@@ -5,6 +5,76 @@ SemVer.
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-28
+
+### Added
+
+- **Native Zero-Dependency Stdio MCP Server (`metamorph mcp`, `metamorph_lib/mcp_server.py`):**
+  - Pure Python 3.9+ stdlib JSON-RPC 2.0 stdio MCP server supporting `2025-11-25`, `2025-06-18`,
+    `2025-03-26`, and `2024-11-05` protocol negotiation with dual NDJSON and `Content-Length`
+    framing, bounded frame/header reads, strict workspace root path confinement, NUL-byte and
+    symlink traversal rejection, `PROTECTED_DOSSIER_FILES` write protection, and default
+    `block_private=True` SSRF posture (opt-in `--allow-private`).
+  - Exposes **18 sandboxed tools** with structured `outputSchema` and MCP `annotations`
+    (`metamorph_init`, `metamorph_status`, `metamorph_gate`, `metamorph_score`,
+    `metamorph_verify`, `metamorph_chain`, `metamorph_hypotheses`, `metamorph_variant`,
+    `metamorph_lint_poc`, `metamorph_trap_scan`, `metamorph_trap_bypass`,
+    `metamorph_stealth_plan`, `metamorph_exposure`, `metamorph_cvss4`,
+    `metamorph_import_intel`, `metamorph_export`, `metamorph_guide`,
+    `metamorph_distill_check`), plus `metamorph://` resources, resource templates, and 3
+    operator prompts.
+- **Exact FIRST.org CVSS v4.0 MacroVector Calculator (`metamorph cvss`, `metamorph_lib/cvss4.py`):**
+  - Implemented the complete FIRST.org CVSS v4.0 scoring specification in pure stdlib Python:
+    strict 32-metric canonical parser, all 270 MacroVector lookup scores, `EQ1`-`EQ6`
+    proportional severity-distance interpolation, Base/Threat/Environmental/Supplemental
+    support, and CVSS v4.0 -> v3.1 mapping helper (`cvss4_to_cvss31_metrics`).
+  - Added CLI command `metamorph cvss <vector> [--json]` and enforced numeric parity
+    (`abs(baseScore - computed) <= 0.1`) plus exact `baseSeverity` parity inside
+    `validate --strict` (`cvss` gate).
+- **Full 8-Pillar Suite & Standalone Interoperability:**
+  - Upgraded `export --target ironforge-sarif` to true multi-finding OASIS SARIF 2.1.0 with
+    `partialFingerprints`, `ruleIndex`, `security-severity`, `semanticVersion`,
+    `defaultConfiguration`, `invocations`, `uriBaseId: "%SRCROOT%"`, chain links, variant
+    candidates, correlated CVEs, and exact FIRST.org CVSS v4.0 scores.
+  - Added `export --target bounty-report-studio` emitting schema-valid disclosure JSON for
+    standalone companion `xonoxitron/bounty-report-studio` (live-verified against
+    `schema/report.schema.json`).
+  - Added `export --target shearwall` emitting `xonoxitron.shearwall.hardening-controls.v1`
+    purple-team defensive hardening control mappings for Pillar 5 (`SHEARWALL`).
+  - Extended `import-intel` with `--from-sarif <FILE>` (ingesting `IRONFORGE`, `SHEARWALL`,
+    and `BORESIGHT` OASIS SARIF 2.1.0) and `--from-shearwall <FILE>` (ingesting
+    `shearwall.agent-report/v1` posture reports).
+  - Added first-class `boresight` provider (`http://127.0.0.1:8787/v1`, `BORESIGHT_API_KEY`,
+    `$0.0` local cost).
+- **Modern AI-Trap Detection & PoC Forensics Rules:**
+  - Added 3 modern AI-agent trap heuristics to `traps.py` (50 total finding kinds, 100%
+    enforced parity in `TRAP_BYPASS_PLAYBOOK`): `unicode-prompt-trap` (Unicode Tag Block
+    `U+E0000-U+E007F` / bidi override smuggling), `css-stealth-prompt` (zero-size /
+    transparent / offscreen prompt injection), and `sse-trickle-tarpit` (slow-drip
+    `text/event-stream` tarpit).
+  - Added 8 modern exfiltration, PowerShell, LOLBin, obfuscation, and native-exec lint rules
+    to `intel.py` (27 total rules).
+- **CI Branch Coverage Floor Raised to `>= 95%`:**
+  - Expanded test suite to **174 stdlib unittests** achieving **95.46% branch coverage**
+    across 8,740 statements and 3,586 branches (`test_cvss4.py`, `test_mcp_server.py`,
+    `test_import_export_interop.py`, `test_branch_coverage.py`) and raised
+    `.github/workflows/ci.yml` from `--fail-under=90` to `--fail-under=95`.
+
+### Fixed
+
+- **CVSS v4.0 score-inflation bypass in `validate --strict` (`dossier.py:_has_valid_cvss4`):**
+  Replaced regex-only CVSS v4.0 validation (which previously allowed a `1.0 LOW` vector to
+  claim `9.8 CRITICAL`) with full FIRST.org MacroVector calculation and strict numeric +
+  severity parity enforcement.
+- **`asmie` default provider port (`config.py`):** Corrected `PROVIDERS["asmie"]["base"]` from
+  `http://localhost:11434/v1` (Ollama port) to `http://127.0.0.1:8080/v1` (actual `asmie`
+  OpenAI-compatible server default).
+- **`lint_text()` first-match `break` bug (`intel.py`):** Removed early `break` after the
+  first hit per rule so multi-stage/multi-beacon PoCs report up to 10 findings per rule
+  instead of masking subsequent indicators.
+- **`_export_boresight()` primary CVE duplication (`dossier.py`):** Deduplicated primary
+  finding CVE ID against correlated `cve-map.json` entries on export.
+
 ## [3.2.0] - 2026-12-27
 
 ### Added

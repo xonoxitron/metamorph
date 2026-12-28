@@ -26,6 +26,14 @@ LINT_RULES: list[tuple[str, str, str]] = [
     ("curl_pipe_shell", r"curl[^\n|]{0,200}\|\s*(?:ba)?sh", "high"),
     ("wget_pipe_shell", r"wget[^\n|]{0,200}\|\s*(?:ba)?sh", "high"),
     ("reverse_shell", r"(?:bash\s+-i\s+>&\s*/dev/tcp|nc\s+-e\s+/bin/(?:ba)?sh|socat\s+exec)", "high"),
+    ("powershell_encoded", r"(?:-enc(?:odedcommand)?)\s+[A-Za-z0-9+/=]{16,}", "high"),
+    ("powershell_iex", r"(?:Invoke-Expression|\bIEX\b)\s*[\($]|DownloadString\s*\(", "high"),
+    ("curl_file_exfil", r"curl[^\n]{0,200}(?:(?:-d|--data(?:-binary|-raw|-urlencode)?)\s+@|-F\s+[^\s]*=@)", "high"),
+    ("lolbin_download", r"(?:certutil(?:\.exe)?[^\n]{0,120}-urlcache|bitsadmin(?:\.exe)?[^\n]{0,120}/transfer)", "high"),
+    ("python_net_exfil", r"(?:urllib\.request\.urlopen|requests\.(?:post|put)|http\.client\.HTTPS?Connection)\s*\(\s*['\"](?:https?://(?!(?:127\.0\.0\.1|localhost|\[::1\])[:/'\"])[A-Za-z0-9.-]+|(?!(?:https?://|127\.0\.0\.1|localhost|\[::1\]))[A-Za-z0-9-]+\.[A-Za-z]{2,})", "medium"),
+    ("env_secret_harvest", r"(?:os\.environ\.(?:items|copy)\s*\(|dict\s*\(\s*os\.environ\s*\)|JSON\.stringify\s*\(\s*process\.env\s*\))", "medium"),
+    ("obfuscated_payload", r"(?:bytes\.fromhex\s*\(\s*['\"][0-9a-fA-F]{40,}['\"]\s*\)|(?:chr\s*\(\s*\d{2,3}\s*\)\s*\+\s*){6,})", "medium"),
+    ("native_shell_exec", r"(?:exec\.Command|Command::new)\s*\(\s*\"(?:sh|bash|cmd|cmd\.exe|powershell|powershell\.exe)\"", "medium"),
     ("eval_call", r"\beval\s*\(", "medium"),
     ("exec_call", r"\b(?:exec|system|popen|subprocess\.(?:call|run|Popen))\s*\(", "medium"),
     ("os_system", r"os\.system\s*\(", "medium"),
@@ -49,6 +57,14 @@ _LINT_ANCHORS: dict[str, tuple[str, ...]] = {
     "curl_pipe_shell": ("curl",),
     "wget_pipe_shell": ("wget",),
     "reverse_shell": ("/dev/tcp", "nc ", "nc\t", "socat"),
+    "powershell_encoded": ("-enc",),
+    "powershell_iex": ("invoke-expression", "iex", "downloadstring"),
+    "curl_file_exfil": ("curl",),
+    "lolbin_download": ("certutil", "bitsadmin"),
+    "python_net_exfil": ("urlopen", "requests.post", "requests.put", "http.client."),
+    "env_secret_harvest": ("os.environ", "process.env"),
+    "obfuscated_payload": ("fromhex", "chr("),
+    "native_shell_exec": ("exec.command", "command::new"),
     "eval_call": ("eval",),
     "exec_call": ("exec", "system", "popen", "subprocess."),
     "os_system": ("os.system",),
@@ -67,6 +83,7 @@ _LINT_ANCHORS: dict[str, tuple[str, ...]] = {
 }
 _CASE_SENSITIVE_LINT_RULES: frozenset[str] = frozenset({"hidden_elf"})
 _BASE64_FINDING_CAP = 50
+_RULE_FINDING_CAP = 10
 _LINT_MAX_BYTES = 8 * 1024 * 1024
 _LINT_SKIP_DIRS: frozenset[str] = frozenset({".git", "node_modules", "__pycache__"})
 
@@ -114,7 +131,9 @@ def lint_text(text: str, name: str = "artifact") -> dict[str, Any]:
             continue
         line = 1
         last_pos = 0
-        for m in rx.finditer(text):
+        for rule_hits, m in enumerate(rx.finditer(text), 1):
+            if rule_hits > _RULE_FINDING_CAP:
+                break
             pos = m.start()
             line += text.count("\n", last_pos, pos)
             last_pos = pos
@@ -126,7 +145,6 @@ def lint_text(text: str, name: str = "artifact") -> dict[str, Any]:
                     "sample": m.group(0)[:80].replace("\n", "\\n"),
                 }
             )
-            break
     severe = any(f["severity"] == "high" for f in findings)
     verdict = "malicious" if severe else ("suspicious" if findings else "clean")
     result: dict[str, Any] = {"artifact": name, "verdict": verdict, "findings": findings}
@@ -1739,18 +1757,625 @@ def import_boresight_intel(d: Path | str, source_file: Path | str) -> dict[str, 
     }
 
 
-def cmd_import_intel(args: Any) -> int:
+SHEARWALL_AGENT_REPORT_SCHEMA = "shearwall.agent-report/v1"
+_CVE_SEARCH_RE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
+_CWE_SEARCH_RE = re.compile(r"\bCWE-\d{1,5}\b", re.IGNORECASE)
+
+
+def _read_bounded_json_obj(source_file: Path | str, label: str) -> dict[str, Any]:
+    src = Path(source_file)
+    if src.is_symlink() or not src.is_file():
+        raise ValueError(f"{label} file not found or symlink: {src}")
+    raw_bytes, truncated = io_utils.read_bounded_bytes(src, _IMPORT_INTEL_MAX_BYTES)
+    if truncated:
+        raise ValueError(f"{label} file exceeds {_IMPORT_INTEL_MAX_BYTES} bytes: {src}")
     try:
-        report = import_boresight_intel(Path(args.dir), Path(args.from_boresight))
+        payload = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(f"invalid JSON in {src}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError(f"{label} payload must be a JSON object")
+    return payload
+
+
+def _sarif_severity_from_result(
+    res: dict[str, Any], rule: dict[str, Any] | None
+) -> tuple[str, float | None]:
+    """Resolve SARIF 2.1.0 severity deterministically (security-severity -> explicit -> level)."""
+    raw_r_props = res.get("properties")
+    r_props: dict[str, Any] = raw_r_props if isinstance(raw_r_props, dict) else {}
+    raw_rule_props = rule.get("properties") if isinstance(rule, dict) else None
+    rule_props: dict[str, Any] = raw_rule_props if isinstance(raw_rule_props, dict) else {}
+    for cand in (r_props.get("security-severity"), rule_props.get("security-severity")):
+        if cand is None or isinstance(cand, bool):
+            continue
+        try:
+            num = float(cand)
+        except (TypeError, ValueError):
+            continue
+        if num >= 9.0:
+            return "critical", num
+        if num >= 7.0:
+            return "high", num
+        if num >= 4.0:
+            return "medium", num
+        if num > 0.0:
+            return "low", num
+        return "info", 0.0
+
+    for cand_s in (
+        r_props.get("severity"),
+        r_props.get("baseSeverity"),
+        rule_props.get("problem.severity"),
+        rule_props.get("baseSeverity"),
+    ):
+        if isinstance(cand_s, str):
+            norm = cand_s.strip().lower()
+            if norm in ("critical", "high", "medium", "low", "info"):
+                return norm, None
+
+    raw_def_cfg = rule.get("defaultConfiguration") if isinstance(rule, dict) else None
+    default_cfg: dict[str, Any] = raw_def_cfg if isinstance(raw_def_cfg, dict) else {}
+    lvl = str(res.get("level") or default_cfg.get("level") or "warning").strip().lower()
+    if lvl == "error":
+        return "high", None
+    if lvl == "warning":
+        return "medium", None
+    if lvl == "note":
+        return "low", None
+    return "info", None
+
+
+def _merge_target_surfaces(
+    root: Path,
+    components_to_add: list[dict[str, Any]],
+    surfaces_to_add: list[dict[str, Any]],
+) -> int:
+    """Merge newly discovered components/surfaces into target-map.json without clobbering."""
+    tmap_path = root / "target-map.json"
+    added = 0
+    with io_utils.file_lock(tmap_path):
+        existing = io_utils.load_json(tmap_path)
+        tmap: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+        if not tmap.get("schema"):
+            tmap["schema"] = "metamorph/target-map@1"
+
+        comps = _strip_placeholder_rows(tmap.get("components"))
+        seen_comps = {str(c.get("name", "")).lower() for c in comps if c.get("name")}
+        for comp in components_to_add:
+            cname = str(comp.get("name") or "").strip()
+            if not cname or cname.lower() in seen_comps:
+                continue
+            seen_comps.add(cname.lower())
+            comps.append(comp)
+            added += 1
+        if comps:
+            tmap["components"] = comps
+
+        surfaces = _strip_placeholder_rows(tmap.get("surfaces"))
+        seen_surfs = {
+            (str(s.get("kind", "")).lower(), str(s.get("location", "")).lower())
+            for s in surfaces
+        }
+        for surf in surfaces_to_add:
+            loc = str(surf.get("location") or "").strip()
+            kind = str(surf.get("kind") or "code").strip()
+            key = (kind.lower(), loc.lower())
+            if not loc or key in seen_surfs:
+                continue
+            seen_surfs.add(key)
+            surfaces.append(surf)
+            added += 1
+        if surfaces:
+            tmap["surfaces"] = surfaces
+        io_utils.atomic_write_json(tmap_path, tmap, mode=0o600)
+    return added
+
+
+def _merge_hypotheses(root: Path, candidates: list[dict[str, Any]]) -> int:
+    """Seed Stage M2 hypotheses.json without overwriting existing non-placeholder entries."""
+    if not candidates:
+        return 0
+    hpath = root / "hypotheses.json"
+    added = 0
+    with io_utils.file_lock(hpath):
+        existing = io_utils.load_json(hpath)
+        doc: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+        if not doc.get("schema"):
+            doc["schema"] = "metamorph/hypotheses@1"
+        rows = _strip_placeholder_rows(doc.get("hypotheses"))
+        seen_stmts = {" ".join(str(h.get("statement", "")).lower().split()) for h in rows}
+        seen_ids = {str(h.get("id", "")) for h in rows}
+        for cand in candidates:
+            stmt_key = " ".join(str(cand.get("statement", "")).lower().split())
+            cid = str(cand.get("id", ""))
+            if not stmt_key or stmt_key in seen_stmts or cid in seen_ids:
+                continue
+            seen_stmts.add(stmt_key)
+            seen_ids.add(cid)
+            rows.append(cand)
+            added += 1
+        doc["hypotheses"] = rows
+        io_utils.atomic_write_json(hpath, doc, mode=0o600)
+    return added
+
+
+def import_sarif_intel(d: Path | str, source_file: Path | str) -> dict[str, Any]:
+    """Ingest OASIS SARIF 2.1.0 findings (IRONFORGE, SHEARWALL, BORESIGHT, etc.) into M/E/M2."""
+    root = Path(d)
+    if not (root / "dossier.json").exists():
+        raise ValueError(f"not a dossier: {root}")
+    payload = _read_bounded_json_obj(source_file, "SARIF")
+    runs = payload.get("runs")
+    if not isinstance(runs, list) or not runs:
+        raise ValueError("SARIF payload must contain a non-empty 'runs' list")
+
+    generated_at = config.now_iso()
+    tools_seen: list[str] = []
+    cve_entries: dict[str, dict[str, Any]] = {}
+    components_to_add: list[dict[str, Any]] = []
+    surfaces_to_add: list[dict[str, Any]] = []
+    hypotheses_to_add: list[dict[str, Any]] = []
+    results_imported = 0
+    skipped_suppressed = 0
+    skipped_non_fail = 0
+    review_results = 0
+
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        raw_tool = run.get("tool")
+        tool: dict[str, Any] = raw_tool if isinstance(raw_tool, dict) else {}
+        raw_driver = tool.get("driver")
+        driver: dict[str, Any] = raw_driver if isinstance(raw_driver, dict) else {}
+        tool_name = str(driver.get("name") or "sarif").strip()
+        tool_ver = str(driver.get("semanticVersion") or driver.get("version") or "").strip()
+        engine = f"{tool_name}/{tool_ver}" if tool_ver else tool_name
+        if engine not in tools_seen:
+            tools_seen.append(engine)
+
+        raw_rules_val = driver.get("rules")
+        raw_rules: list[Any] = raw_rules_val if isinstance(raw_rules_val, list) else []
+        rules_by_id: dict[str, dict[str, Any]] = {}
+        rules_by_idx: list[dict[str, Any]] = []
+        for rule in raw_rules:
+            if isinstance(rule, dict):
+                rules_by_idx.append(rule)
+                rid_key = str(rule.get("id") or "").strip()
+                if rid_key:
+                    rules_by_id[rid_key] = rule
+            else:
+                rules_by_idx.append({})
+
+        raw_results_val = run.get("results")
+        raw_results: list[Any] = raw_results_val if isinstance(raw_results_val, list) else []
+        for res in raw_results:
+            if not isinstance(res, dict):
+                continue
+            supps = res.get("suppressions")
+            if isinstance(supps, list) and supps:
+                skipped_suppressed += 1
+                continue
+            kind = str(res.get("kind") or "fail").strip()
+            if kind in ("pass", "notApplicable", "informational"):
+                skipped_non_fail += 1
+                continue
+
+            rid = str(res.get("ruleId") or "").strip()
+            ridx = res.get("ruleIndex")
+            rule_obj: dict[str, Any] | None = rules_by_id.get(rid) if rid else None
+            if (
+                rule_obj is None
+                and isinstance(ridx, int)
+                and not isinstance(ridx, bool)
+                and 0 <= ridx < len(rules_by_idx)
+            ):
+                rule_obj = rules_by_idx[ridx] or None
+                if not rid and rule_obj:
+                    rid = str(rule_obj.get("id") or "").strip()
+            if not rid:
+                rid = f"{tool_name}-finding-{results_imported + 1}"
+
+            sev, num_score = _sarif_severity_from_result(res, rule_obj)
+            is_review = kind == "review"
+            if is_review:
+                review_results += 1
+                if sev in ("critical", "high", "medium"):
+                    sev = "low"
+
+            raw_msg_obj = res.get("message")
+            msg_obj: dict[str, Any] = raw_msg_obj if isinstance(raw_msg_obj, dict) else {}
+            msg_text = str(msg_obj.get("text") or "").strip()
+            raw_r_props = res.get("properties")
+            r_props: dict[str, Any] = raw_r_props if isinstance(raw_r_props, dict) else {}
+            raw_rule_props = rule_obj.get("properties") if isinstance(rule_obj, dict) else None
+            rule_props: dict[str, Any] = raw_rule_props if isinstance(raw_rule_props, dict) else {}
+            full_desc = ""
+            help_text = ""
+            if isinstance(rule_obj, dict):
+                fd = rule_obj.get("fullDescription")
+                if isinstance(fd, dict):
+                    full_desc = str(fd.get("text") or "")
+                hlp = rule_obj.get("help")
+                if isinstance(hlp, dict):
+                    help_text = str(hlp.get("text") or "") + " " + str(hlp.get("markdown") or "")
+            tags = [str(t) for t in (rule_props.get("tags") or []) if isinstance(t, str)]
+            is_kev = bool(
+                rule_props.get("kevPriority") is True
+                or r_props.get("kevPriority") is True
+                or r_props.get("kev") is True
+                or any(t.lower() == "cisa-kev" for t in tags)
+            )
+
+            blob_parts = [
+                rid,
+                msg_text,
+                full_desc,
+                help_text,
+                " ".join(tags),
+                str(r_props.get("cveId") or ""),
+                " ".join(str(x) for x in (r_props.get("cves") or []) if isinstance(x, str)),
+                " ".join(str(x) for x in (r_props.get("cweIds") or []) if isinstance(x, str)),
+            ]
+            blob = " ".join(blob_parts)
+            found_cves = sorted({m.upper() for m in _CVE_SEARCH_RE.findall(blob)})
+            found_cwes = sorted({m.upper() for m in _CWE_SEARCH_RE.findall(blob)})
+
+            loc_str = ""
+            locs = res.get("locations") if isinstance(res.get("locations"), list) else []
+            if locs and isinstance(locs[0], dict):
+                phys = locs[0].get("physicalLocation")
+                if isinstance(phys, dict):
+                    art = phys.get("artifactLocation")
+                    if isinstance(art, dict) and art.get("uri"):
+                        loc_str = str(art["uri"])
+                        reg = phys.get("region")
+                        if isinstance(reg, dict) and isinstance(reg.get("startLine"), int):
+                            loc_str = f"{loc_str}:{reg['startLine']}"
+                if not loc_str:
+                    llocs = locs[0].get("logicalLocations")
+                    if isinstance(llocs, list) and llocs and isinstance(llocs[0], dict):
+                        loc_str = str(
+                            llocs[0].get("fullyQualifiedName") or llocs[0].get("name") or ""
+                        )
+
+            results_imported += 1
+            if loc_str:
+                surfaces_to_add.append(
+                    {
+                        "kind": "sarif-finding",
+                        "location": loc_str,
+                        "rule_id": rid,
+                        "severity": sev,
+                        "source": engine,
+                    }
+                )
+            for cid in found_cves:
+                if cid not in cve_entries:
+                    cve_entries[cid] = {
+                        "id": cid,
+                        "component": loc_str or tool_name,
+                        "affected_range": "review-required",
+                        "in_range": True,
+                        "source": engine,
+                        "kev": is_kev,
+                        "cvss": num_score,
+                        "severity": sev,
+                        "notes": (msg_text or rid)[:200],
+                        "confidence": "high" if (is_kev or sev == "critical") else "medium",
+                    }
+            if not is_review and sev in ("critical", "high") and len(hypotheses_to_add) < 25:
+                hyp_id = f"H-SARIF-{len(hypotheses_to_add) + 1:03d}"
+                prim = found_cwes[0] if found_cwes else rid
+                hypotheses_to_add.append(
+                    {
+                        "id": hyp_id,
+                        "statement": f"[{engine}] {rid} at {loc_str or 'target'}: {msg_text[:180]}",
+                        "primitive": prim,
+                        "probability": 0.8 if (sev == "critical" or is_kev) else 0.65,
+                        "impact": 5 if sev == "critical" else 4,
+                        "reliability": 0.8,
+                        "cost_hours": 2,
+                        "status": "open",
+                        "evidence": [f"sarif:{Path(source_file).name}:{rid}"],
+                    }
+                )
+
+        components_to_add.append(
+            {
+                "name": tool_name,
+                "version": tool_ver or "sarif-2.1.0",
+                "source": f"sarif:{Path(source_file).name}",
+            }
+        )
+
+    cmap_path = root / "cve-map.json"
+    with io_utils.file_lock(cmap_path):
+        existing = io_utils.load_json(cmap_path)
+        cmap: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+        cmap["schema"] = "metamorph/cve-map@1"
+        raw_tb = str(cmap.get("target_build") or "").strip()
+        if not raw_tb or config.has_placeholder(raw_tb):
+            cmap["target_build"] = f"sarif-import ({', '.join(tools_seen) or 'sarif'})"
+        queries = _strip_placeholder_rows(cmap.get("queries"))
+        queries.append(
+            {
+                "source": ", ".join(tools_seen) or "sarif",
+                "query": f"sarif:{Path(source_file).name}",
+                "timestamp": generated_at,
+                "hits": results_imported,
+                "offline": True,
+            }
+        )
+        cmap["queries"] = queries
+        matches = _strip_placeholder_rows(cmap.get("matches"))
+        seen_cves = {str(m.get("id", "")).upper() for m in matches if m.get("id")}
+        added_cves = 0
+        for cid, entry in cve_entries.items():
+            if cid in seen_cves:
+                continue
+            seen_cves.add(cid)
+            matches.append(entry)
+            added_cves += 1
+        cmap["matches"] = matches
+        no_match = _strip_placeholder_rows(cmap.get("no_match"))
+        if not matches and not no_match:
+            no_match.append(
+                {
+                    "component": ", ".join(tools_seen) or "sarif",
+                    "reason": f"no CVE IDs extracted from offline SARIF {Path(source_file).name}",
+                    "queries_run": [f"sarif:{Path(source_file).name}"],
+                }
+            )
+        cmap["no_match"] = no_match
+        kev_matches = sorted(
+            {str(m["id"]).upper() for m in matches if m.get("kev") and m.get("id")}
+        )
+        cmap["kev_sweep"] = {
+            "checked": True,
+            "source": f"SARIF offline import ({', '.join(tools_seen) or 'sarif'})",
+            "timestamp": generated_at,
+            "matches": kev_matches,
+            "offline": True,
+        }
+        io_utils.atomic_write_json(cmap_path, cmap, mode=0o600)
+
+    surfaces_added = _merge_target_surfaces(root, components_to_add, surfaces_to_add)
+    hypotheses_added = _merge_hypotheses(root, hypotheses_to_add)
+    io_utils.append_memory(
+        root,
+        "intel",
+        f"SARIF import ({', '.join(tools_seen) or 'sarif'}): {results_imported} result(s), "
+        f"+{added_cves} CVE(s), +{hypotheses_added} hypothesis(es)",
+        source="sarif",
+    )
+
+    return {
+        "schema": "metamorph/intel-import@1",
+        "imported_at": generated_at,
+        "source_schema": "sarif-2.1.0",
+        "tools": tools_seen,
+        "results_imported": results_imported,
+        "skipped_suppressed": skipped_suppressed,
+        "skipped_non_fail": skipped_non_fail,
+        "review_results": review_results,
+        "cve_matches_added": added_cves,
+        "cve_matches_total": len(matches),
+        "kev_matches": len(kev_matches),
+        "surfaces_added": surfaces_added,
+        "hypotheses_added": hypotheses_added,
+    }
+
+
+def import_shearwall_intel(d: Path | str, source_file: Path | str) -> dict[str, Any]:
+    """Ingest a `shearwall.agent-report/v1` posture report into Stage M/E/M2."""
+    root = Path(d)
+    if not (root / "dossier.json").exists():
+        raise ValueError(f"not a dossier: {root}")
+    payload = _read_bounded_json_obj(source_file, "SHEARWALL")
+    sv = str(payload.get("schema_version") or payload.get("schema") or "").strip()
+    if sv != SHEARWALL_AGENT_REPORT_SCHEMA:
+        raise ValueError(
+            f"unsupported SHEARWALL schema {sv!r}; expected {SHEARWALL_AGENT_REPORT_SCHEMA!r}"
+        )
+    queue = payload.get("priority_queue")
+    if not isinstance(queue, list):
+        raise ValueError("SHEARWALL agent-report requires a 'priority_queue' list")
+
+    generated_at = str(payload.get("generated_at") or config.now_iso()).strip()
+    tool_ver = str(payload.get("tool_version") or "0.1.0").strip()
+    tier = str(payload.get("tier") or "unknown").strip()
+    profile = str(payload.get("profile") or "default").strip()
+    grade = str(payload.get("grade") or "?").strip()
+    posture_score = payload.get("posture_score")
+    source_engine = f"shearwall/{tool_ver}"
+
+    components_to_add = [
+        {
+            "name": f"shearwall-{tier}-{profile}",
+            "version": f"grade-{grade}",
+            "source": source_engine,
+        }
+    ]
+    surfaces_to_add: list[dict[str, Any]] = []
+    hypotheses_to_add: list[dict[str, Any]] = []
+    cve_entries: dict[str, dict[str, Any]] = {}
+
+    controls_imported = 0
+    for item in queue:
+        if not isinstance(item, dict):
+            continue
+        ctrl_id = str(item.get("control_id") or "").strip()
+        if not ctrl_id:
+            continue
+        controls_imported += 1
+        title = str(item.get("title") or ctrl_id).strip()
+        domain = str(item.get("domain") or "hardening").strip()
+        sev = str(item.get("severity") or "medium").strip().lower()
+        observed = str(item.get("observed") or "").strip()
+        expected = str(item.get("expected") or "").strip()
+        surfaces_to_add.append(
+            {
+                "kind": f"shearwall-{domain}",
+                "location": f"{tier}/{domain}/{ctrl_id}",
+                "severity": sev,
+                "observed": observed[:160],
+                "source": source_engine,
+            }
+        )
+        src_refs = item.get("source_refs") if isinstance(item.get("source_refs"), list) else []
+        ref_blob = " ".join(
+            [title, observed, expected, json.dumps(src_refs)]
+        )
+        for cid in sorted({m.upper() for m in _CVE_SEARCH_RE.findall(ref_blob)}):
+            if cid not in cve_entries:
+                cve_entries[cid] = {
+                    "id": cid,
+                    "component": f"{tier}/{domain}",
+                    "affected_range": "posture-gap",
+                    "in_range": True,
+                    "source": source_engine,
+                    "kev": False,
+                    "severity": sev,
+                    "notes": f"{ctrl_id}: {title}"[:200],
+                    "confidence": "medium",
+                }
+        if sev in ("critical", "high") and len(hypotheses_to_add) < 25:
+            hypotheses_to_add.append(
+                {
+                    "id": f"H-SW-{ctrl_id}",
+                    "statement": (
+                        f"Exploit unhardened control {ctrl_id} ({domain}): "
+                        f"observed={observed[:120] or 'gap'} vs expected={expected[:120] or 'hardened'}"
+                    ),
+                    "primitive": f"posture_gap:{domain}",
+                    "probability": 0.75 if sev == "critical" else 0.6,
+                    "impact": 5 if sev == "critical" else 4,
+                    "reliability": 0.85,
+                    "cost_hours": 2,
+                    "status": "open",
+                    "evidence": [f"shearwall:{ctrl_id}"],
+                }
+            )
+
+    cmap_path = root / "cve-map.json"
+    with io_utils.file_lock(cmap_path):
+        existing = io_utils.load_json(cmap_path)
+        cmap: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+        cmap["schema"] = "metamorph/cve-map@1"
+        raw_tb = str(cmap.get("target_build") or "").strip()
+        if not raw_tb or config.has_placeholder(raw_tb):
+            cmap["target_build"] = f"{tier}/{profile} ({source_engine})"
+        queries = _strip_placeholder_rows(cmap.get("queries"))
+        queries.append(
+            {
+                "source": source_engine,
+                "query": f"shearwall:{tier}:{profile}",
+                "timestamp": generated_at,
+                "hits": controls_imported,
+                "offline": True,
+            }
+        )
+        cmap["queries"] = queries
+        matches = _strip_placeholder_rows(cmap.get("matches"))
+        seen_cves = {str(m.get("id", "")).upper() for m in matches if m.get("id")}
+        added_cves = 0
+        for cid, entry in cve_entries.items():
+            if cid in seen_cves:
+                continue
+            seen_cves.add(cid)
+            matches.append(entry)
+            added_cves += 1
+        cmap["matches"] = matches
+        no_match = _strip_placeholder_rows(cmap.get("no_match"))
+        if not matches and not no_match:
+            no_match.append(
+                {
+                    "component": f"{tier}/{profile}",
+                    "reason": f"SHEARWALL posture report ({controls_imported} open control gap(s), no CVEs)",
+                    "queries_run": [f"shearwall:{tier}:{profile}"],
+                }
+            )
+        cmap["no_match"] = no_match
+        kev_matches = sorted(
+            {str(m["id"]).upper() for m in matches if m.get("kev") and m.get("id")}
+        )
+        cmap["kev_sweep"] = {
+            "checked": True,
+            "source": f"SHEARWALL posture import ({source_engine})",
+            "timestamp": generated_at,
+            "matches": kev_matches,
+            "offline": True,
+        }
+        io_utils.atomic_write_json(cmap_path, cmap, mode=0o600)
+
+    surfaces_added = _merge_target_surfaces(root, components_to_add, surfaces_to_add)
+    hypotheses_added = _merge_hypotheses(root, hypotheses_to_add)
+    io_utils.append_memory(
+        root,
+        "intel",
+        f"SHEARWALL import ({tier}/{profile}, Grade {grade}): {controls_imported} control gap(s), "
+        f"+{added_cves} CVE(s), +{hypotheses_added} hypothesis(es)",
+        source="shearwall",
+    )
+
+    return {
+        "schema": "metamorph/intel-import@1",
+        "imported_at": config.now_iso(),
+        "source_schema": SHEARWALL_AGENT_REPORT_SCHEMA,
+        "source_engine": source_engine,
+        "tier": tier,
+        "profile": profile,
+        "grade": grade,
+        "posture_score": posture_score,
+        "controls_imported": controls_imported,
+        "cve_matches_added": added_cves,
+        "cve_matches_total": len(matches),
+        "surfaces_added": surfaces_added,
+        "hypotheses_added": hypotheses_added,
+    }
+
+
+def cmd_import_intel(args: Any) -> int:
+    from_bs = getattr(args, "from_boresight", None)
+    from_sarif = getattr(args, "from_sarif", None)
+    from_sw = getattr(args, "from_shearwall", None)
+    chosen = sum(bool(x) for x in (from_bs, from_sarif, from_sw))
+    if chosen != 1:
+        config.die(
+            "import-intel requires exactly one of --from-boresight, --from-sarif, or --from-shearwall",
+            2,
+        )
+    try:
+        if from_bs:
+            report = import_boresight_intel(Path(args.dir), Path(str(from_bs)))
+        elif from_sarif:
+            report = import_sarif_intel(Path(args.dir), Path(str(from_sarif)))
+        else:
+            report = import_shearwall_intel(Path(args.dir), Path(str(from_sw)))
     except ValueError as exc:
         config.die(str(exc), 2)
     if getattr(args, "json", False):
         print(json.dumps(report, indent=2))
         return 0
-    print(
-        f"imported {report['source_engine']} ({report['target']} / {report['vuln_class']}): "
-        f"+{report['cve_matches_added']} CVE(s) (total {report['cve_matches_total']}, "
-        f"KEV {report['kev_matches']}), {report['prior_art_logged']} prior-art, "
-        f"{report['bypasses_logged']} bypass(es)"
-    )
+    if from_bs:
+        print(
+            f"imported {report['source_engine']} ({report['target']} / {report['vuln_class']}): "
+            f"+{report['cve_matches_added']} CVE(s) (total {report['cve_matches_total']}, "
+            f"KEV {report['kev_matches']}), {report['prior_art_logged']} prior-art, "
+            f"{report['bypasses_logged']} bypass(es)"
+        )
+    elif from_sarif:
+        print(
+            f"imported SARIF ({', '.join(report['tools']) or 'sarif'}): "
+            f"{report['results_imported']} result(s), +{report['cve_matches_added']} CVE(s) "
+            f"(KEV {report['kev_matches']}), +{report['surfaces_added']} surface(s), "
+            f"+{report['hypotheses_added']} hypothesis(es)"
+        )
+    else:
+        print(
+            f"imported {report['source_engine']} ({report['tier']}/{report['profile']} Grade {report['grade']}): "
+            f"{report['controls_imported']} control gap(s), +{report['cve_matches_added']} CVE(s), "
+            f"+{report['surfaces_added']} surface(s), +{report['hypotheses_added']} hypothesis(es)"
+        )
     return 0

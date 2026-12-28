@@ -88,7 +88,8 @@ the offensive half of the loop.
 
 | Provider | Base URL | Key | Notes |
 |---|---|---|---|
-| ASMIE | `http://localhost:11434/v1` | none (local) | air-gapped C99/assembly local sidecar (`xonoxitron/asmie`, `$0.0` local cost) |
+| ASMIE | `http://127.0.0.1:8080/v1` | none (local) | air-gapped C99/assembly local sidecar (`xonoxitron/asmie`, `$0.0` local cost) |
+| BORESIGHT | `http://127.0.0.1:8787/v1` | none (local) | local OpenAI-compatible threat-intel gateway (`xonoxitron/boresight`, `$0.0` local cost) |
 | Ollama | `http://localhost:11434/v1` | `ollama` (any) | easiest local path (`$0.0` local cost); set `num_ctx` ≥ 32k |
 | LM Studio | `http://localhost:1234/v1` | `lm-studio` | GUI model download, OpenAI-compatible server (`$0.0` local cost) |
 | llama.cpp server | `http://localhost:8080/v1` | `none` | `llama-server -m model.gguf -c 32768` |
@@ -180,9 +181,9 @@ metamorph orchestrate run dossiers/demo \
   --role planner --stage M --provider ollama --model dolphin3:8b
 ```
 
-`--provider` supports `openai`, `anthropic`, `ollama`, `lmstudio`, `asmie`, `openrouter`, and
-`venice` (`ollama`, `lmstudio`, and `asmie` default to `$0.0` local token cost under
-`--max-cost-usd`).
+`--provider` supports `openai`, `anthropic`, `ollama`, `lmstudio`, `asmie`, `boresight`,
+`openrouter`, and `venice` (`ollama`, `lmstudio`, `asmie`, and `boresight` default to `$0.0`
+local token cost under `--max-cost-usd`).
 `ping` sends a one-word probe and prints the reply. `run` sends the full role brief and stores
 the reply under `agents/` plus `agents.jsonl`; the stage advances only if its gates pass.
 `agent` and `swarm` are the tool-using modes: the model gets read/write/search/memory/gate
@@ -190,6 +191,28 @@ tools and a `finish` call, and the stage advances only when the resulting artifa
 `--allow-run` adds the shell tool; enable it only inside a disposable lab. `swarm --rounds`
 keeps the role pool moving until no requested role has an incomplete stage. For a tool-using
 agent CLI (Claude Code, Codex, a local harness), use `--cmd`; the brief arrives on stdin.
+
+### 4b. Run as a zero-dependency stdio MCP server
+
+Expose METAMORPH directly to any MCP-compatible IDE or agent client (`2025-11-25` /
+`2025-06-18` protocol negotiation, workspace-confined paths, default private-IP blocking):
+
+```bash
+metamorph mcp --root ./dossiers
+```
+
+Configure in an MCP client (`mcpServers`):
+
+```json
+{
+  "mcpServers": {
+    "metamorph": {
+      "command": "metamorph",
+      "args": ["mcp", "--root", "/path/to/dossiers"]
+    }
+  }
+}
+```
 
 ---
 

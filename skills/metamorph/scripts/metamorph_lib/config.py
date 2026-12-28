@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NoReturn, TypedDict
 
-VERSION = "3.2.0"
+VERSION = "3.3.0"
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "metamorph.py"
 VERBOSITY: int = 0
 
@@ -136,10 +136,17 @@ PROVIDERS: dict[str, dict[str, Any]] = {
     },
     "asmie": {
         "api": "openai",
-        "default_base": "http://localhost:11434/v1",
+        "default_base": "http://127.0.0.1:8080/v1",
         "key_env": ("METAMORPH_API_KEY", "ASMIE_API_KEY"),
         "model_env": ("METAMORPH_MODEL", "ASMIE_MODEL"),
         "base_env": ("METAMORPH_BASE_URL", "ASMIE_BASE_URL"),
+    },
+    "boresight": {
+        "api": "openai",
+        "default_base": "http://127.0.0.1:8787/v1",
+        "key_env": ("METAMORPH_API_KEY", "BORESIGHT_API_KEY"),
+        "model_env": ("METAMORPH_MODEL", "BORESIGHT_MODEL"),
+        "base_env": ("METAMORPH_BASE_URL", "BORESIGHT_BASE_URL"),
     },
     "lmstudio": {
         "api": "openai",
@@ -232,6 +239,7 @@ SECRET_ENV_NAMES: frozenset[str] = frozenset({
     "VENICE_API_KEY",
     "LMSTUDIO_API_KEY",
     "ASMIE_API_KEY",
+    "BORESIGHT_API_KEY",
     "GITHUB_TOKEN",
     "GH_TOKEN",
     "GITLAB_TOKEN",

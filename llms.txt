@@ -2,7 +2,7 @@
 
 > Zero-day metamorphosis methodology, installable Agent Skill (`SKILL.md`), and zero-dependency Python 3.9+ stdlib CLI for authorized vulnerability research, differential patch analysis, exploit-chain validation, duplicate-proof CVE 5.1 / CVSS 4.0 dossiers, counter-deception against AI-agent perimeters, and multi-agent campaign orchestration.
 
-Version: 3.2.0
+Version: 3.3.0
 License: Apache-2.0
 Repository: https://github.com/xonoxitron/metamorph
 Author: Matteo Pisani (@xonoxitron)
@@ -12,18 +12,20 @@ Runtime Dependencies: 0 (pure Python 3.9+ stdlib; PEP 561 `py.typed`)
 
 - **9-Stage Differential Research Loop (`M -> E -> T -> A -> M2 -> O -> R -> P -> H`):**
   - `M` (Map): Human-authored scope (`00-scope.md`), build pinning (`target-map.json`), L0-L9 surfaces, lateral pass (`lateral-log.md`), HTTP trap preflight (`trap-preflight.json`).
-  - `E` (Enumerate): Version-range CVE/OSV/GHSA lookup, CISA KEV sweep (`kev_sweep.checked = true`), or offline ingestion from `BORESIGHT` (`import-intel --from-boresight`).
-  - `T` (Trace): Quarantined PoC fetch (`metamorph/poc-artifact@1`, DNS-pinned SSRF/TLS 1.2+ guards, never executed on host) + static `lint` triage.
+  - `E` (Enumerate): Version-range CVE/OSV/GHSA lookup, CISA KEV sweep (`kev_sweep.checked = true`), or offline ingestion from `BORESIGHT`, SARIF 2.1.0, or `SHEARWALL` (`import-intel --from-boresight|--from-sarif|--from-shearwall`).
+  - `T` (Trace): Quarantined PoC fetch (`metamorph/poc-artifact@1`, DNS-pinned SSRF/TLS 1.2+ guards, never executed on host) + static `lint` triage (27 rules, multi-hit per rule).
   - `A` (Analyze): Vulnerable vs. fixed diff, falsifiable root-cause statement (`root-cause.md`), source variant scan (`variant`).
   - `M2` (Model): Pre-auth reachability, primitive class, build mitigation matrix, EV-ranked hypotheses (`hypotheses.json`).
   - `O` (Observe): Clean snapshot lab validation (`lab-validation.md`), reliability `N >= 20`, connected acyclic typed chain (`chain.json`, `metamorph/chain@1`).
   - `R` (Rule out): Duplicate sweep across `>= 6` logged queries and `>= 3` distinct sources + nearest prior-art table (`novelty-dossier.md`).
-  - `P` (Prepare): CVE JSON 5.1 with 11-metric CVSS 4.0 (`0 < baseScore <= 10`, `baseSeverity` in `LOW|MEDIUM|HIGH|CRITICAL`), `disclosure/advisory.md`, `weaponization.md` (ATT&CK map + burn list).
+  - `P` (Prepare): CVE JSON 5.1 with FIRST.org CVSS v4.0 MacroVector parity (`0 < baseScore <= 10`, exact `baseSeverity` & `<= 0.1` numeric match), `disclosure/advisory.md`, `weaponization.md` (ATT&CK map + burn list).
   - `H` (Harden): Pre/post-patch regression (`90-regression/`), Sigma/YARA detections (`detection/`), retrospective (`retro.md`).
 - **16 Fail-Closed Strict Gates (`metamorph validate <dir> --strict`):** `manifest`, `scope`, `map`, `traps`, `intel`, `provenance`, `rootcause`, `hypotheses`, `validation`, `reliability`, `chain`, `novelty`, `disclosure`, `weapon`, `cvss`, `harden`. Inspect any gate contract with `metamorph validate --explain <gate>`.
+- **Real FIRST.org CVSS v4.0 MacroVector Calculator (`metamorph cvss`):** Exact 270-entry MacroVector lookup + `EQ1`-`EQ6` proportional interpolation across Base, Threat, Environmental, and Supplemental metrics, enforced directly inside `validate --strict` (`cvss` gate).
+- **Native Zero-Dep Stdio MCP Server (`metamorph mcp`):** Pure Python stdlib JSON-RPC 2.0 stdio MCP server (`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` negotiation, dual NDJSON + `Content-Length` framing, strict workspace confinement, NUL/symlink/protected-file guards, default private-IP blocking) exposing 18 sandboxed tools, `metamorph://` resources & templates, and 3 prompts.
 - **Weighted Audit & Adversarial Verification:** `metamorph audit <dir>` (0-100, default threshold 90) and `metamorph verify <dir> --no-write` (rejects unbacked confirmed hypotheses and empty prior-art tables).
-- **Counter-Deception / Agent-Defense Loop:** 5 commands (`trap` -> `trap-bypass` -> `stealth` -> `exposure` -> `pow --anubis`), 47 trap finding kinds with enforced 100% bypass playbook coverage, 32-feature behavioral classifier mirror (1-99 bot score), and decimal/hex Anubis PoW solver.
-- **Multi-Agent Orchestration Runtime:** 7 roles (`planner`, `intel`, `tracer`, `analyst`, `exploiter`, `scribe`, `verifier` veto role), file-locked leases, `PROTECTED_DOSSIER_FILES` write denylist, `SAFE_ENV_ALLOWLIST` shell sandbox, `<untrusted_data nonce="...">` IPI framing, thread-safe `_SharedCostBudget` across concurrent swarm workers, and 7 providers (`asmie`, `ollama`, `lmstudio` at `$0.0` local cost; `openai`, `anthropic`, `openrouter`, `venice`).
+- **Counter-Deception / Agent-Defense Loop:** 5 commands (`trap` -> `trap-bypass` -> `stealth` -> `exposure` -> `pow --anubis`), 50 trap finding kinds (including Unicode smuggling, CSS stealth prompts, and SSE trickle tarpits) with enforced 100% bypass playbook coverage, 32-feature behavioral classifier mirror (1-99 bot score), and decimal/hex Anubis PoW solver.
+- **Multi-Agent Orchestration Runtime:** 7 roles (`planner`, `intel`, `tracer`, `analyst`, `exploiter`, `scribe`, `verifier` veto role), file-locked leases, `PROTECTED_DOSSIER_FILES` write denylist, `SAFE_ENV_ALLOWLIST` shell sandbox, `<untrusted_data nonce="...">` IPI framing, thread-safe `_SharedCostBudget` across concurrent swarm workers, and 8 providers (`asmie` `:8080`, `boresight` `:8787`, `ollama` `:11434`, `lmstudio` `:1234` at `$0.0` local cost; `openai`, `anthropic`, `openrouter`, `venice`).
 
 ## Key Entry Points
 
@@ -41,16 +43,16 @@ Runtime Dependencies: 0 (pure Python 3.9+ stdlib; PEP 561 `py.typed`)
   - [docs/sentinel-watch.md](docs/sentinel-watch.md): Perimeter commit drift watch
   - [docs/migration-v3.md](docs/migration-v3.md): v2.x to v3.x migration checklist
 
-## CLI Reference (33 Commands)
+## CLI Reference (35 Commands)
 
-- Routing & diagnostics: `guide`, `doctor`, `completion`, `eval`
-- Campaign & gates: `init`, `status`, `next`, `run`, `validate`, `audit`, `verify`, `score`, `chain`, `hypotheses`, `memory`, `render`, `distill`, `evolve`
+- Routing, MCP & diagnostics: `guide`, `doctor`, `completion`, `eval`, `mcp`
+- Campaign, CVSS & gates: `init`, `status`, `next`, `run`, `validate`, `audit`, `verify`, `score`, `cvss`, `chain`, `hypotheses`, `memory`, `render`, `distill`, `evolve`
 - Intel, variant & quarantine: `query`, `kev`, `variant`, `fetch`, `lint`, `sentinel-watch`
-- Suite interoperability:
-  - `import-intel <dir> --from-boresight <FILE> [--json]`: Ingest offline `xonoxitron.metamorph.prior-art.v1` bundles from `BORESIGHT` into `cve-map.json` and `memory.jsonl`.
-  - `export <dir> --target boresight|caisson-pov|ironforge-sarif [--out PATH] [--json]`: Emit `xonoxitron.metamorph.prior-art.v1` JSON for `BORESIGHT`, untrusted `xonoxitron.caisson.pov-seed.v1` PoV seeds for `CAISSON` (`untrusted_pov_input_only: true`, respecting `NO_AI_AUTHORED_SPECS`), or OASIS SARIF 2.1.0 for `IRONFORGE`.
+- Suite & standalone interoperability:
+  - `import-intel <dir> --from-boresight|--from-sarif|--from-shearwall <FILE> [--json]`: Ingest offline `xonoxitron.metamorph.prior-art.v1` bundles from `BORESIGHT`, OASIS SARIF 2.1.0 reports from `IRONFORGE`/`SHEARWALL`/`BORESIGHT`, or `shearwall.agent-report/v1` posture reports from `SHEARWALL` into `cve-map.json` and `memory.jsonl`.
+  - `export <dir> --target boresight|caisson-pov|ironforge-sarif|bounty-report-studio|shearwall [--out PATH] [--json]`: Emit `xonoxitron.metamorph.prior-art.v1` JSON for `BORESIGHT`, untrusted `xonoxitron.caisson.pov-seed.v1` PoV seeds for `CAISSON` (`untrusted_pov_input_only: true`, respecting `NO_AI_AUTHORED_SPECS`), multi-finding OASIS SARIF 2.1.0 with `partialFingerprints` and exact CVSS v4.0 scores for `IRONFORGE`, schema-valid `bounty-report-studio` standalone companion JSON, or `xonoxitron.shearwall.hardening-controls.v1` purple-team control mappings for `SHEARWALL`.
 - Agent defense: `trap`, `trap-bypass`, `preflight`, `stealth`, `exposure`, `pow`
-- Multi-agent orchestration: `orchestrate {init,status,claim,release,handoff,next,prompt,providers,ping,run,agent,swarm}` (`--provider asmie|ollama|lmstudio|openai|anthropic|openrouter|venice`)
+- Multi-agent orchestration: `orchestrate {init,status,claim,release,handoff,next,prompt,providers,ping,run,agent,swarm}` (`--provider asmie|boresight|ollama|lmstudio|openai|anthropic|openrouter|venice`)
 
 ## Security & Scope Posture
 
@@ -63,7 +65,7 @@ Part of Matteo Pisani's (`@xonoxitron`) Unified 8-Pillar Sovereign AI & Cybersec
 
 - Pillar 0A: ⚡ [xonoxitron/asmie](https://github.com/xonoxitron/asmie) (`v0.5.0`, MIT): Bare-metal Assembly/C99 LLM inference engine (2.9 KB MCU to 671B MoE).
 - Pillar 0B: 🎯 [xonoxitron/boresight](https://github.com/xonoxitron/boresight) (`v0.6.0`, MIT): Offline threat intelligence, int8 vector search & SARIF enricher.
-- Pillar 0C: 💀 [xonoxitron/metamorph](https://github.com/xonoxitron/metamorph) (`v3.2.0`, Apache-2.0) *(this repository)*: Autonomous zero-day research & PoV factory.
+- Pillar 0C: 💀 [xonoxitron/metamorph](https://github.com/xonoxitron/metamorph) (`v3.3.0`, Apache-2.0) *(this repository)*: Autonomous zero-day research & PoV factory.
 - Pillar 1: 🔥 [xonoxitron/ironforge](https://github.com/xonoxitron/ironforge) (`v0.4.0`, Apache-2.0): Pre-deploy build, TR39/MCP context.lock, Datalog SBM & ProofLock foundry.
 - Pillar 2: 🏗️ [xonoxitron/caisson](https://github.com/xonoxitron/caisson) (`v0.1.1`, Apache-2.0): Watertight LangSec parser & Wasm sandbox foundry (`.bee` & C7 WASI).
 - Pillar 3: 🔐 [xonoxitron/caplock](https://github.com/xonoxitron/caplock) (`v0.4.0`, Apache-2.0): Cross-OS L7 Biscuit capability proxy, FIDES taint & keyless LLM/MCP broker.

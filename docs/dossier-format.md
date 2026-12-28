@@ -53,7 +53,7 @@ dossiers/<slug>/
   "schema": "metamorph/dossier@1",
   "name": "acme-gw",
   "created": "2026-12-20T10:00:00Z",
-  "tool_version": "3.2.0",
+  "tool_version": "3.3.0",
   "target": {"name": "Acme Gateway", "build": "4.2.1"},
   "stages": {
     "M": "complete",
@@ -100,10 +100,12 @@ Stage status values: `pending | in-progress | complete | blocked | skipped` (wit
 | `metamorph/sentinel-watch@1` | `sentinel-watch.json` (`sentinel-watch`) | Tracked repositories, baselines, keyword lists, and `enabled` flags |
 | `metamorph/sentinel-watch-report@1` | `sentinel-watch-report.json` (`sentinel-watch --out`) | Security-relevant commit hits, file lists, and diff excerpts |
 | `metamorph/reference-index@1` | `skills/metamorph/references/index.json` (`guide`) | Machine-readable routing catalog for all 33 reference playbooks |
-| `metamorph/intel-import@1` | `import-intel --from-boresight` | Offline ingestion summary for `xonoxitron.metamorph.prior-art.v1` bundles merged into `cve-map.json` + `memory.jsonl` |
+| `metamorph/intel-import@1` | `import-intel --from-boresight / --from-sarif / --from-shearwall` | Offline ingestion summary for `BORESIGHT` prior-art bundles, OASIS SARIF 2.1.0 reports, and `SHEARWALL` agent reports merged into `cve-map.json` + `memory.jsonl` |
 | `xonoxitron.metamorph.prior-art.v1` | `export --target boresight` | Bidirectional offline prior-art, KEV/CVE variant, and finding bundle for `xonoxitron/boresight` |
 | `xonoxitron.caisson.pov-seed.v1` | `export --target caisson-pov` | Untrusted PoV mutation seed (`untrusted_pov_input_only: true`, `no_ai_authored_specs: true`) for `xonoxitron/caisson` |
-| OASIS SARIF `2.1.0` | `export --target ironforge-sarif` | Deterministic SARIF 2.1.0 finding report for `xonoxitron/ironforge` and `xonoxitron/boresight` |
+| OASIS SARIF `2.1.0` | `export --target ironforge-sarif` | Multi-finding SARIF 2.1.0 report (`partialFingerprints`, `ruleIndex`, `security-severity`, exact CVSS 4.0) for `xonoxitron/ironforge` and `xonoxitron/boresight` |
+| `xonoxitron.shearwall.hardening-controls.v1` | `export --target shearwall` | Purple-team defensive hardening control mappings (`CWE` -> `SHEARWALL` profiles/domains) for `xonoxitron/shearwall` |
+| `bounty-report-studio` report JSON | `export --target bounty-report-studio` | Schema-valid disclosure report JSON for standalone companion `xonoxitron/bounty-report-studio` |
 
 ## Gates
 
@@ -122,7 +124,7 @@ Stage status values: `pending | in-progress | complete | blocked | skipped` (wit
 | `harden` (strict) | Both `detection/` and `90-regression/` contain at least one non-empty, non-placeholder file | either directory is empty or contains only scaffold/placeholder files |
 | `weapon` (strict) | `weaponization.md` has a populated burn list and ATT&CK map, no placeholders | missing either or placeholders |
 | `reliability` (strict) | `Success rate: X/N` with `N >= 20` and `0 < X <= N` | N < 20, invalid ratio, or absent |
-| `cvss` (strict) | Full 11-metric CVSS 4.0 vector (`AV/AC/AT/PR/UI/VC/VI/VA/SC/SI/SA`), numeric `0 < baseScore <= 10`, and valid `baseSeverity` in `cve-request.json` | malformed vector, score out of `(0, 10]`, or missing `baseSeverity` |
+| `cvss` (strict) | Full FIRST.org CVSS 4.0 vector (`AV/AC/AT/PR/UI/VC/VI/VA/SC/SI/SA` + optional Threat/Env/Supp), `0 < baseScore <= 10`, numeric parity (`abs(baseScore - computed) <= 0.1`), and exact `baseSeverity` parity in `cve-request.json` | malformed vector, score mismatch against FIRST.org MacroVector calculation, or `baseSeverity` mismatch |
 | `chain` (strict) | `chain.json` validates: consumers, mitigations, connected acyclic edges, finite reliability | missing, cycle, disconnected links, unhandled mitigation, or low reliability |
 | `traps` (strict) | `trap-preflight.json` covers target URLs; no unacknowledged suspicious or likely verdict | missing, uncovered URL, unacknowledged trap |
 
