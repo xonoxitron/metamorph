@@ -794,6 +794,222 @@ class DefensiveParsersAndElfTests(_HermeticTestCase):
             orchestrate._orch_run(types.SimpleNamespace(**shell_ns_kwargs))
         self.assertEqual(cm.exception.code, 2)
 
+    def test_sarif_review_kind_kev_tags_and_brs_cvss_export_regressions(self) -> None:
+        from metamorph_lib import cvss4
+        from metamorph_lib import defensive_parsers as dp
+
+        tmp = self.make_tmp_dir()
+        shearwall_sarif: dict[str, Any] = {
+            "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+            "version": "2.1.0",
+            "runs": [
+                {
+                    "tool": {
+                        "driver": {
+                            "name": "SHEARWALL",
+                            "version": "0.2.0",
+                            "rules": [
+                                {
+                                    "id": "SW-AIH-003",
+                                    "shortDescription": {"text": "Mandate OAuth 2.1 + PKCE on Remote MCP Endpoints"},
+                                    "defaultConfiguration": {"level": "error"},
+                                    "properties": {
+                                        "security-severity": "9.5",
+                                        "kevPriority": True,
+                                        "tags": ["security", "tier:T4", "cisa-kev"],
+                                    },
+                                },
+                                {
+                                    "id": "SW-AIH-006",
+                                    "shortDescription": {"text": "Make AI Agent Configuration Files Immutable"},
+                                    "defaultConfiguration": {"level": "error"},
+                                    "properties": {
+                                        "security-severity": "9.5",
+                                        "kevPriority": False,
+                                        "tags": ["security", "tier:T4"],
+                                    },
+                                },
+                                {
+                                    "id": "SW-NET-004",
+                                    "shortDescription": {"text": "Patch KEV-tagged Edge Ingress Vulnerability"},
+                                    "defaultConfiguration": {"level": "error"},
+                                    "properties": {
+                                        "security-severity": "8.0",
+                                        "tags": ["security"],
+                                    },
+                                },
+                                {
+                                    "id": "SW-MED-009",
+                                    "shortDescription": {"text": "Enforce Strict TLS Cipher Suites"},
+                                    "defaultConfiguration": {"level": "warning"},
+                                    "properties": {
+                                        "security-severity": "5.3",
+                                        "kevPriority": True,
+                                        "tags": ["security"],
+                                    },
+                                },
+                            ],
+                        }
+                    },
+                    "results": [
+                        {
+                            "ruleId": "SW-AIH-006",
+                            "ruleIndex": 1,
+                            "kind": "review",
+                            "level": "note",
+                            "message": {"text": "[SW-AIH-006] ManualVerify: fact missing in offline snapshot"},
+                            "locations": [{"physicalLocation": {"artifactLocation": {"uri": "host-01"}}}],
+                            "properties": {"severity": "critical", "verdict": "ManualVerify"},
+                        },
+                        {
+                            "ruleId": "SW-AIH-003",
+                            "ruleIndex": 0,
+                            "kind": "fail",
+                            "level": "error",
+                            "message": {"text": "[SW-AIH-003] Remote MCP auth disabled (CVE-2025-6514)"},
+                            "locations": [{"physicalLocation": {"artifactLocation": {"uri": "mcp.json"}}}],
+                            "properties": {"severity": "critical", "verdict": "Fail"},
+                        },
+                        {
+                            "ruleId": "SW-NET-004",
+                            "ruleIndex": 2,
+                            "kind": "fail",
+                            "level": "error",
+                            "message": {"text": "[SW-NET-004] Exposed ingress service"},
+                            "locations": [{"physicalLocation": {"artifactLocation": {"uri": "ingress.yaml"}}}],
+                            "properties": {"severity": "high", "tags": ["kev"]},
+                        },
+                        {
+                            "ruleId": "SW-MED-009",
+                            "ruleIndex": 3,
+                            "kind": "fail",
+                            "level": "warning",
+                            "message": {"text": "[SW-MED-009] Legacy cipher enabled"},
+                            "locations": [{"physicalLocation": {"artifactLocation": {"uri": "nginx.conf"}}}],
+                            "properties": {"severity": "medium"},
+                        },
+                    ],
+                }
+            ],
+        }
+
+        parsed = dp.parse_defensive_report(json.dumps(shearwall_sarif), use_cache=False)
+        self.assertEqual(parsed["format"], "sarif")
+        findings = parsed["findings"]
+        self.assertEqual(len(findings), 4)
+        # Confirmed KEV fails sort ahead of review findings.
+        self.assertEqual(findings[0]["id"], "SW-AIH-003")
+        self.assertEqual(findings[0]["kind"], "fail")
+        self.assertTrue(findings[0]["kev"])
+        self.assertIn("cisa-kev", findings[0]["tags"])
+        # Review finding is preserved last with kind="review".
+        review_f = next(f for f in findings if f["id"] == "SW-AIH-006")
+        self.assertEqual(review_f["kind"], "review")
+        self.assertFalse(review_f["kev"])
+        # Result-level `kev` tag & rule-level `kevPriority` without tag both resolve kev=True.
+        net_f = next(f for f in findings if f["id"] == "SW-NET-004")
+        self.assertTrue(net_f["kev"])
+        self.assertIn("kev", net_f["tags"])
+        med_f = next(f for f in findings if f["id"] == "SW-MED-009")
+        self.assertTrue(med_f["kev"])
+        self.assertIn("cisa-kev", med_f["tags"])
+
+        # Re-exporting to SARIF preserves kind="review", level="note", cisa-kev/kev tags, and kevPriority.
+        sarif_out = dp.export_findings(findings, "sarif", source_tool="sarif", target_name="t4.sarif")
+        run0 = sarif_out["runs"][0]
+        rules_by_id = {r["id"]: r for r in run0["tool"]["driver"]["rules"]}
+        res_by_id = {r["ruleId"]: r for r in run0["results"]}
+
+        self.assertEqual(res_by_id["SW-AIH-006"]["kind"], "review")
+        self.assertEqual(res_by_id["SW-AIH-006"]["level"], "note")
+        self.assertNotIn("kevPriority", rules_by_id["SW-AIH-006"]["properties"])
+
+        self.assertEqual(res_by_id["SW-AIH-003"]["kind"], "fail")
+        self.assertEqual(res_by_id["SW-AIH-003"]["level"], "error")
+        self.assertTrue(rules_by_id["SW-AIH-003"]["properties"]["kevPriority"])
+        self.assertIn("cisa-kev", rules_by_id["SW-AIH-003"]["properties"]["tags"])
+        self.assertTrue(res_by_id["SW-AIH-003"]["properties"]["kevPriority"])
+        self.assertIn("cisa-kev", res_by_id["SW-AIH-003"]["properties"]["tags"])
+
+        self.assertIn("kev", rules_by_id["SW-NET-004"]["properties"]["tags"])
+        self.assertIn("cisa-kev", rules_by_id["SW-NET-004"]["properties"]["tags"])
+        self.assertIn("cisa-kev", rules_by_id["SW-MED-009"]["properties"]["tags"])
+
+        # Round-trip re-parse preserves review kind and KEV flags without drift.
+        reparsed = dp.parse_defensive_report(json.dumps(sarif_out), use_cache=False)
+        rp_by_id = {f["id"]: f for f in reparsed["findings"]}
+        self.assertEqual(rp_by_id["SW-AIH-006"]["kind"], "review")
+        self.assertTrue(rp_by_id["SW-AIH-003"]["kev"])
+        self.assertTrue(rp_by_id["SW-NET-004"]["kev"])
+        self.assertTrue(rp_by_id["SW-MED-009"]["kev"])
+
+        # BORESIGHT and SHEARWALL exports propagate kev / kev_priority flags.
+        bs_exp = dp.export_findings(findings, "boresight", source_tool="sarif", target_name="t4")
+        self.assertTrue(bs_exp["kev_and_cve_variants"][0]["kev"])
+        sw_exp = dp.export_findings(findings, "shearwall", source_tool="sarif", target_name="t4")
+        self.assertTrue(sw_exp["controls"][0]["kev_priority"])
+        self.assertFalse(next(c for c in sw_exp["controls"] if "SW-AIH-006" in c["control_id"])["kev_priority"])
+
+        # parse-report --export bounty-report-studio emits required CVSS v3.1 `cvss` + FIRST.org `cvss4` + `kev` + `sarifSource.kind`.
+        sarif_file = tmp / "shearwall.sarif"
+        sarif_file.write_text(json.dumps(shearwall_sarif), encoding="utf-8")
+        brs_file = tmp / "brs-draft.json"
+        rc, _, _ = self.run_cli(
+            [
+                "parse-report",
+                str(sarif_file),
+                "--no-cache",
+                "--export",
+                "bounty-report-studio",
+                "--out",
+                str(brs_file),
+            ]
+        )
+        self.assertEqual(rc, 0)
+        brs = json.loads(brs_file.read_text(encoding="utf-8"))
+        self.assertEqual(set(brs["cvss"].keys()), {"AV", "AC", "PR", "UI", "S", "C", "I", "A"})
+        self.assertTrue(brs["cvss4"].startswith("CVSS:4.0/"))
+        self.assertEqual(cvss4.calculate_cvss4(brs["cvss4"])["severity"], "CRITICAL")
+        self.assertTrue(brs["kev"])
+        self.assertIn("[CISA KEV priority]", brs["businessImpact"])
+        self.assertEqual(brs["sarifSource"]["kind"], "fail")
+        self.assertEqual(brs["sarifSource"]["level"], "error")
+
+        # Verify every severity band (critical, high, medium, low, info) + review-only export produces valid CVSS v3.1 & v4.0.
+        expected_v4_sev = {
+            "critical": "CRITICAL",
+            "high": "HIGH",
+            "medium": "MEDIUM",
+            "low": "LOW",
+            "info": "NONE",
+        }
+        for sev_name, exp_rating in expected_v4_sev.items():
+            draft = dp.findings_to_bounty_report_studio(
+                [
+                    {
+                        "id": f"RULE-{sev_name.upper()}",
+                        "tool": "shearwall",
+                        "category": "sarif",
+                        "title": f"Sample {sev_name} finding for BRS validation",
+                        "severity": sev_name,
+                        "score": dp._SEVERITY_SCORE[sev_name],
+                        "location": "host.conf",
+                        "line": 1,
+                        "message": f"Detailed {sev_name} message",
+                        "kind": "review" if sev_name == "info" else "fail",
+                        "kev": False,
+                        "fingerprint": "a" * 32,
+                    }
+                ],
+                source_tool="sarif",
+                target_name="host.conf",
+            )
+            self.assertEqual(set(draft["cvss"].keys()), {"AV", "AC", "PR", "UI", "S", "C", "I", "A"})
+            self.assertEqual(cvss4.calculate_cvss4(draft["cvss4"])["severity"], exp_rating)
+            if sev_name == "info":
+                self.assertEqual(draft["sarifSource"]["kind"], "review")
+                self.assertEqual(draft["sarifSource"]["level"], "note")
+
 
 if __name__ == "__main__":
     unittest.main()

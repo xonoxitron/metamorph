@@ -18,7 +18,7 @@ import struct
 from pathlib import Path
 from typing import Any
 
-from . import config, io_utils
+from . import config, cvss4, io_utils
 
 MAX_REPORT_BYTES: int = 16 * 1024 * 1024
 MAX_ELF_BYTES: int = 32 * 1024 * 1024
@@ -54,6 +54,13 @@ _SEVERITY_RANK: dict[str, int] = {
     "medium": 2,
     "low": 1,
     "info": 0,
+}
+_SEVERITY_CVSS4_VECTORS: dict[str, str] = {
+    "critical": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+    "high": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+    "medium": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N",
+    "low": "CVSS:4.0/AV:L/AC:H/AT:N/PR:L/UI:A/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N",
+    "info": "CVSS:4.0/AV:L/AC:H/AT:N/PR:H/UI:A/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N",
 }
 
 # ELF constants (System V ABI + Linux GNU extensions).
@@ -258,6 +265,9 @@ def _make_finding(
     cve_id: str | None = None,
     cwe_ids: list[str] | None = None,
     remediation: str = "",
+    kind: str = "fail",
+    kev: bool = False,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
     clean_loc = (location or "target").replace("\x00", "")
     clean_id = (fid or f"{tool}-finding").replace("\x00", "")
@@ -265,6 +275,15 @@ def _make_finding(
     clean_title = io_utils.redact_secrets((title or clean_id).replace("\x00", "").strip())[:300]
     clean_msg = io_utils.redact_secrets((message or clean_title).replace("\x00", "").strip())[:1000]
     clean_rem = io_utils.redact_secrets((remediation or "").replace("\x00", "").strip())[:500]
+    clean_kind = "review" if str(kind or "fail").strip().lower() == "review" else "fail"
+    clean_tags = list(
+        dict.fromkeys(
+            t.replace("\x00", "").strip()
+            for t in (tags or [])
+            if isinstance(t, str) and t.replace("\x00", "").strip()
+        )
+    )
+    is_kev = bool(kev) or any(t.lower() in ("cisa-kev", "kev") for t in clean_tags)
     return {
         "id": clean_id,
         "tool": tool,
@@ -278,6 +297,9 @@ def _make_finding(
         "cve_id": cve_id.upper() if cve_id else None,
         "cwe_ids": sorted(set(cwe_ids or [])),
         "remediation": clean_rem,
+        "kind": clean_kind,
+        "kev": is_kev,
+        "tags": clean_tags,
         "fingerprint": _fingerprint(tool, clean_id, clean_loc, str(safe_line)),
     }
 
@@ -671,7 +693,20 @@ def parse_sarif_report(payload: dict[str, Any]) -> list[dict[str, Any]]:
                     if isinstance(first_ll, dict):
                         loc = str(first_ll.get("fullyQualifiedName") or first_ll.get("name") or "target")
 
-            tags = " ".join(str(t) for t in (rule_props.get("tags") or []) if isinstance(t, str))
+            raw_tags: list[str] = []
+            for tag_src in (rule_props.get("tags"), r_props.get("tags")):
+                if isinstance(tag_src, list):
+                    raw_tags.extend(t.strip() for t in tag_src if isinstance(t, str) and t.strip())
+            tags = " ".join(raw_tags)
+            is_kev = bool(
+                rule_props.get("kevPriority")
+                or rule_props.get("kev")
+                or r_props.get("kevPriority")
+                or r_props.get("kev")
+                or any(t.lower() in ("cisa-kev", "kev") for t in raw_tags)
+            )
+            if is_kev and not any(t.lower() in ("cisa-kev", "kev") for t in raw_tags):
+                raw_tags.append("cisa-kev")
             cves = _extract_cves(rid, title, msg, tags, str(r_props.get("cveId") or ""))
             cwes = _extract_cwes(rid, title, msg, tags, str(r_props.get("cweIds") or ""))
             findings.append(
@@ -688,6 +723,9 @@ def parse_sarif_report(payload: dict[str, Any]) -> list[dict[str, Any]]:
                     cve_id=cves[0] if cves else None,
                     cwe_ids=cwes,
                     remediation="Review and remediate finding per rule guidance.",
+                    kind=kind,
+                    kev=is_kev,
+                    tags=raw_tags,
                 )
             )
     return findings
@@ -759,7 +797,13 @@ def parse_defensive_report(
         findings = parse_sarif_report(decoded)
 
     findings.sort(
-        key=lambda f: (-_SEVERITY_RANK.get(str(f["severity"]), 0), -float(f["score"]), str(f["id"]))
+        key=lambda f: (
+            1 if str(f.get("kind") or "fail").lower() == "review" else 0,
+            0 if f.get("kev") else 1,
+            -_SEVERITY_RANK.get(str(f["severity"]), 0),
+            -float(f["score"]),
+            str(f["id"]),
+        )
     )
     result: dict[str, Any] = {
         "schema": "metamorph/defensive-report@1",
@@ -1220,11 +1264,32 @@ def findings_to_sarif(
         sev = str(f.get("severity") or "medium").lower()
         score = float(f.get("score") or _SEVERITY_SCORE.get(sev, 5.0))
         level = _sarif_level(sev)
+        kind = "review" if str(f.get("kind") or "fail").strip().lower() == "review" else "fail"
+        result_level = "note" if kind == "review" else level
+        f_tags = [str(t).strip() for t in (f.get("tags") or []) if isinstance(t, str) and t.strip()]
+        is_kev = bool(f.get("kev")) or any(t.lower() in ("cisa-kev", "kev") for t in f_tags)
+        rule_tags = list(
+            dict.fromkeys(
+                [
+                    "security",
+                    "metamorph",
+                    str(f.get("tool") or source_tool),
+                    *(f.get("cwe_ids") or []),
+                    *([str(f["cve_id"])] if f.get("cve_id") else []),
+                    *(["cisa-kev"] if is_kev else []),
+                    *f_tags,
+                ]
+            )
+        )
         if rid not in rule_idx_map:
             rule_idx_map[rid] = len(rules)
-            tags = ["security", "metamorph", str(f.get("tool") or source_tool), *(f.get("cwe_ids") or [])]
-            if f.get("cve_id"):
-                tags.append(str(f["cve_id"]))
+            rule_props: dict[str, Any] = {
+                "tags": rule_tags,
+                "security-severity": f"{score:.1f}",
+                "baseSeverity": sev.upper(),
+            }
+            if is_kev:
+                rule_props["kevPriority"] = True
             rules.append(
                 {
                     "id": rid,
@@ -1233,11 +1298,7 @@ def findings_to_sarif(
                     "fullDescription": {"text": str(f.get("message") or rid)},
                     "help": {"text": str(f.get("remediation") or "Remediate reported security finding.")},
                     "defaultConfiguration": {"level": level},
-                    "properties": {
-                        "tags": tags,
-                        "security-severity": f"{score:.1f}",
-                        "baseSeverity": sev.upper(),
-                    },
+                    "properties": rule_props,
                 }
             )
         loc = str(f.get("location") or target_name)
@@ -1253,11 +1314,17 @@ def findings_to_sarif(
         }
         if f.get("cve_id"):
             props["cveId"] = str(f["cve_id"])
+        if is_kev:
+            props["kevPriority"] = True
+            props["kev"] = True
+        if f_tags or is_kev:
+            props["tags"] = list(dict.fromkeys([*(["cisa-kev"] if is_kev else []), *f_tags]))
         results.append(
             {
                 "ruleId": rid,
                 "ruleIndex": rule_idx_map[rid],
-                "level": level,
+                "kind": kind,
+                "level": result_level,
                 "message": {"text": str(f.get("message") or f.get("title") or rid)},
                 "locations": [
                     {
@@ -1329,7 +1396,7 @@ def findings_to_boresight(
                     "name": str(f.get("title") or cve),
                     "severity": sev,
                     "cvss": float(f.get("score") or 5.0),
-                    "kev": False,
+                    "kev": bool(f.get("kev")),
                     "epss_percent": None,
                     "version_fit": None,
                     "has_check": False,
@@ -1387,7 +1454,7 @@ def findings_to_shearwall(
                 "title": str(f.get("title") or fid),
                 "domain": str(f.get("category") or "hardening"),
                 "severity": str(f.get("severity") or "medium").lower(),
-                "kev_priority": False,
+                "kev_priority": bool(f.get("kev")),
                 "observed": f"{f.get('location')}:{f.get('line')} - {f.get('message')}",
                 "expected": str(f.get("remediation") or "Remediate defensive finding."),
                 "verify_cmd": f"metamorph parse-report {target_name}",
@@ -1436,7 +1503,13 @@ def findings_to_bounty_report_studio(
     title = str(top["title"])
     if len(title) < 10:
         title = f"Defensive finding in {target_name}: {title}"
-    sev = str(top["severity"]).upper()
+    sev_key = str(top.get("severity") or "medium").strip().lower()
+    sev = sev_key.upper()
+    cvss4_vec = _SEVERITY_CVSS4_VECTORS.get(sev_key, _SEVERITY_CVSS4_VECTORS["medium"])
+    cvss4_res = cvss4.calculate_cvss4(cvss4_vec)
+    cvss31_metrics = cvss4.cvss4_to_cvss31_metrics(cvss4_res["vector"])
+    top_kind = "review" if str(top.get("kind") or "fail").strip().lower() == "review" else "fail"
+    is_kev = bool(top.get("kev"))
     return {
         "reportId": f"MM-DEF-{today[:4]}-{_slug(target_name).upper()[:12]}",
         "dateUtc": today,
@@ -1447,7 +1520,7 @@ def findings_to_bounty_report_studio(
         "version": "offline-audit",
         "cwe": ", ".join(top.get("cwe_ids") or []),
         "cve": str(top.get("cve_id") or ""),
-        "kev": False,
+        "kev": is_kev,
         "epss": None,
         "reproRate": "deterministic-static",
         "blastRadius": f"{target_name} ({len(findings)} total finding(s), top severity {sev})",
@@ -1455,7 +1528,11 @@ def findings_to_bounty_report_studio(
         "tldr": str(top["message"]),
         "boundary": f"Static/hardening boundary ({top['category']})",
         "provenImpact": f"Deterministic offline {source_tool} analysis flagged {len(findings)} issue(s).",
-        "businessImpact": f"Top severity {sev} (score {top['score']:.1f}).",
+        "businessImpact": (
+            f"Top severity {sev} (score {top['score']:.1f}; "
+            f"CVSS 4.0 {cvss4_res['score']:.1f} {cvss4_res['severity']})"
+            + (" [CISA KEV priority]." if is_kev else ".")
+        ),
         "rootCause": str(top["message"]),
         "rootCauseCode": f"{top['location']}:{top['line']}",
         "prereqs": f"Offline defensive report from {source_tool}.",
@@ -1467,11 +1544,14 @@ def findings_to_bounty_report_studio(
         "remediationImmediate": str(top.get("remediation") or "Remediate reported finding."),
         "remediationDiff": "",
         "remediationArch": f"Address all {len(findings)} finding(s) in CI static-analysis gate.",
+        "cvss": cvss31_metrics,
+        "cvss4": cvss4_res["vector"],
         "sarifSource": {
             "toolName": "METAMORPH",
             "toolVersion": config.VERSION,
             "ruleId": str(top["id"]),
-            "level": _sarif_level(str(top["severity"])),
+            "level": "note" if top_kind == "review" else _sarif_level(sev_key),
+            "kind": top_kind,
             "uri": str(top["location"]),
             "startLine": int(top["line"]),
             "fingerprint": str(top["fingerprint"]),
