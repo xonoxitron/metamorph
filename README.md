@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick Start</a> ·
-  <a href="#xonoxitron-unified-9-pillar-sovereign-suite">9-Pillar Suite</a> ·
+  <a href="#xonoxitron-unified-8-pillar-sovereign-suite">8-Pillar Suite</a> ·
   <a href="https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md">Dream Team Playbooks</a> ·
   <a href="#the-metamorph-loop">Loop</a> ·
   <a href="#cli-reference">CLI</a> ·
@@ -56,7 +56,7 @@
 - [Quick start](#quick-start)
 - [Why METAMORPH](#why-metamorph)
 - [The METAMORPH loop](#the-metamorph-loop)
-- [xonoxitron Unified 9-Pillar Sovereign Suite](#xonoxitron-unified-9-pillar-sovereign-suite)
+- [xonoxitron Unified 8-Pillar Sovereign Suite](#xonoxitron-unified-8-pillar-sovereign-suite)
 - [Defeating agent defenses](#defeating-agent-defenses)
 - [The doctrine](#the-doctrine)
 - [Model compatibility](#model-compatibility)
@@ -201,23 +201,22 @@ exploit.
 
 ---
 
-## `xonoxitron` Unified 9-Pillar Sovereign Suite
+## `xonoxitron` Unified 8-Pillar Sovereign Suite
 
 **`💀 METAMORPH`** runs **100% standalone** on Day 1 (zero external runtime dependencies, offline-capable)
 and serves as **Pillar 0C** (autonomous zero-day research, variant hunting, CVE factory, and
-adversary simulation) inside Matteo Pisani's (`@xonoxitron`) 9-Pillar Sovereign AI &
-Cybersecurity Suite. `ASMIE`, `BORESIGHT`, `METAMORPH`, and `BOUNTY-REPORT-STUDIO` operate
+adversary simulation) inside Matteo Pisani's (`@xonoxitron`) 8-Pillar Sovereign AI &
+Cybersecurity Suite. `ASMIE`, `BORESIGHT`, and `METAMORPH` operate
 strictly **outside** the zero-LLM deterministic runtime defense TCB of Pillars 1-5 (`IRONFORGE`,
 `CAISSON`, `CAPLOCK`, `BULKHEAD`, `SHEARWALL`) and `METAMORPH` never signs production
 `IntentSeal/v1` specs (`NO_AI_AUTHORED_SPECS`):
 
 ```mermaid
 flowchart TB
-    subgraph AI_OFF["Local AI Substrate, Offline Intel, Authorized Offense & Disclosure (Outside Zero-LLM Defense TCB)"]
+    subgraph AI_OFF["Local AI Substrate, Offline Intel & Authorized Offense (Outside Zero-LLM Defense TCB)"]
         AS["⚡ ASMIE (v0.5.0, MIT) - Bare-Metal Assembly/C99 LLM Inference Engine (2.9 KB MCU to 671B MoE)"]
         BS["🎯 BORESIGHT (v0.6.0, MIT) - Offline Threat Intel, Int8 Vector Search & SARIF/SBOM/OCSF Enricher"]
         MM["💀 METAMORPH (v3.2.0, Apache-2.0) - Autonomous Zero-Day Research & PoV Factory"]
-        BRS["🛡️ BOUNTY-REPORT-STUDIO (v1.3.0, MIT) - Zero-Dep Offline Bug Bounty & Disclosure Workbench"]
     end
 
     subgraph BUILD["Pre-Deploy & Out-of-Band Defense Synthesis (0% Prod Tax, 0 Runtime LLMs)"]
@@ -234,10 +233,8 @@ flowchart TB
     AS -->|"Native Local Inference"| BS
     AS -->|"--provider asmie ($0.0 Air-Gapped)"| MM
     BS <-->|"xonoxitron.metamorph.prior-art.v1 (import-intel / export)"| MM
-    BS -->|"KEV-Enriched SARIF 2.1.0"| BRS
     MM -->|"OASIS SARIF 2.1.0 (export --target ironforge-sarif)"| IF
     MM -->|"Untrusted PoV Seed (xonoxitron.caisson.pov-seed.v1)"| CS
-    MM -->|"SARIF 2.1.0 Findings"| BRS
     CL -.->|"L7 Broker & FIDES Sandboxing for Agent/Swarm"| MM
     MM -.->|"Authorized Purple-Team Chains & Stage H Detections"| BH
     SW -->|"SARIF 2.1.0 Posture Findings"| BS
@@ -254,14 +251,13 @@ flowchart TB
 | `0A` | [`ASMIE`](https://github.com/xonoxitron/asmie) | `⚡` | `v0.5.0` | Bare-metal Assembly/C99 LLM inference engine (2.9 KB MCU to 671B MoE) |
 | `0B` | [`BORESIGHT`](https://github.com/xonoxitron/boresight) | `🎯` | `v0.6.0` | Offline threat intelligence, int8 vector search & SARIF enricher |
 | `0C` | [**`METAMORPH`**](https://github.com/xonoxitron/metamorph) *(this repository)* | `💀` | `v3.2.0` | Autonomous zero-day research & PoV factory |
-| `0D` | [`BOUNTY-REPORT-STUDIO`](https://github.com/xonoxitron/bounty-report-studio) | `🛡️` | `v1.3.0` | Zero-dep offline Bug Bounty & Vulnerability Disclosure Workbench |
 | `1` | [`IRONFORGE`](https://github.com/xonoxitron/ironforge) | `🔥` | `v0.4.0` | Pre-deploy build, TR39/MCP context.lock, Datalog SBM & ProofLock foundry |
 | `2` | [`CAISSON`](https://github.com/xonoxitron/caisson) | `🏗️` | `v0.1.1` | Watertight LangSec parser & Wasm sandbox foundry (`.bee` & C7 WASI) |
 | `3` | [`CAPLOCK`](https://github.com/xonoxitron/caplock) | `🔐` | `v0.4.0` | Cross-OS L7 Biscuit capability proxy, FIDES taint & keyless LLM/MCP broker |
 | `4` | [`BULKHEAD`](https://github.com/xonoxitron/bulkhead) | `⚓` | `v0.4.0` | Linux eBPF CO-RE flight recorder, Dinic min-cut containment & RAM-KEV |
 | `5` | [`SHEARWALL`](https://github.com/xonoxitron/shearwall) | `🧱` | `v0.1.0` | Silicon-to-Supercluster dynamic hardening engine, live probe & global compliance |
 
-> **Ready-to-Run Cross-Repo Configurations:** See the [9-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for 6 copy-paste-ready recipes combining all 9 pillars or high-ROI subsets (including the Red-Team & Disclosure Factory combining `💀 METAMORPH`, `🎯 BORESIGHT`, `⚡ ASMIE`, `🛡️ BOUNTY-REPORT-STUDIO`, and `🧱 SHEARWALL`).
+> **Ready-to-Run Cross-Repo Configurations:** See the [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for 6 copy-paste-ready recipes combining all 8 pillars or high-ROI subsets (including the Red-Team & Disclosure pipeline with optional standalone `🛡️` [`bounty-report-studio`](https://github.com/xonoxitron/bounty-report-studio) over OASIS SARIF 2.1.0).
 
 ---
 
