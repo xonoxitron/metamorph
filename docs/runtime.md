@@ -213,11 +213,12 @@ via `_SharedCostBudget`), and treat `00-scope.md` as human-authored
 accept `--stage verify` for veto roles (`verifier`). The full protocol, including fan-out,
 verifier veto, and anti-patterns, is `references/multi-agent.md`.
 
-- **7-tool suite interoperability:** `import-intel <dir> --from-boresight <FILE>` ingests
+- **9-pillar suite interoperability:** `import-intel <dir> --from-boresight <FILE>` ingests
   offline `xonoxitron.metamorph.prior-art.v1` bundles from `BORESIGHT` into `cve-map.json`
   and `memory.jsonl`; `export <dir> --target boresight|caisson-pov|ironforge-sarif [--out PATH]`
   emits round-trip `BORESIGHT` JSON, untrusted `xonoxitron.caisson.pov-seed.v1` PoV seeds
-  for `CAISSON` (`NO_AI_AUTHORED_SPECS`), and OASIS SARIF 2.1.0 for `IRONFORGE`.
+  for `CAISSON` (`NO_AI_AUTHORED_SPECS`), and OASIS SARIF 2.1.0 for `IRONFORGE` and
+  `BOUNTY-REPORT-STUDIO`. See the [9-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md).
 
 Additional CLI capabilities and hardening flags:
 
