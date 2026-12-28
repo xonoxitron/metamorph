@@ -1056,7 +1056,10 @@ class FinalBranchCushionTests(_HermeticTestCase):
         orchestrate._feed_stdin(BrokenPipeStream(), b"data")
         fake_proc = mock.Mock()
         fake_proc.pid = 999999
-        with mock.patch("os.killpg", side_effect=OSError("no pg")):
+        if hasattr(os, "killpg"):
+            with mock.patch("os.killpg", side_effect=OSError("no pg")):
+                orchestrate._terminate_process_tree(fake_proc)
+        else:
             orchestrate._terminate_process_tree(fake_proc)
         fake_proc.kill.assert_called_once()
 
