@@ -2,7 +2,7 @@
 
 > Zero-day metamorphosis methodology, installable Agent Skill (`SKILL.md`), and zero-dependency Python 3.9+ stdlib CLI for authorized vulnerability research, differential patch analysis, exploit-chain validation, duplicate-proof CVE 5.1 / CVSS 4.0 dossiers, counter-deception against AI-agent perimeters, and multi-agent campaign orchestration.
 
-Version: 3.3.0
+Version: 3.4.0
 License: Apache-2.0
 Repository: https://github.com/xonoxitron/metamorph
 Author: Matteo Pisani (@xonoxitron)
@@ -22,7 +22,9 @@ Runtime Dependencies: 0 (pure Python 3.9+ stdlib; PEP 561 `py.typed`)
   - `H` (Harden): Pre/post-patch regression (`90-regression/`), Sigma/YARA detections (`detection/`), retrospective (`retro.md`).
 - **16 Fail-Closed Strict Gates (`metamorph validate <dir> --strict`):** `manifest`, `scope`, `map`, `traps`, `intel`, `provenance`, `rootcause`, `hypotheses`, `validation`, `reliability`, `chain`, `novelty`, `disclosure`, `weapon`, `cvss`, `harden`. Inspect any gate contract with `metamorph validate --explain <gate>`.
 - **Real FIRST.org CVSS v4.0 MacroVector Calculator (`metamorph cvss`):** Exact 270-entry MacroVector lookup + `EQ1`-`EQ6` proportional interpolation across Base, Threat, Environmental, and Supplemental metrics, enforced directly inside `validate --strict` (`cvss` gate).
-- **Native Zero-Dep Stdio MCP Server (`metamorph mcp`):** Pure Python stdlib JSON-RPC 2.0 stdio MCP server (`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` negotiation, dual NDJSON + `Content-Length` framing, strict workspace confinement, NUL/symlink/protected-file guards, default private-IP blocking) exposing 18 sandboxed tools, `metamorph://` resources & templates, and 3 prompts.
+- **Native Zero-Dep Stdio MCP Server (`metamorph mcp --profile core|full`):** Pure Python stdlib JSON-RPC 2.0 stdio MCP server (`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` negotiation, dual NDJSON + `Content-Length` framing, strict workspace confinement, NUL/symlink/protected-file guards, `<untrusted_data nonce="...">` IPI fencing, default private-IP blocking) exposing 21 sandboxed tools (`core`: 12 tools, `full`: 21 tools), `metamorph://` resources & templates, and 3 prompts.
+- **Offline Defensive Static-Analysis & ELF Hardening (`metamorph parse-report`, `metamorph inspect-elf`):** Pure-stdlib offline parsers for Trivy, Semgrep, Checkov, and OASIS SARIF 2.1.0 with SHA-256 content-addressed caching (`ReportParseCache`), `<untrusted_data nonce>` IPI fencing, plus cross-platform read-only ELF32/ELF64 build-hardening verification (PIE, NX, RELRO, Canary, FORTIFY, Intel CET IBT/SHSTK, ARM64 BTI/PAC, RPATH) exporting directly to SARIF 2.1.0, `BORESIGHT`, `SHEARWALL`, or standalone `bounty-report-studio`.
+- **Zero `shell=True` Hardening:** All subprocess execution enforces strict `shell=False` argv lists with explicit rejection of legacy shell strings, NUL bytes, and shell metacharacters (`$(...)`, backticks, `;`, `|`, `&&`, `||`).
 - **Weighted Audit & Adversarial Verification:** `metamorph audit <dir>` (0-100, default threshold 90) and `metamorph verify <dir> --no-write` (rejects unbacked confirmed hypotheses and empty prior-art tables).
 - **Counter-Deception / Agent-Defense Loop:** 5 commands (`trap` -> `trap-bypass` -> `stealth` -> `exposure` -> `pow --anubis`), 50 trap finding kinds (including Unicode smuggling, CSS stealth prompts, and SSE trickle tarpits) with enforced 100% bypass playbook coverage, 32-feature behavioral classifier mirror (1-99 bot score), and decimal/hex Anubis PoW solver.
 - **Multi-Agent Orchestration Runtime:** 7 roles (`planner`, `intel`, `tracer`, `analyst`, `exploiter`, `scribe`, `verifier` veto role), file-locked leases, `PROTECTED_DOSSIER_FILES` write denylist, `SAFE_ENV_ALLOWLIST` shell sandbox, `<untrusted_data nonce="...">` IPI framing, thread-safe `_SharedCostBudget` across concurrent swarm workers, and 8 providers (`asmie` `:8080`, `boresight` `:8787`, `ollama` `:11434`, `lmstudio` `:1234` at `$0.0` local cost; `openai`, `anthropic`, `openrouter`, `venice`).
@@ -43,9 +45,10 @@ Runtime Dependencies: 0 (pure Python 3.9+ stdlib; PEP 561 `py.typed`)
   - [docs/sentinel-watch.md](docs/sentinel-watch.md): Perimeter commit drift watch
   - [docs/migration-v3.md](docs/migration-v3.md): v2.x to v3.x migration checklist
 
-## CLI Reference (35 Commands)
+## CLI Reference (37 Commands)
 
 - Routing, MCP & diagnostics: `guide`, `doctor`, `completion`, `eval`, `mcp`
+- Defensive static analysis & binary hardening: `parse-report`, `inspect-elf`
 - Campaign, CVSS & gates: `init`, `status`, `next`, `run`, `validate`, `audit`, `verify`, `score`, `cvss`, `chain`, `hypotheses`, `memory`, `render`, `distill`, `evolve`
 - Intel, variant & quarantine: `query`, `kev`, `variant`, `fetch`, `lint`, `sentinel-watch`
 - Suite & standalone interoperability:
@@ -65,7 +68,7 @@ Part of Matteo Pisani's (`@xonoxitron`) Unified 8-Pillar Sovereign AI & Cybersec
 
 - Pillar 0A: ⚡ [xonoxitron/asmie](https://github.com/xonoxitron/asmie) (`v0.5.0`, MIT): Bare-metal Assembly/C99 LLM inference engine (2.9 KB MCU to 671B MoE).
 - Pillar 0B: 🎯 [xonoxitron/boresight](https://github.com/xonoxitron/boresight) (`v0.6.0`, MIT): Offline threat intelligence, int8 vector search & SARIF enricher.
-- Pillar 0C: 💀 [xonoxitron/metamorph](https://github.com/xonoxitron/metamorph) (`v3.3.0`, Apache-2.0) *(this repository)*: Autonomous zero-day research & PoV factory.
+- Pillar 0C: 💀 [xonoxitron/metamorph](https://github.com/xonoxitron/metamorph) (`v3.4.0`, Apache-2.0) *(this repository)*: Autonomous zero-day research & PoV factory.
 - Pillar 1: 🔥 [xonoxitron/ironforge](https://github.com/xonoxitron/ironforge) (`v0.4.0`, Apache-2.0): Pre-deploy build, TR39/MCP context.lock, Datalog SBM & ProofLock foundry.
 - Pillar 2: 🏗️ [xonoxitron/caisson](https://github.com/xonoxitron/caisson) (`v0.1.1`, Apache-2.0): Watertight LangSec parser & Wasm sandbox foundry (`.bee` & C7 WASI).
 - Pillar 3: 🔐 [xonoxitron/caplock](https://github.com/xonoxitron/caplock) (`v0.4.0`, Apache-2.0): Cross-OS L7 Biscuit capability proxy, FIDES taint & keyless LLM/MCP broker.

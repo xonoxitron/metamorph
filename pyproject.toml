@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "metamorph"
-version = "3.3.0"
+version = "3.4.0"
 description = "Autonomous vulnerability research methodology, dossier gates, and zero-dependency CLI."
 readme = "README.md"
 license = "Apache-2.0"
@@ -104,8 +104,6 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # metamorph.py fast-paths --version before stdlib imports to keep cold startup minimal.
 "skills/metamorph/scripts/metamorph.py" = ["E402"]
-# orchestrate.py implements opt-in --allow-run / --shell execution through a bounded shell runner.
-"skills/metamorph/scripts/metamorph_lib/orchestrate.py" = ["S602"]
 # intel.py uses env-var names (e.g. token_env="GITHUB_TOKEN") as defaults, not secret values.
 "skills/metamorph/scripts/metamorph_lib/intel.py" = ["S107"]
 # check_repo.py parses the repo's own tracked assets/banner.svg using stdlib xml.etree.

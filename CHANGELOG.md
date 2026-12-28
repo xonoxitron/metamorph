@@ -5,6 +5,46 @@ SemVer.
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-28
+
+### Added
+
+- **Offline Defensive Static-Analysis & ELF Hardening Pipeline (`metamorph_lib/defensive_parsers.py`, `metamorph parse-report`, `metamorph inspect-elf`):**
+  - Pure Python 3.9+ stdlib offline parsers normalizing user-supplied **Trivy** (vulnerabilities,
+    misconfigurations, and redacted secrets), **Semgrep**, **Checkov** (single-object and
+    multi-check-type arrays), and generic **OASIS SARIF 2.1.0** JSON reports with automatic
+    format detection and deterministic **SHA-256 content-addressed caching** (`ReportParseCache`).
+  - Pure-stdlib read-only **ELF32/ELF64 build-hardening inspector** (`inspect_elf_hardening`,
+    cross-platform little/big endian) verifying PIE, NX (`PT_GNU_STACK`), RELRO (None / Partial /
+    Full via `PT_GNU_RELRO` + `DT_BIND_NOW`/`DF_BIND_NOW`/`DF_1_NOW`), Stack Canary,
+    `FORTIFY_SOURCE`, hardware CFI (`NT_GNU_PROPERTY_TYPE_0` Intel CET `IBT`/`SHSTK` and ARM64
+    `BTI`/`PAC`), and unsafe `RPATH`/`RUNPATH` entries, producing a 0-100 hardening score and
+    `A`-`F` grade.
+  - Direct multi-target finding conversion (`export_findings`) emitting multi-finding OASIS
+    SARIF 2.1.0, `BORESIGHT` (`xonoxitron.metamorph.prior-art.v1`), `SHEARWALL`
+    (`xonoxitron.shearwall.hardening-controls.v1`), or standalone `bounty-report-studio` JSON.
+- **Zero-Trust MCP Upgrades (`metamorph mcp --profile core|full`, `18 -> 21` Tools):**
+  - Added 3 defensive MCP tools with strict `outputSchema` and `annotations`:
+    `metamorph_parse_defensive_report`, `metamorph_inspect_elf_hardening`, and
+    `metamorph_doctor`.
+  - Added `--profile core|full` filtering (`core`: 12 essential tools; `full`: 21 tools) with
+    fail-closed `-32602` enforcement when calling tools outside the active profile so unified
+    multi-pillar MCP bundles stay well under 128-tool LLM ceilings.
+  - Wrapped untrusted external MCP tool text outputs (`metamorph_parse_defensive_report`,
+    `metamorph_lint_poc`, `metamorph_trap_scan`, `metamorph_import_intel`, `metamorph_variant`)
+    in `<untrusted_data nonce="...">...</untrusted_data>` indirect prompt-injection envelopes
+    with closing-tag escaping (`<\/untrusted_data`) and `prompt_injection_detected` signaling.
+
+### Security
+
+- **Zero `shell=True` Enforcement Across Entire Codebase (`orchestrate.py`, `cli.py`, `pyproject.toml`):**
+  - Eliminated all `shell=True` subprocess execution in `_run_bounded_shell` and removed the
+    `--shell` CLI option and `S602` Ruff per-file ignore from `pyproject.toml`.
+  - Enforced strict `shell=False` argv validation (`_validate_argv` / `_parse_safe_argv`),
+    failing closed on legacy string commands, NUL bytes, and shell metacharacters
+    (`$(...)`, backticks, `;`, `|`, `&&`, `||`, `\r`, `\n`), verified by adversarial command-injection
+    unit tests.
+
 ## [3.3.0] - 2026-12-28
 
 ### Added

@@ -457,14 +457,25 @@ def tool_schemas(allow_run: bool = False) -> list[dict[str, Any]]:
         schemas.append(
             {
                 "name": "run",
-                "description": "Run a shell command in the dossier (tests, builds, reproducers).",
+                "description": (
+                    "Run a bounded argv command (shell=False, no shell metacharacters) "
+                    "in the dossier (tests, builds, reproducers)."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "command": {"type": "string"},
+                        "argv": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Explicit argv list executed with shell=False.",
+                        },
+                        "command": {
+                            "type": "string",
+                            "description": "Simple command string split to argv (shell metacharacters rejected).",
+                        },
                         "timeout": {"type": "integer"},
                     },
-                    "required": ["command"],
+                    "required": [],
                 },
             }
         )

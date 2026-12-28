@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import argparse
 
-VERSION = "3.3.0"
+VERSION = "3.4.0"
 
 RegisterFn = Callable[["argparse.ArgumentParser"], None]
 
@@ -409,10 +409,47 @@ def _reg_mcp(p: argparse.ArgumentParser) -> None:
         help="workspace directory confining all MCP file and dossier operations (default: cwd)",
     )
     p.add_argument(
+        "--profile",
+        choices=["core", "full"],
+        default="full",
+        help="MCP tool profile: core (12 tools) or full (21 tools, default)",
+    )
+    p.add_argument(
         "--allow-private",
         action="store_true",
         help="allow metamorph_trap_scan to contact private/loopback IP targets",
     )
+
+
+def _reg_parse_report(p: argparse.ArgumentParser) -> None:
+    p.add_argument("file", help="offline Trivy, Semgrep, Checkov, or SARIF 2.1.0 JSON report")
+    p.add_argument(
+        "--format",
+        choices=["auto", "trivy", "semgrep", "checkov", "sarif"],
+        default="auto",
+        help="report format (default: auto-detect)",
+    )
+    p.add_argument(
+        "--export",
+        choices=["sarif", "boresight", "shearwall", "bounty-report-studio"],
+        default=None,
+        help="convert parsed findings directly to a downstream suite/companion format",
+    )
+    p.add_argument("--out", help="write parsed or exported JSON to file path")
+    p.add_argument("--no-cache", action="store_true", help="bypass SHA-256 content-addressed cache")
+    p.add_argument("--json", action="store_true", help="emit JSON output")
+
+
+def _reg_inspect_elf(p: argparse.ArgumentParser) -> None:
+    p.add_argument("binary", help="local ELF32/ELF64 binary to inspect for build mitigations")
+    p.add_argument(
+        "--export",
+        choices=["sarif", "boresight", "shearwall", "bounty-report-studio"],
+        default=None,
+        help="convert hardening findings directly to a downstream suite/companion format",
+    )
+    p.add_argument("--out", help="write hardening report or exported JSON to file path")
+    p.add_argument("--json", action="store_true", help="emit JSON output")
 
 
 def _reg_guide(p: argparse.ArgumentParser) -> None:
@@ -540,7 +577,6 @@ def _reg_orch_run(p: argparse.ArgumentParser) -> None:
     _add_provider_auth_args(p)
     p.add_argument("--temperature", type=float, default=0.4, help="sampling temperature")
     p.add_argument("--max-tokens", type=int, default=4096, help="max response tokens")
-    p.add_argument("--shell", action="store_true", help="run --cmd via shell")
     p.add_argument("--lease", type=int, default=120, help="lease duration in minutes")
     p.add_argument("--timeout", type=int, default=3600, help="execution timeout in seconds")
     p.add_argument(
@@ -648,6 +684,18 @@ _COMMAND_SPECS: dict[str, tuple[str, str, str, RegisterFn]] = {
         "mcp_server",
         "cmd_mcp",
         _reg_mcp,
+    ),
+    "parse-report": (
+        "parse offline Trivy, Semgrep, Checkov, or SARIF 2.1.0 reports with SHA-256 caching and IPI fencing",
+        "defensive_parsers",
+        "cmd_parse_report",
+        _reg_parse_report,
+    ),
+    "inspect-elf": (
+        "pure-stdlib read-only ELF build-hardening inspector (PIE, NX, RELRO, Canary, CET/BTI)",
+        "defensive_parsers",
+        "cmd_inspect_elf",
+        _reg_inspect_elf,
     ),
     "guide": ("find targeted reference playbooks by stage, domain, or query", "maintenance", "cmd_guide", _reg_guide),
     "completion": ("generate bash, zsh, or fish shell completions", "cli", "cmd_completion", _reg_completion),

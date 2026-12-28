@@ -53,7 +53,7 @@ dossiers/<slug>/
   "schema": "metamorph/dossier@1",
   "name": "acme-gw",
   "created": "2026-12-20T10:00:00Z",
-  "tool_version": "3.3.0",
+  "tool_version": "3.4.0",
   "target": {"name": "Acme Gateway", "build": "4.2.1"},
   "stages": {
     "M": "complete",
@@ -98,6 +98,8 @@ Stage status values: `pending | in-progress | complete | blocked | skipped` (wit
 | `metamorph/exposure-report@1` | `exposure-report.json` (`exposure`) | Feature summary, risk findings, outlook band, and 1-99 bot-score estimate |
 | `metamorph/pow-solution@1` | `pow-solution.json` (`pow`) | Proof-of-work challenge nonce, digest, attempts, and elapsed time |
 | `metamorph/sentinel-watch@1` | `sentinel-watch.json` (`sentinel-watch`) | Tracked repositories, baselines, keyword lists, and `enabled` flags |
+| `metamorph/defensive-report@1` | `parse-report` / `metamorph_parse_defensive_report` | Offline normalized Trivy, Semgrep, Checkov, or SARIF 2.1.0 findings with SHA-256 cache & IPI fence |
+| `metamorph/elf-hardening@1` | `inspect-elf` / `metamorph_inspect_elf_hardening` | Pure-stdlib ELF32/ELF64 build-hardening report (PIE, NX, RELRO, Canary, FORTIFY, CET/BTI, RPATH) |
 | `metamorph/sentinel-watch-report@1` | `sentinel-watch-report.json` (`sentinel-watch --out`) | Security-relevant commit hits, file lists, and diff excerpts |
 | `metamorph/reference-index@1` | `skills/metamorph/references/index.json` (`guide`) | Machine-readable routing catalog for all 33 reference playbooks |
 | `metamorph/intel-import@1` | `import-intel --from-boresight / --from-sarif / --from-shearwall` | Offline ingestion summary for `BORESIGHT` prior-art bundles, OASIS SARIF 2.1.0 reports, and `SHEARWALL` agent reports merged into `cve-map.json` + `memory.jsonl` |

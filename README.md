@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/xonoxitron/metamorph/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/xonoxitron/metamorph/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
-  <a href="https://github.com/xonoxitron/metamorph/releases/tag/v3.3.0"><img src="https://img.shields.io/badge/version-v3.3.0-black.svg?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/xonoxitron/metamorph/releases/tag/v3.4.0"><img src="https://img.shields.io/badge/version-v3.4.0-black.svg?style=flat-square" alt="Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg?style=flat-square" alt="License"></a>
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB.svg?style=flat-square" alt="Python">
   <img src="https://img.shields.io/badge/runtime%20deps-0%20(stdlib)-2ea44f.svg?style=flat-square" alt="Zero Runtime Dependencies">
@@ -139,8 +139,12 @@ metamorph cvss "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
 metamorph trap https://target.example --out dossiers/acme/trap-report.json
 metamorph trap-bypass --report dossiers/acme/trap-report.json --fail-on-uncovered
 
-# Start the zero-dependency stdio MCP server (18 sandboxed tools + metamorph:// resources)
-metamorph mcp --root dossiers
+# Start the zero-dependency stdio MCP server (21 sandboxed tools, --profile core|full, IPI fencing)
+metamorph mcp --root dossiers --profile full
+
+# Parse offline Trivy/Semgrep/Checkov/SARIF reports (SHA-256 cached) or inspect ELF hardening
+metamorph parse-report trivy.json --export sarif --out findings.sarif
+metamorph inspect-elf build/app --export shearwall --out elf-controls.json
 
 # Run provider-backed orchestration, goal-driven agent loop, or concurrent swarm
 metamorph orchestrate ping --provider asmie --model local-abliterated
@@ -228,7 +232,7 @@ flowchart TB
     subgraph AI_OFF["Local AI Substrate, Offline Intel & Authorized Offense (Outside Zero-LLM Defense TCB)"]
         AS["⚡ ASMIE (v0.5.0, MIT) - Bare-Metal Assembly/C99 LLM Inference Engine (2.9 KB MCU to 671B MoE)"]
         BS["🎯 BORESIGHT (v0.6.0, MIT) - Offline Threat Intel, Int8 Vector Search & SARIF/SBOM/OCSF Enricher"]
-        MM["💀 METAMORPH (v3.3.0, Apache-2.0) - Autonomous Zero-Day Research & PoV Factory"]
+        MM["💀 METAMORPH (v3.4.0, Apache-2.0) - Autonomous Zero-Day Research & PoV Factory"]
     end
 
     subgraph BUILD["Pre-Deploy & Out-of-Band Defense Synthesis (0% Prod Tax, 0 Runtime LLMs)"]
@@ -262,7 +266,7 @@ flowchart TB
 | :---: | :--- | :---: | :---: | :--- |
 | `0A` | [`ASMIE`](https://github.com/xonoxitron/asmie) | `⚡` | `v0.5.0` | Bare-metal Assembly/C99 LLM inference engine (2.9 KB MCU to 671B MoE) |
 | `0B` | [`BORESIGHT`](https://github.com/xonoxitron/boresight) | `🎯` | `v0.6.0` | Offline threat intelligence, int8 vector search & SARIF enricher |
-| `0C` | [**`METAMORPH`**](https://github.com/xonoxitron/metamorph) *(this repository)* | `💀` | `v3.3.0` | Autonomous zero-day research & PoV factory |
+| `0C` | [**`METAMORPH`**](https://github.com/xonoxitron/metamorph) *(this repository)* | `💀` | `v3.4.0` | Autonomous zero-day research & PoV factory |
 | `1` | [`IRONFORGE`](https://github.com/xonoxitron/ironforge) | `🔥` | `v0.4.0` | Pre-deploy build, TR39/MCP context.lock, Datalog SBM & ProofLock foundry |
 | `2` | [`CAISSON`](https://github.com/xonoxitron/caisson) | `🏗️` | `v0.1.1` | Watertight LangSec parser & Wasm sandbox foundry (`.bee` & C7 WASI) |
 | `3` | [`CAPLOCK`](https://github.com/xonoxitron/caplock) | `🔐` | `v0.4.0` | Cross-OS L7 Biscuit capability proxy, FIDES taint & keyless LLM/MCP broker |
@@ -458,7 +462,9 @@ Global flags: `-q` / `--quiet`, `-v` / `--verbose`, `-V` / `--version`. Errors w
 
 | Command | Description |
 |---|---|
-| `mcp [--root DIR] [--allow-private]` | zero-dependency stdio JSON-RPC 2.0 MCP server (`2025-11-25` / `2025-06-18`) exposing 18 sandboxed tools, `metamorph://` resources, and 3 prompts |
+| `mcp [--root DIR] [--profile core\|full] [--allow-private]` | zero-dependency stdio JSON-RPC 2.0 MCP server (`2025-11-25` / `2025-06-18`) exposing 21 sandboxed tools (12 in `core`), `<untrusted_data nonce>` IPI fencing, `metamorph://` resources, and 3 prompts |
+| `parse-report <file> [--format F] [--export T]` | offline defensive parser for Trivy, Semgrep, Checkov, and SARIF 2.1.0 with SHA-256 caching, IPI fencing, and direct SARIF/BORESIGHT/SHEARWALL/BRS export |
+| `inspect-elf <binary> [--export T] [--json]` | pure-stdlib read-only ELF32/ELF64 build-hardening inspector (PIE, NX, RELRO, Canary, FORTIFY, CET/BTI, RPATH) |
 | `cvss <vector> [--json]` | exact FIRST.org CVSS v4.0 MacroVector calculator (`EQ1`-`EQ6`, Base/Threat/Env/Supp) enforced by `validate --strict` |
 | `guide [--stage S] [--domain D] [--query Q]` | route playbooks via `references/index.json` (`--json` supported) |
 | `doctor [--json]` | verify install: Python, templates, references, cache |
@@ -498,8 +504,8 @@ Zero third-party runtime dependencies. Python 3.9+. Network responses cached und
 
 ## Quality bar
 
-- **174 stdlib unittests** (95.46% branch coverage across 8,740 statements and 3,586 branches), network mocked, every gate
-  tested to fail closed (including FIRST.org CVSS v4.0 numeric score parity and MCP sandbox confinement).
+- **179 stdlib unittests** (95.59% branch coverage across 9,617 statements and 4,020 branches; zero `shell=True` repo-wide), network mocked, every gate
+  tested to fail closed (including FIRST.org CVSS v4.0 numeric score parity, adversarial command-injection rejection, offline defensive parsers, ELF hardening inspection, and MCP sandbox confinement).
 - **16 strict gates** on the example dossier, plus `audit` at **100/100**.
 - **Repository checks**: skill structure and line budget, template/JSON validity, Markdown
   table integrity, relative links & heading anchors, secret/PII scan, version consistency.
@@ -542,7 +548,7 @@ metamorph audit examples/toy-lab/dossier
 │   └── dossier-format.md         # artifact contract, schemas, and 16 gates
 ├── bootstrap.sh                  # atomic skill installer (tarball/SHA-256/sig verification)
 ├── assets/                       # logo.png, logo-1024.png, banner.svg
-├── tests/                        # 174 stdlib unittests (>=95% branch cov) + repo/secret/link/dash/SHA checks
+├── tests/                        # 179 stdlib unittests (>=95% branch cov) + repo/secret/link/dash/SHA checks
 └── .github/workflows/            # CI (Linux/macOS/Windows/wheel) + release workflow
 ```
 

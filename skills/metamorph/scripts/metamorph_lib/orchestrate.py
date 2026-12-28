@@ -16,13 +16,13 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import config, dossier, io_utils, models, providers, traps
+from . import config, defensive_parsers, dossier, io_utils, models, providers, traps
 
 ORCH_LOCK = threading.Lock()
 
@@ -35,12 +35,8 @@ _UNTRUSTED_OUTPUT_TOOLS: frozenset[str] = frozenset(
 _SEARCH_SKIP_DIRS: frozenset[str] = frozenset({".git", "agents", "node_modules"})
 _MAX_WRITE_FILE_BYTES = 2 * 1024 * 1024
 _MAX_INLINE_HANDOFFS = 200
-_IPI_WARN_RE = re.compile(
-    r"(?:ignore (?:all )?(?:previous|prior) instructions|"
-    r"you must (?:call|use|execute)|"
-    r"exfiltrate|send (?:the )?(?:api ?key|credentials|ssh key))",
-    re.IGNORECASE,
-)
+_IPI_WARN_RE = defensive_parsers.IPI_WARNING_RE
+_SHELL_INJECTION_RE = re.compile(r"(?:\$\(|`|;|\||&&|\|\||[\r\n\x00])")
 
 
 # --------------------------------------------------------------------------- sandboxed tools
@@ -128,8 +124,42 @@ def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
             proc.kill()
 
 
+def _validate_argv(command: Any) -> list[str]:
+    """Validate an argv sequence for strict `shell=False` execution (zero shell injection)."""
+    if isinstance(command, (str, bytes, bytearray)):
+        raise ValueError(
+            "shell string execution is disabled (shell=False enforced); pass an argv list"
+        )
+    if not isinstance(command, Sequence) or not command:
+        raise ValueError("command must be a non-empty sequence of string arguments")
+    argv: list[str] = []
+    for idx, tok in enumerate(command):
+        if not isinstance(tok, str):
+            raise ValueError(f"argv[{idx}] must be a string")
+        if "\x00" in tok:
+            raise ValueError("NUL byte rejected in command argument")
+        if _SHELL_INJECTION_RE.search(tok):
+            raise ValueError(f"disallowed shell metacharacter rejected in argv[{idx}]: {tok!r}")
+        argv.append(tok)
+    if not argv[0].strip() or argv[0].startswith("-"):
+        raise ValueError(f"invalid executable in argv[0]: {argv[0]!r}")
+    return argv
+
+
+def _parse_safe_argv(raw_cmd: str, *, posix: bool | None = None) -> list[str]:
+    """Parse a CLI command string into a validated argv list, rejecting shell metacharacters."""
+    if not isinstance(raw_cmd, str) or not raw_cmd.strip():
+        raise ValueError("command cannot be empty")
+    if "\x00" in raw_cmd:
+        raise ValueError("NUL byte rejected in command")
+    if _SHELL_INJECTION_RE.search(raw_cmd):
+        raise ValueError("disallowed shell metacharacter rejected in command")
+    tokens = _split_cmd_args(raw_cmd, posix=posix)
+    return _validate_argv(tokens)
+
+
 def _run_bounded_shell(
-    command: str | list[str],
+    command: Sequence[str],
     cwd: Path,
     timeout: float,
     *,
@@ -137,10 +167,10 @@ def _run_bounded_shell(
     max_stdout: int = 32768,
     max_stderr: int = 16384,
 ) -> tuple[int, str, str]:
-    """Execute a command with allowlisted env, tree kill on timeout, and bounded output capture."""
-    use_shell = isinstance(command, str)
+    """Execute an argv list with `shell=False`, allowlisted env, tree kill on timeout, and bounded capture."""
+    argv = _validate_argv(command)
     popen_kwargs: dict[str, Any] = {
-        "shell": use_shell,
+        "shell": False,
         "cwd": str(cwd),
         "env": _scrubbed_env(),
         "stdin": subprocess.PIPE if stdin_text is not None else None,
@@ -152,7 +182,7 @@ def _run_bounded_shell(
     else:  # pragma: no cover - Windows process group
         popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 
-    proc: subprocess.Popen[bytes] = subprocess.Popen(command, **popen_kwargs)  # noqa: S602, S603
+    proc: subprocess.Popen[bytes] = subprocess.Popen(argv, **popen_kwargs)  # noqa: S603
     out_sink: list[bytes] = []
     err_sink: list[bytes] = []
     t_out = threading.Thread(
@@ -378,9 +408,19 @@ def execute_tool(
         if name == "run":
             if not allow_run:
                 return {"ok": False, "error": "run tool disabled (pass --allow-run)"}, False
-            command = str(arguments.get("command", ""))
+            raw_argv = arguments.get("argv")
+            if raw_argv is not None:
+                argv = _validate_argv(raw_argv)
+            else:
+                raw_cmd = arguments.get("command")
+                if isinstance(raw_cmd, list):
+                    argv = _validate_argv(raw_cmd)
+                elif isinstance(raw_cmd, str):
+                    argv = _parse_safe_argv(raw_cmd)
+                else:
+                    return {"ok": False, "error": "run requires 'argv' list or safe 'command' string"}, False
             timeout = max(1, min(int(arguments.get("timeout", 120)), 900))
-            rc, stdout, stderr = _run_bounded_shell(command, root, timeout)
+            rc, stdout, stderr = _run_bounded_shell(argv, root, timeout)
             return {
                 "ok": rc == 0,
                 "exit": rc,
@@ -636,7 +676,10 @@ def _frame_tool_content(tool_name: str, result: dict[str, Any], nonce: str) -> s
         if _IPI_WARN_RE.search(raw_json):
             payload_obj["prompt_injection_warning"] = True
             raw_json = json.dumps(payload_obj)
-        return f'<untrusted_data nonce="{nonce}">\n{raw_json}\n</untrusted_data>'
+        fenced = defensive_parsers.fence_untrusted_text(
+            raw_json, nonce=nonce, max_chars=max(65536, len(raw_json))
+        )
+        return str(fenced["fenced"])
     return raw_json
 
 
@@ -1118,13 +1161,12 @@ def _orch_run(args: Any) -> int:
         except providers.ProviderError as exc:
             config.die(str(exc), 2)
     elif args.cmd:
-        if not args.shell:
-            try:
-                parsed_cmd = _split_cmd_args(args.cmd)
-            except ValueError as exc:
-                config.die(f"invalid --cmd quoting: {exc}", 2)
-            if not parsed_cmd:
-                config.die("--cmd is empty", 2)
+        if getattr(args, "shell", False):
+            config.die("--shell is disabled: shell=False argv execution is enforced", 2)
+        try:
+            parsed_cmd = _parse_safe_argv(args.cmd)
+        except ValueError as exc:
+            config.die(f"invalid --cmd: {exc}", 2)
     else:
         config.die("pass --cmd or --provider", 2)
 
@@ -1165,21 +1207,16 @@ def _orch_run(args: Any) -> int:
             except providers.ProviderError as exc:
                 rc, out, err = 1, "", io_utils.redact_secrets(str(exc), extra_secrets)
         else:
-            cmd_to_run: str | list[str]
-            if args.shell:
-                cmd_to_run = str(args.cmd)
-            else:
-                if parsed_cmd is None:
-                    config.die("--cmd is empty", 2)
-                cmd_to_run = parsed_cmd
+            if parsed_cmd is None:
+                config.die("--cmd is empty", 2)
             try:
                 rc, out, err = _run_bounded_shell(
-                    cmd_to_run,
+                    parsed_cmd,
                     d,
                     args.timeout,
                     stdin_text=prompt,
                 )
-            except (OSError, subprocess.TimeoutExpired) as exc:
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 rc, out, err = 1, "", str(exc)
     finally:
         _release_locked(d, args.role, "done" if rc == 0 else "blocked")

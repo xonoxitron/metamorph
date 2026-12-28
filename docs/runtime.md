@@ -203,8 +203,9 @@ one-shot: it reasons and returns text, but does not edit the dossier. Use `--cmd
 `orchestrate agent` for a tool-using loop.
 `orchestrate providers` lists resolved endpoints and key presence; `orchestrate ping` verifies
 one endpoint and model. `orchestrate agent` runs a goal-driven tool loop for one role: read, write, search, memory,
-gates, `trap_scan` (scope-locked to `target-map.json` origins), optional shell with
-`--allow-run`, and `finish`. Every step is recorded under `agents/`. `orchestrate swarm`
+gates, `trap_scan` (scope-locked to `target-map.json` origins), optional `shell=False`
+argv `run` tool with `--allow-run` (rejecting shell metacharacters, NUL bytes, and legacy
+shell strings), and `finish`. Every step is recorded under `agents/`. `orchestrate swarm`
 runs those loops concurrently across roles with leases and `--rounds`, then applies a strict
 gate check. Both `agent` and `swarm` enforce per-role `budget_minutes` and optional
 `--max-cost-usd <amount>` spending caps (shared atomically across concurrent swarm workers
@@ -223,10 +224,15 @@ verifier veto, and anti-patterns, is `references/multi-agent.md`.
   `ruleIndex`, `security-severity`, exact CVSS 4.0) for `IRONFORGE`, schema-valid JSON for
   standalone companion `bounty-report-studio`, and `xonoxitron.shearwall.hardening-controls.v1`
   defensive control mappings for `SHEARWALL`. See the [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md).
-- **Zero-dependency MCP server & FIRST.org CVSS v4.0 calculator:** `metamorph mcp [--root DIR] [--allow-private]`
-  serves 18 sandboxed tools, `metamorph://` resources & templates, and 3 prompts over stdio
-  JSON-RPC 2.0 (`2025-11-25` / `2025-06-18`); `metamorph cvss <vector> [--json]` computes
-  exact FIRST.org CVSS v4.0 MacroVector scores (`EQ1`-`EQ6`), enforced directly in
+- **Zero-dependency MCP server, defensive static analysis & FIRST.org CVSS v4.0 calculator:**
+  `metamorph mcp [--root DIR] [--profile core|full] [--allow-private]` serves 21 sandboxed
+  tools (12 in `core` profile), `<untrusted_data nonce="...">` indirect prompt-injection
+  fencing, `metamorph://` resources & templates, and 3 prompts over stdio JSON-RPC 2.0
+  (`2025-11-25` / `2025-06-18`). `metamorph parse-report <file>` parses offline Trivy,
+  Semgrep, Checkov, and SARIF 2.1.0 reports with SHA-256 content-addressed caching and direct
+  downstream export; `metamorph inspect-elf <binary>` performs pure-stdlib read-only ELF
+  build-hardening checks (PIE, NX, RELRO, Canary, FORTIFY, CET/BTI, RPATH); `metamorph cvss <vector> [--json]`
+  computes exact FIRST.org CVSS v4.0 MacroVector scores (`EQ1`-`EQ6`), enforced directly in
   `validate --strict` (`cvss` gate).
 
 Additional CLI capabilities and hardening flags:

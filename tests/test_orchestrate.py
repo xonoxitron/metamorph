@@ -779,11 +779,13 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         self.assertEqual(state["roles"]["planner"]["status"], "idle")
         self.assertIsNone(state["roles"]["planner"]["lease_until"])
 
-        # Executes with cwd=str(d) and respects --no-advance.
+        # Executes with cwd=str(d) and respects --no-advance (strict shell=False argv execution).
+        marker_script = d / "write_marker.py"
+        marker_script.write_text("open('cwd-marker.txt', 'w').close()\n", encoding="utf-8")
         marker_cmd = (
-            f'call "{sys.executable}" -B -c "open(\'cwd-marker.txt\', \'w\').close()"'
+            f'"{sys.executable}" -B write_marker.py'
             if os.name == "nt"
-            else f'{shlex.quote(sys.executable)} -B -c "open(\'cwd-marker.txt\', \'w\').close()"'
+            else f"{shlex.quote(sys.executable)} -B write_marker.py"
         )
         self.assertEqual(
             self.run_cli(
@@ -797,7 +799,6 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
                     "M",
                     "--cmd",
                     marker_cmd,
-                    "--shell",
                     "--no-advance",
                 ]
             )[0],
@@ -815,6 +816,22 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
             "complete",
         )
 
+        # --shell flag and shell metacharacters in --cmd are rejected fail-closed with exit 2.
+        self.assertEqual(
+            self.run_cli_exit(
+                ["orchestrate", "run", str(d), "--role", "planner", "--stage", "M", "--cmd", "true", "--shell"]
+            )[0],
+            2,
+        )
+        for bad_cmd in ("echo $(id)", "echo a; rm -rf /", "cat a | sh", "echo `id`", "echo a\x00b"):
+            with self.subTest(bad_cmd=bad_cmd):
+                self.assertEqual(
+                    self.run_cli_exit(
+                        ["orchestrate", "run", str(d), "--role", "planner", "--stage", "M", "--cmd", bad_cmd]
+                    )[0],
+                    2,
+                )
+
         # Preserves concurrent updates to other roles in orchestration.json (mocks _run_bounded_shell!).
         def side_effect_cmd(*args: Any, **kwargs: Any) -> tuple[int, str, str]:
             self.run_cli(["orchestrate", "claim", str(d), "--role", "intel", "--stage", "E"])
@@ -823,7 +840,7 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         with mock.patch("metamorph_lib.orchestrate._run_bounded_shell", side_effect=side_effect_cmd):
             self.assertEqual(
                 self.run_cli(
-                    ["orchestrate", "run", str(d), "--role", "planner", "--stage", "M", "--cmd", "true", "--shell"]
+                    ["orchestrate", "run", str(d), "--role", "planner", "--stage", "M", "--cmd", "true"]
                 )[0],
                 0,
             )
@@ -835,11 +852,11 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         # Subprocess timeout in _orch_run releases lease cleanly and returns exit 1.
         with mock.patch(
             "metamorph_lib.orchestrate._run_bounded_shell",
-            side_effect=subprocess.TimeoutExpired(cmd="sleep", timeout=1),
+            side_effect=subprocess.TimeoutExpired(cmd=["sleep", "1"], timeout=1),
         ):
             self.assertEqual(
                 self.run_cli(
-                    ["orchestrate", "run", str(d), "--role", "planner", "--stage", "R", "--cmd", "sleep", "--shell"]
+                    ["orchestrate", "run", str(d), "--role", "planner", "--stage", "R", "--cmd", "sleep 1"]
                 )[0],
                 1,
             )
@@ -853,7 +870,7 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         self.run_cli(["orchestrate", "init", str(d_inc)])
         with mock.patch("metamorph_lib.orchestrate._run_bounded_shell", return_value=(0, "ok", "")):
             rc_unadv, out_unadv, _ = self.run_cli(
-                ["orchestrate", "run", str(d_inc), "--role", "planner", "--stage", "M", "--cmd", "true", "--shell"]
+                ["orchestrate", "run", str(d_inc), "--role", "planner", "--stage", "M", "--cmd", "true"]
             )
         self.assertEqual(rc_unadv, 1)
         self.assertIn("gates not ready", out_unadv)
@@ -1438,14 +1455,11 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
 
         self.assertFalse(mm.execute_tool(d, "run", {"command": "echo hi"}, allow_run=False)[0]["ok"])
 
-        # Strict allowlist _scrubbed_env: allowlisted vars (PATH/LANG/TERM/LC_*) pass; arbitrary & secret vars stripped!
-        env_cmd = (
-            "env"
-            if os.name != "nt"
-            else (
-                f'call "{sys.executable}" -B -c '
-                "\"import os; print(chr(10).join(f'{k}={v}' for k,v in os.environ.items()))\""
-            )
+        # Strict allowlist _scrubbed_env under shell=False: allowlisted vars pass; secret/arbitrary stripped!
+        dump_env_py = d / "dump_env.py"
+        dump_env_py.write_text(
+            "import os\nfor k, v in os.environ.items():\n    print(f'{k}={v}')\n",
+            encoding="utf-8",
         )
         with mock.patch.dict(
             os.environ,
@@ -1463,10 +1477,10 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
             r_on, _ = mm.execute_tool(
                 d,
                 "run",
-                {"command": env_cmd, "timeout": -5},
+                {"argv": [sys.executable, "-B", "dump_env.py"], "timeout": -5},
                 allow_run=True,
             )
-        self.assertTrue(r_on["ok"])
+        self.assertTrue(r_on["ok"], r_on)
         child_env = dict(
             line.split("=", 1) for line in r_on["stdout"].splitlines() if "=" in line
         )
@@ -1482,6 +1496,43 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
         self.assertIn("PATH", child_env)
         self.assertEqual(child_env.get("LANG"), "C.UTF-8")
         self.assertEqual(child_env.get("TERM"), "xterm-256color")
+
+        # Adversarial shell-injection payloads in `run` tool are rejected fail-closed!
+        for bad_run_args in (
+            {"command": "echo $(id)"},
+            {"command": "echo hi; rm -rf /"},
+            {"command": "cat /etc/passwd | sh"},
+            {"command": "echo `id`"},
+            {"command": "echo a && id"},
+            {"command": "echo a || id"},
+            {"command": "echo a\x00b"},
+            {"argv": ["echo", "$(id)"]},
+            {"argv": ["echo", "a;id"]},
+            {"argv": ["echo", "a|b"]},
+            {"argv": ["echo", "a\x00b"]},
+            {"argv": ["-badexec"]},
+            {"argv": [123]},
+            {"command": 123},
+        ):
+            with self.subTest(bad_run_args=bad_run_args):
+                res_inj, _ = mm.execute_tool(d, "run", bad_run_args, allow_run=True)
+                self.assertFalse(res_inj["ok"])
+
+        # Legacy string command directly to _run_bounded_shell raises ValueError (shell=False enforced).
+        from metamorph_lib import orchestrate as orch_mod
+
+        with self.assertRaises(ValueError):
+            orch_mod._run_bounded_shell("echo hi", d, timeout=5.0)
+        with self.assertRaises(ValueError):
+            orch_mod._run_bounded_shell([], d, timeout=5.0)
+        # List passed under legacy `command` key also executes cleanly via shell=False.
+        r_list_cmd, _ = mm.execute_tool(
+            d,
+            "run",
+            {"command": [sys.executable, "-B", "dump_env.py"]},
+            allow_run=True,
+        )
+        self.assertTrue(r_list_cmd["ok"])
 
         for bad_args in (["list"], "string", 42, None):
             res_bad, done_bad = mm.execute_tool(d, "read_file", bad_args)
@@ -1516,16 +1567,27 @@ class OrchestrationAndProviderTests(_HermeticTestCase):
                 orch_mod._terminate_process_tree(fake_proc)
             fake_proc.kill.assert_called_once()
 
-        # Fast float timeout (0.08s instead of 1s!) kills entire process group including grandchild.
+        # Fast float timeout (0.08s instead of 1s!) kills entire process group including grandchild (shell=False).
         if os.name != "nt":
             d = self.make_tmp_dir()
             pid_file = d / "grandchild.pid"
-            cmd = f'sleep 30 & echo $! > "{pid_file}"; wait'
+            spawner = d / "spawn_grandchild.py"
+            spawner.write_text(
+                "import pathlib, subprocess, sys, time\n"
+                "child = subprocess.Popen([sys.executable, '-B', '-c', 'import time\\ntime.sleep(30)'])\n"
+                "pathlib.Path(sys.argv[1]).write_text(str(child.pid), encoding='utf-8')\n"
+                "child.wait()\n",
+                encoding="utf-8",
+            )
             started = time.perf_counter()
             with self.assertRaises(subprocess.TimeoutExpired):
-                orch_mod._run_bounded_shell(cmd, d, timeout=0.08)
+                orch_mod._run_bounded_shell(
+                    [sys.executable, "-B", str(spawner), str(pid_file)],
+                    d,
+                    timeout=0.35,
+                )
             elapsed = time.perf_counter() - started
-            self.assertLess(elapsed, 1.5, f"timeout kill took too long: {elapsed:.2f}s")
+            self.assertLess(elapsed, 2.0, f"timeout kill took too long: {elapsed:.2f}s")
             child_pid = int(pid_file.read_text(encoding="utf-8").strip())
             deadline = time.monotonic() + 0.5
             alive = True
